@@ -1,142 +1,171 @@
 class_name EBSfxSynth
 extends Node
 
-## High-definition procedural 16-bit PCM SFX synthesizer (zero external audio files needed).
-## Synthesizes metallic Parry ring, Sword Whoosh, Flesh/Armor Impact, Shield Thud/Crack,
-## Dodge Whoosh, Spell Chime, Coin Clink, Stone Footsteps, and Dark Citadel Wind!
+## Hybrid CC0 Real Medieval Audio + Procedural Fallback SFX & Dynamic Music Engine.
+## Uses CC0 studio-grade sword clash/parry/armor/whoosh MP3s and looping dark castle & battle BGM,
+## with procedural 16-bit PCM fallback for spells, coins, shield cracks, and footsteps.
 
-const MIX_RATE: int = 22050
-var enabled: bool = true
-var sfx_volume_db: float = -4.0
-
+const SAMPLE_RATE := 22050
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
-var _next_player: int = 0
+var _bgm_player: AudioStreamPlayer
+var _bgm_mode: String = ""
+var _next_player := 0
+var muted: bool = false
+
+const CC0_SFX_PATHS := {
+	"parry": "res://assets/audio/cc0/parry_ring.mp3",
+	"clash": "res://assets/audio/cc0/parry_ring.mp3",
+	"hit_heavy": "res://assets/audio/cc0/armor_hit.mp3",
+	"hit_light": "res://assets/audio/cc0/flesh_hit.mp3",
+	"slash": "res://assets/audio/cc0/sword_whoosh.mp3",
+	"heavy_slash": "res://assets/audio/cc0/heavy_whoosh.mp3",
+	"stab": "res://assets/audio/cc0/stab_swish.mp3",
+	"victory": "res://assets/audio/cc0/sfx_victory.mp3",
+}
+
+const CC0_BGM_PATHS := {
+	"explore": "res://assets/audio/cc0/bgm_menu.mp3",
+	"battle": "res://assets/audio/cc0/bgm_battle.mp3",
+}
 
 func _ready() -> void:
-	for _i in range(8):
+	for i in range(10):
 		var p := AudioStreamPlayer.new()
+		p.bus = "Master"
 		add_child(p)
 		_players.append(p)
-	_build_all_sounds()
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.bus = "Master"
+	_bgm_player.volume_db = -14.0
+	add_child(_bgm_player)
+	_load_cc0_and_synth()
 
-func play(sound_name: String, pitch_jitter: float = 0.06) -> void:
-	if not enabled or not _streams.has(sound_name) or _players.is_empty():
+func _load_cc0_and_synth() -> void:
+	for key in CC0_SFX_PATHS.keys():
+		var p: String = CC0_SFX_PATHS[key]
+		if ResourceLoader.exists(p):
+			var st := load(p) as AudioStream
+			if st != null:
+				_streams[key] = st
+	# Procedural complement / fallbacks
+	if not _streams.has("slash"):
+		_streams["slash"] = _make_noise_whoosh(0.16, 1800.0, 420.0)
+	if not _streams.has("parry"):
+		_streams["parry"] = _make_metallic_ring(0.55, 1380.0, 2110.0)
+	if not _streams.has("clash"):
+		_streams["clash"] = _make_metallic_ring(0.45, 920.0, 1620.0)
+	if not _streams.has("hit_heavy"):
+		_streams["hit_heavy"] = _make_impact(0.24, 150.0, 55.0)
+	if not _streams.has("hit_light"):
+		_streams["hit_light"] = _make_impact(0.14, 320.0, 120.0)
+	if not _streams.has("victory"):
+		_streams["victory"] = _make_chord(0.75, [440.0, 554.37, 659.25, 880.0])
+	_streams["shield_block"] = _make_impact(0.20, 240.0, 95.0)
+	_streams["shield_crack"] = _make_noise_whoosh(0.32, 3200.0, 220.0)
+	_streams["dodge"] = _make_noise_whoosh(0.13, 950.0, 320.0)
+	_streams["spell"] = _make_chord(0.58, [523.25, 659.25, 783.99, 1046.5])
+	_streams["super"] = _make_chord(0.52, [220.0, 330.0, 440.0, 660.0])
+	_streams["coin"] = _make_metallic_ring(0.22, 2600.0, 3900.0)
+	_streams["step"] = _make_impact(0.06, 120.0, 58.0)
+	_streams["phase_horn"] = _make_chord(0.70, [110.0, 164.81, 220.0])
+
+func play_bgm(mode: String) -> void:
+	if muted or _bgm_mode == mode:
+		return
+	_bgm_mode = mode
+	if not CC0_BGM_PATHS.has(mode):
+		return
+	var p: String = CC0_BGM_PATHS[mode]
+	if ResourceLoader.exists(p):
+		var st := load(p) as AudioStream
+		if st != null:
+			if st is AudioStreamMP3:
+				(st as AudioStreamMP3).loop = true
+			_bgm_player.stream = st
+			_bgm_player.volume_db = -15.0 if mode == "explore" else -12.0
+			_bgm_player.play()
+
+func stop_bgm() -> void:
+	_bgm_mode = ""
+	if _bgm_player:
+		_bgm_player.stop()
+
+func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06) -> void:
+	if muted or not _streams.has(sfx_name):
 		return
 	var p: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
-	p.stream = _streams[sound_name]
-	p.volume_db = sfx_volume_db
-	p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
+	p.stream = _streams[sfx_name]
+	p.volume_db = volume_db
+	p.pitch_scale = 1.0 + randf_range(-pitch_jitter, pitch_jitter)
 	p.play()
 
-func _build_all_sounds() -> void:
-	_streams["parry"] = _synth_parry()
-	_streams["slash"] = _synth_whoosh(0.16, 420.0, 140.0)
-	_streams["hit"] = _synth_impact(0.18, 130.0)
-	_streams["combo"] = _synth_impact(0.32, 92.0)
-	_streams["block"] = _synth_shield(false)
-	_streams["shield_break"] = _synth_shield(true)
-	_streams["dodge"] = _synth_whoosh(0.18, 260.0, 95.0)
-	_streams["spell"] = _synth_spell()
-	_streams["coin"] = _synth_coin()
-	_streams["footstep"] = _synth_impact(0.08, 72.0)
-
-func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
+func _make_wav(samples: PackedByteArray) -> AudioStreamWAV:
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = MIX_RATE
+	wav.mix_rate = SAMPLE_RATE
 	wav.stereo = false
-	var bytes := PackedByteArray()
-	bytes.resize(samples.size() * 2)
-	for i in range(samples.size()):
-		var v: int = clampi(int(round(samples[i] * 32767.0)), -32768, 32767)
-		bytes.encode_s16(i * 2, v)
-	wav.data = bytes
+	wav.data = samples
 	return wav
 
-## Resonant dual-harmonic forged steel clang!
-func _synth_parry() -> AudioStreamWAV:
-	var dur: float = 0.42
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	for i in range(n):
-		var t: float = float(i) / float(MIX_RATE)
-		var env: float = exp(-t * 9.5)
-		var ring: float = (
-			sin(TAU * 1380.0 * t) * 0.45
-			+ sin(TAU * 2210.0 * t + sin(TAU * 430.0 * t) * 1.4) * 0.35
-			+ sin(TAU * 3690.0 * t) * 0.22
-		)
-		var burst: float = randf_range(-1.0, 1.0) * exp(-t * 48.0) * 0.55
-		buf[i] = clampf((ring * env + burst) * 0.85, -1.0, 1.0)
-	return _make_wav(buf)
+func _push_i16(buf: PackedByteArray, idx: int, val: float) -> void:
+	var s := int(clampf(val, -1.0, 1.0) * 32767.0)
+	buf[idx * 2] = s & 0xFF
+	buf[idx * 2 + 1] = (s >> 8) & 0xFF
 
-func _synth_whoosh(dur: float, f_start: float, f_end: float) -> AudioStreamWAV:
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	var lp: float = 0.0
+func _make_noise_whoosh(dur: float, f_start: float, f_end: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var lp := 0.0
 	for i in range(n):
-		var p: float = float(i) / float(n)
-		var env: float = sin(p * PI)
-		var cut: float = lerpf(f_start, f_end, p) / float(MIX_RATE)
-		lp += (randf_range(-1.0, 1.0) - lp) * clampf(cut * 5.0, 0.02, 0.65)
-		buf[i] = clampf(lp * env * 1.4, -1.0, 1.0)
-	return _make_wav(buf)
+		var t := float(i) / float(n)
+		var env := sin(t * PI) * pow(1.0 - t, 0.5)
+		var cutoff := lerpf(f_start, f_end, t) / float(SAMPLE_RATE)
+		var white := randf_range(-1.0, 1.0)
+		lp = lp + clampf(cutoff * 6.0, 0.02, 0.9) * (white - lp)
+		_push_i16(data, i, lp * env * 0.85)
+	return _make_wav(data)
 
-func _synth_impact(dur: float, base_hz: float) -> AudioStreamWAV:
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
+func _make_metallic_ring(dur: float, f1: float, f2: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
 	for i in range(n):
-		var t: float = float(i) / float(MIX_RATE)
-		var env: float = exp(-t * (14.0 if dur > 0.2 else 24.0))
-		var freq: float = base_hz * exp(-t * 6.0) + 36.0
-		var body: float = sin(TAU * freq * t) * 0.72
-		var crunch: float = randf_range(-1.0, 1.0) * exp(-t * 36.0) * 0.45
-		buf[i] = clampf((body * env + crunch), -1.0, 1.0)
-	return _make_wav(buf)
+		var sec := float(i) / float(SAMPLE_RATE)
+		var t := float(i) / float(n)
+		var attack := minf(1.0, sec / 0.004)
+		var decay := exp(-t * 5.5)
+		var mod := sin(TAU * f2 * sec) * 2.2 * exp(-t * 8.0)
+		var s := (sin(TAU * f1 * sec + mod) * 0.55 + sin(TAU * f1 * 2.38 * sec) * 0.25 + randf_range(-1.0, 1.0) * exp(-t * 28.0) * 0.5)
+		_push_i16(data, i, s * attack * decay * 0.85)
+	return _make_wav(data)
 
-func _synth_shield(cracked: bool) -> AudioStreamWAV:
-	var dur: float = 0.36 if cracked else 0.22
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
+func _make_impact(dur: float, f_start: float, f_end: float) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var phase := 0.0
 	for i in range(n):
-		var t: float = float(i) / float(MIX_RATE)
-		var env: float = exp(-t * (7.5 if cracked else 16.0))
-		var thud: float = sin(TAU * (98.0 if not cracked else 180.0) * t) * 0.55
-		var clang: float = sin(TAU * (520.0 if not cracked else 910.0) * t) * 0.25
-		var crack_n: float = (randf_range(-1.0, 1.0) * exp(-t * 14.0) * 0.6) if cracked else 0.0
-		buf[i] = clampf((thud + clang) * env + crack_n, -1.0, 1.0)
-	return _make_wav(buf)
+		var t := float(i) / float(n)
+		var f := lerpf(f_start, f_end, pow(t, 0.5))
+		phase += TAU * f / float(SAMPLE_RATE)
+		var env := exp(-t * 9.0)
+		var s := sin(phase) * 0.8 + randf_range(-1.0, 1.0) * exp(-t * 22.0) * 0.45
+		_push_i16(data, i, s * env * 0.9)
+	return _make_wav(data)
 
-func _synth_spell() -> AudioStreamWAV:
-	var dur: float = 0.48
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
+func _make_chord(dur: float, freqs: Array) -> AudioStreamWAV:
+	var n := int(dur * SAMPLE_RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
 	for i in range(n):
-		var t: float = float(i) / float(MIX_RATE)
-		var env: float = sin(minf(1.0, t / 0.08) * PI * 0.5) * exp(-t * 4.5)
-		var s: float = (
-			sin(TAU * (523.25 + t * 180.0) * t) * 0.40
-			+ sin(TAU * (783.99 + t * 240.0) * t) * 0.32
-			+ sin(TAU * 1046.5 * t) * 0.22
-		)
-		buf[i] = clampf(s * env, -1.0, 1.0)
-	return _make_wav(buf)
-
-func _synth_coin() -> AudioStreamWAV:
-	var dur: float = 0.24
-	var n: int = int(dur * MIX_RATE)
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	for i in range(n):
-		var t: float = float(i) / float(MIX_RATE)
-		var f: float = 1760.0 if t < 0.06 else 2349.3
-		var env: float = exp(-(t if t < 0.06 else t - 0.06) * 18.0)
-		buf[i] = clampf(sin(TAU * f * t) * env * 0.65, -1.0, 1.0)
-	return _make_wav(buf)
+		var sec := float(i) / float(SAMPLE_RATE)
+		var t := float(i) / float(n)
+		var env := minf(1.0, sec / 0.03) * exp(-t * 3.2)
+		var acc := 0.0
+		for f in freqs:
+			acc += sin(TAU * float(f) * sec)
+		_push_i16(data, i, (acc / float(max(1, freqs.size()))) * env * 0.72)
+	return _make_wav(data)

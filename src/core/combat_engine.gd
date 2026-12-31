@@ -60,9 +60,14 @@ var consecutive_dodges: int = 0
 var consecutive_blocks: int = 0
 var consecutive_parries: int = 0
 
-# God King multi-phase flags
+# God King & 3-segment (2/3 HP & 1/3 HP) mid-battle cutscene flags
+var enemy_stage: int = 1            # 1 (100-67%), 2 (66-34%), 3 (33-0%)
+var stage2_triggered: bool = false
+var stage3_triggered: bool = false
+var active_cutscene_style: String = ""
 var god_king_choice_done: bool = false
 var god_king_arena_shifted: bool = false
+var _fury_stab_offered: bool = false
 
 # QTE state
 var clash_taps: int = 0
@@ -153,8 +158,13 @@ func _apply_enemy(e: Dictionary) -> void:
 	consecutive_dodges = 0
 	consecutive_blocks = 0
 	consecutive_parries = 0
+	enemy_stage = 1
+	stage2_triggered = false
+	stage3_triggered = false
+	active_cutscene_style = ""
 	god_king_choice_done = false
 	god_king_arena_shifted = false
+	_fury_stab_offered = false
 	clash_taps = 0
 	stab_targets_left = 0
 	break_kind = EBTypes.BreakKind.NONE
@@ -260,8 +270,17 @@ func step(dt: float) -> void:
 				_enter_break(EBTypes.BreakKind.STAB)
 		EBTypes.CombatPhase.PHASE_TRANSITION:
 			if phase_timer <= 0.0:
+				active_cutscene_style = ""
 				phase = EBTypes.CombatPhase.NEUTRAL
-				phase_timer = 0.65
+				phase_timer = 0.55
+				_emit("cutscene_ended", {"stage": enemy_stage})
+
+## Authentic IB1 ">>" fast-forward button during 2/3 HP & 1/3 HP mid-battle cutscenes!
+func fast_forward_cutscene(dt: float = 0.12) -> bool:
+	if phase != EBTypes.CombatPhase.PHASE_TRANSITION:
+		return false
+	phase_timer = maxf(0.0, phase_timer - dt * 3.5)
+	return true
 
 func _begin_next_chain() -> void:
 	var chains: Array = enemy.get("chains", [])
@@ -269,11 +288,30 @@ func _begin_next_chain() -> void:
 		phase_timer = 1.0
 		return
 	var idx: int = _rng.randi_range(0, chains.size() - 1)
-	current_chain = chains[idx]
+	var base_chain: Array = chains[idx]
+	current_chain = []
+	# Stage 1: slightly shorter opening rhythm; Stage 2/3: full speed + Stepback Fury Chains!
+	var speed_mult: float = 1.0 if enemy_stage == 1 else (0.92 if enemy_stage == 2 else 0.85)
+	var fury_chance: float = 0.0 if enemy_stage == 1 else (0.22 if enemy_stage == 2 else 0.48)
+	var do_stepback: bool = (base_chain.size() >= 2 and _rng.randf() < fury_chance and int(base_chain[0].get("kind", 0)) != EBTypes.AttackKind.STEPBACK_CHARGE)
+	if do_stepback:
+		# Enemy leaps back out of sword reach (swipes MISS!), then unleashes rapid Fury Chain!
+		current_chain.append(EBEnemyCatalog.make_move(
+			EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE,
+			0.72 * speed_mult, 0.22, 0.22, 1.15, EBTypes.DodgeSide.EITHER,
+			{"parryable": false, "blockable": true, "stab_chance": 0.45}
+		))
+		_emit("stepback_started", {"stage": enemy_stage})
+	for m_raw in base_chain:
+		var m: Dictionary = (m_raw as Dictionary).duplicate(true)
+		m["windup"] = maxf(0.28, float(m.get("windup", 0.55)) * speed_mult)
+		m["recovery"] = maxf(0.16, float(m.get("recovery", 0.24)) * speed_mult)
+		current_chain.append(m)
 	chain_index = 0
 	consecutive_dodges = 0
 	consecutive_blocks = 0
 	consecutive_parries = 0
+	_fury_stab_offered = false
 	_start_move(current_chain[0])
 
 func _start_move(move: Dictionary) -> void:
@@ -721,18 +759,43 @@ func _damage_enemy(dmg: int, el: int, source: String) -> void:
 		})
 		return
 
-	# God King 3-phase thresholds: 66% HP -> Kneel/Fight offer; 33% HP -> outer arena knockback!
+	# Authentic IB1 3-Segment Mid-Battle Cutscenes at 2/3 HP (66.7%) and 1/3 HP (33.3%)!
+	var ratio: float = float(enemy_hp) / float(enemy_max_hp)
+	var arch: int = int(enemy.get("archetype", EBTypes.EnemyArchetype.SWORD_SHIELD))
 	if bool(enemy.get("has_three_phases", false)):
-		var ratio: float = float(enemy_hp) / float(enemy_max_hp)
-		if not god_king_choice_done and ratio <= 0.66:
+		if not god_king_choice_done and ratio <= 0.667:
+			enemy_stage = 2
+			stage2_triggered = true
 			phase = EBTypes.CombatPhase.GOD_KING_CHOICE
 			phase_timer = 0.0
 			_emit("god_king_offer", {})
-		elif god_king_choice_done and not god_king_arena_shifted and ratio <= 0.33:
+		elif god_king_choice_done and not god_king_arena_shifted and ratio <= 0.334:
+			enemy_stage = 3
+			stage3_triggered = true
 			god_king_arena_shifted = true
+			active_cutscene_style = "god_king_arena"
 			phase = EBTypes.CombatPhase.PHASE_TRANSITION
-			phase_timer = 1.2
+			phase_timer = 1.65
+			combo_tracker.reset()
 			_emit("god_king_arena_shift", {})
+			_emit("mid_battle_cutscene", {"stage": 3, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
+	else:
+		if not stage2_triggered and ratio <= 0.667:
+			stage2_triggered = true
+			enemy_stage = 2
+			active_cutscene_style = "roar" if arch == EBTypes.EnemyArchetype.GIANT_TITAN else "retreat"
+			phase = EBTypes.CombatPhase.PHASE_TRANSITION
+			phase_timer = 1.45
+			combo_tracker.reset()
+			_emit("mid_battle_cutscene", {"stage": 2, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
+		elif stage2_triggered and not stage3_triggered and ratio <= 0.334:
+			stage3_triggered = true
+			enemy_stage = 3
+			active_cutscene_style = "fury_roar" if (arch == EBTypes.EnemyArchetype.GIANT_TITAN or arch == EBTypes.EnemyArchetype.HEAVY_SHIELD) else "spin_retreat"
+			phase = EBTypes.CombatPhase.PHASE_TRANSITION
+			phase_timer = 1.60
+			combo_tracker.reset()
+			_emit("mid_battle_cutscene", {"stage": 3, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
 
 ## Exact 5-component IB1 post-battle XP & Gold breakdown.
 func compute_battle_rewards() -> Dictionary:

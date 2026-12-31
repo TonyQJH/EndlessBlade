@@ -182,4 +182,18 @@ static func run(t: RefCounted) -> void:
 	eng_z.restart_battle()
 	t.expect(eng_z.player_hp == 1400 and String(eng_z.enemy["id"]) == "zero_mech", "Restart Battle restores exact pre-battle snapshot")
 
-	print("PASS: TestCombatEngine (4 hit states, parry/dodge/block, clash/stab, super, 10-tick DoT, God King 3-phase, Zero Mech -> Archarin, restart)")
+	# 9. Regular & Giant enemies trigger 2/3 HP and 1/3 HP mid-battle cutscenes + >> fast-forward
+	var eng_p := EBCombatEngine.new(5)
+	eng_p.start_battle(_base_player({"attack": 400, "element": EBTypes.Element.NONE, "super_charge": 100.0}), _dummy_enemy([[slash_move]], {"max_hp": 1200, "archetype": EBTypes.EnemyArchetype.GIANT_TITAN}))
+	eng_p.activate_super()
+	eng_p.submit_slash(EBTypes.Dir8.RIGHT, 0.0) # 1200 -> 800 (66.67%) -> triggers Stage 2 roar cutscene!
+	t.expect(eng_p.phase == EBTypes.CombatPhase.PHASE_TRANSITION and eng_p.enemy_stage == 2 and eng_p.active_cutscene_style == "roar", "Giant enemy triggers 2/3 HP roar cutscene")
+	eng_p.fast_forward_cutscene(0.5)
+	eng_p.step(0.02)
+	t.expect(eng_p.phase == EBTypes.CombatPhase.NEUTRAL, ">> fast-forward advances mid-battle cutscene cleanly")
+	eng_p.super_charge = 100.0
+	eng_p.activate_super()
+	eng_p.submit_slash(EBTypes.Dir8.LEFT, PI) # 800 -> 400 (33.33%) -> triggers Stage 3 fury_roar cutscene!
+	t.expect(eng_p.phase == EBTypes.CombatPhase.PHASE_TRANSITION and eng_p.enemy_stage == 3 and eng_p.active_cutscene_style == "fury_roar", "Giant enemy triggers 1/3 HP fury_roar cutscene")
+
+	print("PASS: TestCombatEngine (4 hit states, parry/dodge/block, clash/stab, super, 10-tick DoT, 2/3 & 1/3 HP cutscenes, God King 3-phase, Zero Mech -> Archarin, restart)")

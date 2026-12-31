@@ -1,11 +1,40 @@
-# Third-Party CC0 Assets & Credits
+# EndlessBlade — Third-Party CC0 Asset Credits
 
-All third-party visual textures bundled under `assets/textures/cc0/` are released under **CC0 1.0 Universal (Public Domain)** from [Poly Haven](https://polyhaven.com/):
+All bundled textures, 3D character models, weapon/shield meshes, HDRIs, sound effects, and music tracks are **100% CC0 1.0 Universal (Public Domain)** — free for non-commercial and commercial use without restriction. No proprietary assets from *Infinity Blade* or Epic Games are used anywhere in this repository.
 
-- **`castle_brick_broken_06`** (1K Diffuse, GL Normal, Roughness) — Castle masonry walls & battlements — Poly Haven (CC0)
-- **`cobblestone_floor_001`** (1K Diffuse, GL Normal, Roughness) — Courtyard, bridge, staircase & dungeon stone floors — Poly Haven (CC0)
-- **`metal_plate_02`** (1K Diffuse, GL Normal, Roughness) — Forged dark steel armor, portcullis gates & weapon blades — Poly Haven (CC0)
-- **`marble_01`** (1K Diffuse, GL Normal, Roughness) — Golden Throne Room marble flooring & obelisk altar — Poly Haven (CC0)
-- **`courtyard_night_1k.hdr`** (1K HDRI Sky) — Moonlit dark courtyard sky & metallic PBR reflections — Poly Haven (CC0)
+## PBR Materials & Skybox — Poly Haven (CC0 1.0)
+- `assets/textures/cc0/castle_brick_broken_06_{diff,nor_gl,rough}.jpg` — [Castle Brick Broken 06](https://polyhaven.com/a/castle_brick_broken_06)
+- `assets/textures/cc0/cobblestone_floor_001_{diff,nor_gl,rough}.jpg` — [Cobblestone Floor 001](https://polyhaven.com/a/cobblestone_floor_001)
+- `assets/textures/cc0/metal_plate_02_{diff,nor_gl,rough}.jpg` — [Metal Plate 02](https://polyhaven.com/a/metal_plate_02)
+- `assets/textures/cc0/marble_01_{diff,nor_gl,rough}.jpg` — [Marble 01](https://polyhaven.com/a/marble_01)
+- `assets/textures/cc0/courtyard_night_1k.hdr` — [Courtyard Night HDRI](https://polyhaven.com/a/courtyard_night)
 
-All 3D rigs, shaders, procedural audio synthesis, combat/RPG code, and UI layouts are original MIT-licensed work of EndlessBlade.
+## Rigged Photorealistic 3D Characters & Animations — VibeAssets (CC0 1.0)
+- `assets/models/cc0/characters/knight_gothic.glb` — [Realistic medieval knight in Gothic plate armour, rigged](https://vibeassets.io/a/lvj49vzlzd)
+- `assets/models/cc0/characters/guard_captain.glb` — [Medieval guard captain, rigged + 10 animations](https://vibeassets.io/a/9h7odik5fl)
+- `assets/models/cc0/characters/inquisitor.glb` — [Hooded medieval inquisitor, rigged + 10 animations](https://vibeassets.io/a/k6bdm27lba)
+- `assets/models/cc0/characters/demon_brute.glb` — [Demon brute, rigged](https://vibeassets.io/a/b1al9kpyqp)
+- `assets/models/cc0/characters/demon_wraith.glb` — [Winged demon wraith, rigged](https://vibeassets.io/a/2fxmhhs4ql)
+- `assets/models/cc0/characters/anim_walk.glb` — [Walk cycle armature clip](https://vibeassets.io/a/cy69g7t2a0)
+- `assets/models/cc0/characters/anim_run.glb` — [Run cycle armature clip](https://vibeassets.io/a/vb5npv0n6u)
+
+## PBR 3D Weapons & Shields — VibeAssets & Stuffin3D (CC0 1.0)
+- `assets/models/cc0/weapons/longsword.glb` — [Realistic medieval longsword](https://vibeassets.io/a/i6qxdomxi0)
+- `assets/models/cc0/weapons/halberd.glb` — [Medieval halberd polearm](https://vibeassets.io/a/o0fkqkk0at)
+- `assets/models/cc0/weapons/battle_axe.glb` — [Medieval two-handed battle axe](https://vibeassets.io/a/w0umqlvbge)
+- `assets/models/cc0/weapons/flanged_mace.glb` — [Medieval flanged mace](https://vibeassets.io/a/9yha5i4god)
+- `assets/models/cc0/weapons/moonlight_greatsword.glb` — [Moonlight Greatsword](https://stuffin3d.com/en/model/moonlight-greatsword)
+- `assets/models/cc0/weapons/crimson_greatsword.glb` — [Crimson Shadow Greatsword](https://stuffin3d.com/en/model/crimson-shadow-greatsword)
+- `assets/models/cc0/weapons/black_knight_shield.glb` — [Fallen Black Knight Shield](https://stuffin3d.com/en/model/fallen-black-knight-shield)
+- `assets/models/cc0/weapons/knight_shield.glb` — [Round Knight Shield](https://stuffin3d.com/en/model/knight-shield)
+
+## Medieval Melee SFX & Orchestral BGM — VibeAssets (CC0 1.0)
+- `assets/audio/cc0/parry_ring.mp3` — [Steel Sword Clash Parry Ring](https://vibeassets.io/a/05pbbw544t)
+- `assets/audio/cc0/armor_hit.mp3` — [Sword Hit on Plate Armour](https://vibeassets.io/a/fe27ghxxqp)
+- `assets/audio/cc0/flesh_hit.mp3` — [Sword Flesh Cut Impact](https://vibeassets.io/a/42edwr8e0o)
+- `assets/audio/cc0/sword_whoosh.mp3` — [Longsword Swing Whoosh](https://vibeassets.io/a/pcjnumruec)
+- `assets/audio/cc0/heavy_whoosh.mp3` — [Heavy Greatsword Overhead Whoosh](https://vibeassets.io/a/xt3encxi09)
+- `assets/audio/cc0/stab_swish.mp3` — [Sword Thrust Swish](https://vibeassets.io/a/3bao6djqcd)
+- `assets/audio/cc0/bgm_menu.mp3` — [Dark medieval menu theme loop](https://vibeassets.io/a/tfx956u4jn)
+- `assets/audio/cc0/bgm_battle.mp3` — [Medieval battle music loop](https://vibeassets.io/a/ym0ar94ejb)
+- `assets/audio/cc0/sfx_victory.mp3` — [Medieval victory fanfare sting](https://vibeassets.io/a/pgd0maqxl9)
