@@ -1,21 +1,33 @@
 class_name EBSkinnedRig
 extends EBCharacterRig
 
-## Photorealistic CC0 Skinned Skeletal Character Rig (Universal Mixamo 24-bone).
-## Supports ALL 11 CC0 Rigged Characters, ALL 21 Sculpted Weapons (via exact
-## principal-axis hilt->tip quaternion alignment), ALL 5 Shields, AND live
-## swappable 3D Helmets mounted on the Head bone!
+## A pose drives the arm and wrist bones. Equipment follows the two grip
+## frames baked into the skin; it never interpolates separately from the hand.
+const Fit = preload("res://src/characters/gear_fit.gd")
+const PLAYER_HEIGHT := 1.89
 
 static var _scene_cache: Dictionary = {}
+
+var duel_opponent_height := 0.0
 
 var _model_pivot: Node3D
 var _char_instance: Node3D
 var _skel: Skeleton3D
 var _bones: Dictionary = {}
+var _skeleton_to_body := Transform3D.IDENTITY
+var _right_grip := Transform3D.IDENTITY
+var _left_grip := Transform3D.IDENTITY
+var _palm_width: float
+var _palm_radius: float
+var _grip_offset_r: Vector3
+var _grip_offset_l: Vector3
+var _weapon_length: float
+var _right_frame := Basis.IDENTITY
+var _left_frame := Basis.IDENTITY
 
 var _is_player: bool = false
 var _body_scale: float = 1.0
-var _model_key: String = "knight"
+var _model_key: String = ""
 var _weapon_key: String = "longsword"
 var _shield_key: String = "black_knight_shield"
 var _helm_key: String = ""
@@ -27,18 +39,15 @@ var _weapon_holder_l: Node3D
 var _shield_holder_l: Node3D
 var _helm_holder: Node3D
 var _telegraph_light: OmniLight3D
-var _telegraph_blade_mesh: MeshInstance3D
-var _telegraph_mat: StandardMaterial3D
+var _blade_materials: Array[Dictionary] = []
+var _lit := false
 var _crown_aura: Node3D = null
-var _cape_extra: MeshInstance3D = null
-
 var _clock: float = 0.0
-var _loco_speed: float = 0.0
 
-var _cur_r_arm := Vector3(-0.42, -0.52, 0.72)
-var _cur_r_fore := Vector3(-0.18, 0.32, 0.92)
-var _cur_l_arm := Vector3(0.56, -0.54, 0.62)
-var _cur_l_fore := Vector3(0.16, 0.12, 0.96)
+var _cur_r_arm := Vector3(-0.32, -0.89, 0.32)
+var _cur_r_fore := Vector3(-0.13, 0.07, 0.98)
+var _cur_l_arm := Vector3(0.34, -0.85, 0.39)
+var _cur_l_fore := Vector3(-0.17, 0.04, 0.98)
 var _cur_r_leg := Vector3(-0.08, -0.96, -0.24)
 var _cur_r_shin := Vector3(-0.06, -0.96, -0.26)
 var _cur_l_leg := Vector3(0.08, -0.96, 0.24)
@@ -46,10 +55,15 @@ var _cur_l_shin := Vector3(0.06, -0.98, 0.14)
 var _cur_spine_rot := Vector3.ZERO
 var _cur_head_rot := Vector3.ZERO
 var _cur_hips_offset := Vector3.ZERO
-var _cur_blade_up := Vector3(-0.30, 0.88, 0.35)
+var _cur_blade_up := Vector3(-0.20, 0.94, 0.28)
 var _cur_pivot_offset := Vector3.ZERO
 var _cur_pivot_yaw := 0.0
 var _cur_pivot_pitch := 0.0
+
+func _ready() -> void:
+	# Skeleton3D only evaluates hierarchical pose changes in the scene tree.
+	if _skel:
+		_apply_pose_immediate()
 
 static func _load_scene(path: String) -> PackedScene:
 	if _scene_cache.has(path):
@@ -61,111 +75,41 @@ static func _load_scene(path: String) -> PackedScene:
 			return ps
 	return null
 
-func build(p_archetype: int, primary_hex: String = "#9aa6b8", glow_hex: String = "#69d2ff", is_player: bool = false, model_override: String = "", weapon_override: String = "", shield_override: String = "", scale_override: float = -1.0) -> void:
+func build(p_archetype: int, primary_hex: String = "#9aa6b8", glow_hex: String = "", is_player: bool = false, model_override: String = "", weapon_override: String = "", shield_override: String = "", scale_override: float = -1.0) -> void:
+	_create_sockets()
 	archetype = p_archetype
 	_is_player = is_player
+	var defaults := EBAssetRegistry.enemy_visual_profile("", archetype)
+	var model: String = defaults.model if model_override.is_empty() else model_override
+	var multiplier: float = scale_override if scale_override > 0 else (1.0 if is_player else defaults.scale)
+	_set_body(model, multiplier)
+	var tint := Color.from_string(primary_hex, Color.WHITE)
+	var glow := Color.from_string(glow_hex, Color.TRANSPARENT)
+	_apply_pbr_tint(tint, glow, is_player)
+	_equip_hands(defaults.weapon if weapon_override.is_empty() else weapon_override,
+		defaults.shield if shield_override.is_empty() else shield_override, tint, glow)
+	_apply_pose_immediate()
 
-	if not model_override.is_empty() and EBAssetRegistry.CHARACTERS.has(model_override):
-		_model_key = model_override
-	elif is_player:
-		_model_key = "knight"
-	else:
-		match archetype:
-			EBTypes.EnemyArchetype.DUAL_BLADE: _model_key = "inquisitor"
-			EBTypes.EnemyArchetype.POLEARM: _model_key = "dragonkin"
-			EBTypes.EnemyArchetype.HEAVY_SHIELD: _model_key = "captain"
-			EBTypes.EnemyArchetype.GIANT_TITAN: _model_key = "brute"
-			_: _model_key = "knight"
-
-	match archetype:
-		EBTypes.EnemyArchetype.DUAL_BLADE:
-			_body_scale = 0.98
-			_is_dual_wield = true
-			_has_shield = false
-			_weapon_key = "chaos_katana" if weapon_override.is_empty() else weapon_override
-		EBTypes.EnemyArchetype.POLEARM:
-			_body_scale = 1.12
-			_is_dual_wield = false
-			_has_shield = false
-			_weapon_key = "halberd" if weapon_override.is_empty() else weapon_override
-		EBTypes.EnemyArchetype.HEAVY_SHIELD:
-			_body_scale = 1.16
-			_is_dual_wield = false
-			_has_shield = true
-			_weapon_key = "inquisitor_mace" if weapon_override.is_empty() else weapon_override
-			_shield_key = "black_knight_shield" if shield_override.is_empty() else shield_override
-		EBTypes.EnemyArchetype.GIANT_TITAN:
-			_body_scale = 1.40
-			_is_dual_wield = false
-			_has_shield = false
-			_weapon_key = "battle_axe" if weapon_override.is_empty() else weapon_override
-		_:
-			_body_scale = 1.0 if is_player else 1.08
-			_is_dual_wield = false
-			_has_shield = true
-			_weapon_key = "longsword" if weapon_override.is_empty() else weapon_override
-			_shield_key = "black_knight_shield" if shield_override.is_empty() else shield_override
-
-	if scale_override > 0.1:
-		_body_scale = scale_override
-	if not shield_override.is_empty():
-		_has_shield = true
-		_shield_key = shield_override
-
-	var char_info: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, EBAssetRegistry.CHARACTERS["knight"])
-	rig_height = float(char_info["height"]) * _body_scale
-
+func _create_sockets() -> void:
+	if _model_pivot:
+		return
 	_model_pivot = Node3D.new()
-	_model_pivot.rotation.y = 0.0 # All 11 CC0 GLB characters face +Z natively!
-	_model_pivot.scale = Vector3.ONE * _body_scale
 	add_child(_model_pivot)
-
-	var ps := _load_scene(String(char_info["path"]))
-	if ps != null:
-		_char_instance = ps.instantiate()
-		_model_pivot.add_child(_char_instance)
-		var ap := _find_animation_player(_char_instance)
-		if ap != null:
-			ap.stop()
-		_skel = _find_skeleton(_char_instance)
-		if _skel != null:
-			_cache_bones()
-
-	# Scale-invariant equipment sockets attached at rig root
+	socket_armor = _model_pivot
 	socket_weapon_r = Node3D.new()
 	add_child(socket_weapon_r)
 	_weapon_holder_r = Node3D.new()
 	socket_weapon_r.add_child(_weapon_holder_r)
 
 	blade_base = Marker3D.new()
-	blade_base.position = Vector3(0, 0.22, 0)
 	socket_weapon_r.add_child(blade_base)
 	blade_tip = Marker3D.new()
-	blade_tip.position = Vector3(0, 1.28, 0)
 	socket_weapon_r.add_child(blade_tip)
 
-	_telegraph_mat = StandardMaterial3D.new()
-	_telegraph_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_telegraph_mat.albedo_color = Color(1, 1, 1, 0.0)
-	_telegraph_mat.emission_enabled = true
-	_telegraph_mat.emission = Color.WHITE
-	_telegraph_mat.emission_energy_multiplier = 4.5
-	_telegraph_blade_mesh = MeshInstance3D.new()
-	var t_cyl := CylinderMesh.new()
-	t_cyl.top_radius = 0.014
-	t_cyl.bottom_radius = 0.055
-	t_cyl.height = 1.08
-	_telegraph_blade_mesh.mesh = t_cyl
-	_telegraph_blade_mesh.material_override = _telegraph_mat
-	_telegraph_blade_mesh.position = Vector3(0, 0.78, 0)
-	_telegraph_blade_mesh.visible = false
-	socket_weapon_r.add_child(_telegraph_blade_mesh)
-
 	_telegraph_light = OmniLight3D.new()
-	_telegraph_light.position = Vector3(0, 0.85, 0)
 	_telegraph_light.light_energy = 0.0
 	_telegraph_light.omni_range = 3.2
+	_telegraph_light.visible = false
 	socket_weapon_r.add_child(_telegraph_light)
 
 	socket_shield_l = Node3D.new()
@@ -181,28 +125,92 @@ func build(p_archetype: int, primary_hex: String = "#9aa6b8", glow_hex: String =
 	_helm_holder = Node3D.new()
 	socket_helmet.add_child(_helm_holder)
 
-	var tint := Color.from_string(primary_hex, Color(0.86, 0.90, 0.96))
-	var glow := Color.from_string(glow_hex, Color(0.45, 0.80, 1.0)) if not glow_hex.is_empty() else Color.TRANSPARENT
-	_apply_pbr_tint(tint, glow, is_player)
-	_mount_weapon(_weapon_key, glow)
-	if _has_shield:
-		_mount_shield(_shield_key, tint)
-	elif _is_dual_wield:
-		_mount_offhand_blade(_weapon_key, glow)
+func _set_body(key: String, multiplier: float) -> void:
+	if key == _model_key and is_equal_approx(_body_scale, multiplier):
+		return
+	var info: Dictionary = EBAssetRegistry.CHARACTERS[key]
+	if _char_instance:
+		_clear_holder(_model_pivot)
+	_model_key = key
+	_body_scale = multiplier
+	rig_height = float(info.height) * multiplier
+	_model_pivot.scale = Vector3.ONE * multiplier
+	_char_instance = _load_scene(info.path).instantiate() as Node3D
+	_model_pivot.add_child(_char_instance)
+	for ap: AnimationPlayer in _char_instance.find_children("*", "AnimationPlayer", true, false):
+		ap.stop()
+		ap.active = false
+	_skel = _char_instance.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	_cache_bones()
+	_skeleton_to_body = Transform3D.IDENTITY
+	var n: Node = _skel
+	while n != _model_pivot:
+		if n is Node3D:
+			_skeleton_to_body = n.transform * _skeleton_to_body
+		n = n.get_parent()
+	if not _skel.has_meta("grip_r") or not _skel.has_meta("grip_l"):
+		push_error("Missing baked hand frames on %s. Reimport the character GLB." % key)
+		return
+	_right_grip = _skel.get_meta("grip_r")
+	_left_grip = _skel.get_meta("grip_l")
+	_palm_width = float(_skel.get_meta("grip_width")) * multiplier
+	_palm_radius = float(_skel.get_meta("grip_radius")) * multiplier
+	var units := _skeleton_to_body.basis.y.length()
+	_grip_offset_r = _right_grip.basis.transposed() * _right_grip.origin * units
+	_grip_offset_l = _left_grip.basis.transposed() * _left_grip.origin * units
+	_right_frame = Basis.IDENTITY
+	_left_frame = Basis.IDENTITY
 
+func _equip_hands(weapon: String, shield: String, tint: Color, glow: Color) -> void:
+	_is_dual_wield = archetype == EBTypes.EnemyArchetype.DUAL_BLADE
+	_has_shield = not shield.is_empty() and not _is_dual_wield
+	_clear_holder(_shield_holder_l)
+	_clear_holder(_weapon_holder_l)
+	_shield_key = ""
+	_mount_weapon(weapon, glow)
+	if _has_shield:
+		_mount_shield(shield, tint)
+	elif _is_dual_wield:
+		_mount_offhand_blade(weapon, glow)
+
+func _fit_player_body(armor: Dictionary, unarmed := false) -> void:
+	_create_sockets()
+	_is_player = true
+	archetype = EBTypes.EnemyArchetype.SWORD_SHIELD
+	var body_key := str(armor.get("mesh_key", "knight"))
+	_set_body(body_key, PLAYER_HEIGHT / float(EBAssetRegistry.CHARACTERS[body_key].height))
+	if unarmed:
+		Fit.relax_hands(_char_instance)
+	var tint := Color.from_string(str(armor.get("color", "#b8c6dc")), Color(0.82, 0.88, 0.96))
+	var glow := Color.from_string(str(armor.get("glow", "")), Color.TRANSPARENT)
+	_apply_pbr_tint(tint, glow, true)
+
+## For a fresh, armor-only shop mannequin. Leave the chest readable and
+## keep the hands at rest instead of grasping an invisible sword and shield.
+func display_armor(armor: Dictionary) -> void:
+	_fit_player_body(armor, true)
+	_has_shield = false
+	_cur_r_arm = Vector3(-0.32, -0.94, -0.04).normalized()
+	_cur_l_arm = Vector3(0.32, -0.94, -0.04).normalized()
+	_cur_r_fore = Vector3(0.06, -0.96, 0.27).normalized()
+	_cur_l_fore = Vector3(-0.06, -0.96, 0.27).normalized()
+	_cur_blade_up = Vector3(0, 0.27, 0.96).normalized()
+	set_process(false)
 	_apply_pose_immediate()
 
-func set_locomotion(speed_ratio: float) -> void:
-	_loco_speed = clampf(speed_ratio, 0.0, 1.2)
-	super.set_locomotion(speed_ratio)
-
-## Real-time 3D visual swap for ALL 146 items (Weapon + Shield + Swappable 3D Helmet + Armor PBR)!
 func apply_player_loadout(equipped: Dictionary) -> void:
 	var w: Dictionary = EBItemCatalog.get_item(str(equipped.get(EBTypes.EquipSlot.WEAPON, equipped.get("weapon", "wpn_oathborn"))))
 	var s: Dictionary = EBItemCatalog.get_item(str(equipped.get(EBTypes.EquipSlot.SHIELD, equipped.get("shield", "shd_wooden"))))
 	var h: Dictionary = EBItemCatalog.get_item(str(equipped.get(EBTypes.EquipSlot.HELM, equipped.get("helm", "hlm_steel"))))
 	var a: Dictionary = EBItemCatalog.get_item(str(equipped.get(EBTypes.EquipSlot.ARMOR, equipped.get("armor", "arm_leather"))))
 
+	_fit_player_body(a)
+	_has_shield = true
+	_is_dual_wield = false
+	_clear_holder(_weapon_holder_l)
+	if _crown_aura:
+		_crown_aura.free()
+		_crown_aura = null
 	var wkey: String = str(w.get("mesh_key", "longsword"))
 	if wkey.is_empty(): wkey = "longsword"
 	var wglow := Color.from_string(str(w.get("glow", "")), Color.TRANSPARENT)
@@ -212,64 +220,51 @@ func apply_player_loadout(equipped: Dictionary) -> void:
 	var skey: String = str(s.get("mesh_key", "knight_shield"))
 	if skey.is_empty(): skey = "knight_shield"
 	var scol := Color.from_string(str(s.get("color", "#8a94a6")), Color(0.85, 0.88, 0.92))
-	var sglow := Color.from_string(str(s.get("glow", "")), Color.TRANSPARENT)
-	_mount_shield(skey, scol, sglow)
+	_mount_shield(skey, scol)
 
 	var hkey: String = str(h.get("mesh_key", ""))
 	var hcol := Color.from_string(str(h.get("color", "#9aa4b4")), Color(0.85, 0.88, 0.92))
 	var hglow := Color.from_string(str(h.get("glow", "")), Color.TRANSPARENT)
-	var char_info: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, EBAssetRegistry.CHARACTERS["knight"])
-	var hid := str(h.get("id", "hlm_steel"))
-	# Mount swappable external 3D helmet cleanly (enveloping scale on built-in-helm knights so ZERO clipping!)
-	if hid != "hlm_steel" and not hkey.is_empty():
-		_mount_helmet(hkey, hcol, hglow, bool(char_info.get("built_in_helm", false)))
+	if not hkey.is_empty():
+		_mount_helmet(hkey, hcol, hglow)
 	else:
 		_clear_helmet()
 
-	var armor_hex := str(a.get("color", "#b8c6dc"))
-	var aglow := Color.from_string(str(a.get("glow", "")), Color.TRANSPARENT)
-	var armor_tint := Color.from_string(armor_hex, Color(0.82, 0.88, 0.96)).lerp(Color.WHITE, 0.35)
-	_apply_pbr_tint(armor_tint, aglow, true)
+	_apply_pose_immediate()
 
 func apply_enemy_style(enemy_def: Dictionary) -> void:
+	_create_sockets()
+	_is_player = false
 	var eid := str(enemy_def.get("id", ""))
 	var arch: int = int(enemy_def.get("archetype", EBTypes.EnemyArchetype.SWORD_SHIELD))
 	var prof: Dictionary = EBAssetRegistry.enemy_visual_profile(eid, arch)
-	var is_gk: bool = bool(enemy_def.get("is_god_king", false)) or eid == "the_god_king"
-	var is_dk: bool = bool(enemy_def.get("is_dark_knight", false)) or eid == "the_dark_knight"
-
-	var wkey: String = str(prof.get("weapon", "longsword"))
-	var skey: String = str(prof.get("shield", ""))
-	var hkey: String = str(prof.get("helm", ""))
-	var el_id: int = int(enemy_def.get("element", EBTypes.Element.NONE))
-	var el_glow := _element_color(el_id)
-
-	if is_gk:
-		_apply_pbr_tint(Color(1.0, 0.84, 0.40), Color(0.38, 0.88, 1.0), false, 0.96, 0.20)
-		_mount_weapon("moonlight_greatsword", Color(0.35, 0.88, 1.0), 1.04)
-		_mount_shield("heraldic_shield", Color(1.0, 0.85, 0.42), Color.TRANSPARENT)
-		_clear_helmet()
+	archetype = arch
+	_set_body(prof.model, float(prof.scale))
+	_clear_helmet()
+	if _crown_aura and not enemy_def.get("is_god_king", false):
+		_crown_aura.free()
+		_crown_aura = null
+	var tint := Color.from_string(str(enemy_def.get("color", "#8a94a6")), Color.WHITE).lerp(Color.WHITE, 0.42)
+	var glow := _element_color(int(enemy_def.get("element", EBTypes.Element.NONE)))
+	if bool(enemy_def.get("is_god_king", false)):
+		tint = Color(1.0, 0.84, 0.40)
+		glow = Color(0.35, 0.88, 1.0)
+		_apply_pbr_tint(tint, glow, false, 0.92, 0.36)
 		_add_god_king_crown_aura()
-	elif is_dk:
-		_apply_pbr_tint(Color(0.32, 0.30, 0.40), Color(1.0, 0.20, 0.16), false, 0.92, 0.26)
-		_mount_weapon("crimson_greatsword", Color(1.0, 0.20, 0.16), 1.04)
-		_mount_shield("black_knight_shield", Color(0.34, 0.32, 0.40), Color.TRANSPARENT)
-		_clear_helmet()
+	elif bool(enemy_def.get("is_dark_knight", false)):
+		tint = Color(0.32, 0.30, 0.40)
+		glow = Color(1.0, 0.20, 0.16)
+		_apply_pbr_tint(tint, glow, false, 0.92, 0.36)
 	elif eid == "zero_mech":
-		# Menacing gunmetal-titanium sci-fi colossus with glowing cyan reactor core!
-		_apply_pbr_tint(Color(0.42, 0.54, 0.68), Color(0.28, 0.92, 1.0), false, 0.94, 0.22)
-		_mount_weapon("void_shadow_greatsword", Color(0.35, 0.92, 1.0), 1.0)
+		tint = Color("223143")
+		glow = Color(0.28, 0.92, 1.0)
+		_apply_pbr_tint(tint, Color.TRANSPARENT, false, 0.90, 0.39)
 	else:
-		var prim := Color.from_string(str(enemy_def.get("color", "#8a94a6")), Color(0.76, 0.80, 0.86))
-		var readable := prim.lerp(Color(0.94, 0.92, 0.88), 0.48)
-		_apply_pbr_tint(readable, el_glow, false)
-		_mount_weapon(wkey, el_glow, 1.0)
-		if not skey.is_empty():
-			_has_shield = true
-			_mount_shield(skey, readable, Color.TRANSPARENT)
-		if not hkey.is_empty():
-			var cinfo: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, {})
-			_mount_helmet(hkey, readable, el_glow, bool(cinfo.get("built_in_helm", false)))
+		_apply_pbr_tint(tint, glow, false)
+	if prof.has("helmet"):
+		_mount_helmet(prof.helmet, tint, Color.TRANSPARENT)
+	_equip_hands(prof.weapon, prof.shield, tint, glow)
+	_apply_pose_immediate()
 
 func _element_color(el: int) -> Color:
 	match el:
@@ -282,187 +277,112 @@ func _element_color(el: int) -> Color:
 		EBTypes.Element.DRAIN: return Color(1.0, 0.24, 0.48)
 	return Color.TRANSPARENT
 
-func _add_royal_cape(col: Color) -> void:
-	if _cape_extra != null and is_instance_valid(_cape_extra):
-		return
-	_cape_extra = MeshInstance3D.new()
-	var m := BoxMesh.new()
-	m.size = Vector3(0.62, 1.32, 0.025)
-	_cape_extra.mesh = m
-	_cape_extra.material_override = EBMaterialsLib.cloth_banner(col)
-	_cape_extra.position = Vector3(0, 1.0 * _body_scale, -0.25 * _body_scale)
-	_cape_extra.rotation_degrees.x = -9.0
-	add_child(_cape_extra)
-
 func _add_god_king_crown_aura() -> void:
 	if _crown_aura != null and is_instance_valid(_crown_aura):
 		return
 	_crown_aura = Node3D.new()
-	_crown_aura.position = Vector3(0, rig_height + 0.14, 0)
-	add_child(_crown_aura)
+	_crown_aura.position = Vector3(0, rig_height * 0.113, 0)
+	socket_helmet.add_child(_crown_aura)
 	var halo := MeshInstance3D.new()
 	var tm := TorusMesh.new()
-	tm.inner_radius = 0.24
-	tm.outer_radius = 0.28
+	tm.inner_radius = rig_height * 0.066
+	tm.outer_radius = rig_height * 0.074
 	halo.mesh = tm
-	halo.material_override = EBMaterialsLib.emissive_mat(Color(1.0, 0.84, 0.38), 3.0)
+	halo.scale = Vector3(1.0, 1.9, 1.11)
+	halo.material_override = EBMaterialsLib.dark_gold()
 	_crown_aura.add_child(halo)
 	var gl := OmniLight3D.new()
 	gl.light_color = Color(1.0, 0.85, 0.48)
-	gl.light_energy = 1.6
-	gl.omni_range = 4.0
+	gl.light_energy = 0.4
+	gl.omni_range = 1.35
 	_crown_aura.add_child(gl)
 
 func _apply_pbr_tint(tint: Color, glow: Color, boost_hero_sheen: bool, metallic_override: float = -1.0, rough_override: float = -1.0) -> void:
 	if _char_instance == null:
 		return
-	var meshes: Array[MeshInstance3D] = []
-	_collect_meshes(_char_instance, meshes)
-	for mi in meshes:
+	for mi: MeshInstance3D in _char_instance.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
 		for surf_i in range(mi.mesh.get_surface_count()):
-			var src_mat := mi.get_active_material(surf_i)
+			var src_mat := mi.mesh.surface_get_material(surf_i)
 			if src_mat is StandardMaterial3D:
-				var m := src_mat.duplicate() as StandardMaterial3D
-				var grade := tint.lerp(Color.WHITE, 0.55) if boost_hero_sheen else tint
-				m.albedo_color = grade
-				if metallic_override >= 0.0:
-					m.metallic = maxf(m.metallic, metallic_override)
-				if rough_override >= 0.0:
-					m.roughness = minf(m.roughness, rough_override)
+				var m := Fit.instance_material(mi, surf_i)
+				var grade := tint.lerp(Color.WHITE, 0.28) if boost_hero_sheen else tint
+				m.albedo_color = src_mat.albedo_color * grade
+				m.metallic = metallic_override if metallic_override >= 0.0 else src_mat.metallic
+				m.roughness = rough_override if rough_override >= 0.0 else src_mat.roughness
 				m.rim_enabled = true
-				m.rim = 0.50 if boost_hero_sheen else 0.42
+				m.rim = 0.33 if boost_hero_sheen else 0.28
 				m.rim_tint = 0.45
-				if glow.a > 0.1 and m.emission_enabled:
-					m.emission = glow
-					m.emission_energy_multiplier = 2.0
-				mi.set_surface_override_material(surf_i, m)
+				m.emission = glow if glow.a > 0.1 else src_mat.emission
+				m.emission_energy_multiplier = 1.4 if glow.a > 0.1 else src_mat.emission_energy_multiplier
 
-## Universal exact-vertex-centroid weapon mounter:
-## Aligns pommel -> tip onto +Y, scales strictly proportional to target_len (rig_height * ratio),
-## and seats the EXACT 3D leather grip centroid (`grip_pt`) at local (0, 0, 0) = dead center of palm!
-static func align_weapon_instance(inst: Node3D, wdef: Dictionary, target_len: float) -> float:
-	var pommel: Vector3 = wdef["pommel"]
-	var tip: Vector3 = wdef["tip"]
-	var grip_pt: Vector3 = wdef.get("grip_pt", pommel.lerp(tip, 0.16))
-	var raw_vec := tip - pommel
-	var raw_len := maxf(0.05, raw_vec.length())
-	var axis := raw_vec / raw_len
-	var q: Quaternion
-	var d := clampf(axis.dot(Vector3.UP), -1.0, 1.0)
-	if d > 0.9999:
-		q = Quaternion.IDENTITY
-	elif d < -0.9999:
-		q = Quaternion(Vector3.RIGHT, PI)
-	else:
-		q = Quaternion(axis, Vector3.UP)
+func _clear_holder(holder: Node3D) -> void:
+	for part in holder.get_children():
+		part.free()
 
-	var s := target_len / raw_len
-	var rotated_grip := q * (grip_pt * s)
-	inst.basis = Basis(q) * Basis.from_scale(Vector3.ONE * s)
-	inst.position = -rotated_grip
-	var tip_y: float = (q * ((tip - grip_pt) * s)).y
-	return maxf(0.45, tip_y)
+func _place_weapon(holder: Node3D, def: Dictionary, length: float, tint: Color, glow: Color) -> Node3D:
+	_clear_holder(holder)
+	var inst := _load_scene(def.path).instantiate() as Node3D
+	inst.transform = Fit.weapon(def, length, _palm_radius)
+	Fit.finish(inst, tint, glow, 0.24 if def.path.ends_with("moonlight_greatsword.glb") else 0.12)
+	holder.add_child(inst)
+	# The imported X axis can be the blade's *length*. Measure across the
+	# shaft in socket space, after rotating the mesh into its grip frame.
+	var handle_radius := inst.basis.transposed().x.length() * float(def.radius)
+	if handle_radius < 0.91 * _palm_radius:
+		var wrap := MeshInstance3D.new()
+		wrap.mesh = Fit.grip_wrap()
+		wrap.scale = Vector3(_palm_radius, _palm_width, _palm_radius)
+		holder.add_child(wrap)
+	return inst
 
 func _mount_weapon(key: String, glow: Color = Color.TRANSPARENT, scale_mult: float = 1.0, tint: Color = Color.WHITE) -> void:
-	for c in _weapon_holder_r.get_children():
-		c.queue_free()
-	var wdef: Dictionary = EBAssetRegistry.WEAPONS.get(key, EBAssetRegistry.WEAPONS["longsword"])
-	var ps := _load_scene(String(wdef["path"]))
-	if ps == null:
-		return
-	var inst := ps.instantiate() as Node3D
-	_weapon_holder_r.add_child(inst)
-	var target_len: float = rig_height * float(wdef.get("ratio", 0.56)) * scale_mult
-	var tip_y := align_weapon_instance(inst, wdef, target_len)
-	blade_base.position = Vector3(0, tip_y * 0.16, 0)
-	blade_tip.position = Vector3(0, tip_y, 0)
-	_grade_equipment_meshes(inst, tint, glow, key == "moonlight" or key == "moonlight_greatsword")
+	_weapon_key = key
+	var def: Dictionary = EBAssetRegistry.WEAPONS[key]
+	_weapon_length = rig_height * float(def.ratio) * scale_mult
+	if _is_dual_wield:
+		_weapon_length = minf(_weapon_length, rig_height * 0.48)
+	_blade_materials.clear()
+	_lit = false
+	var inst := _place_weapon(_weapon_holder_r, def, _weapon_length, tint, glow)
+	var start: Vector3 = def.pommel.lerp(def.tip, def.get("head", 0.30))
+	blade_base.position = inst.transform * start
+	blade_tip.position = inst.transform * def.tip
+	_telegraph_light.position = blade_base.position.lerp(blade_tip.position, 0.65)
+	for mi: MeshInstance3D in inst.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var mat := mi.get_surface_override_material(i) as StandardMaterial3D
+			if mat:
+				_blade_materials.append({"mat": mat, "on": mat.emission_enabled, "color": mat.emission, "power": mat.emission_energy_multiplier})
 
 func _mount_offhand_blade(key: String, glow: Color) -> void:
-	for c in _weapon_holder_l.get_children():
-		c.queue_free()
-	var wdef: Dictionary = EBAssetRegistry.WEAPONS.get(key, EBAssetRegistry.WEAPONS["chaos_katana"])
-	var ps := _load_scene(String(wdef["path"]))
-	if ps == null:
-		return
-	var inst := ps.instantiate() as Node3D
-	_weapon_holder_l.add_child(inst)
-	align_weapon_instance(inst, wdef, rig_height * 0.46)
-	_grade_equipment_meshes(inst, Color.WHITE, glow, false)
+	_place_weapon(_weapon_holder_l, EBAssetRegistry.WEAPONS[key], _weapon_length, Color.WHITE, glow)
 
-func _mount_shield(key: String, tint: Color, _glow: Color = Color.TRANSPARENT) -> void:
-	for c in _shield_holder_l.get_children():
-		c.queue_free()
-	var sdef: Dictionary = EBAssetRegistry.SHIELDS.get(key, EBAssetRegistry.SHIELDS["black_knight_shield"])
-	var ps := _load_scene(String(sdef["path"]))
-	if ps == null:
-		return
-	var inst := ps.instantiate() as Node3D
+func _mount_shield(key: String, tint: Color) -> void:
+	_clear_holder(_shield_holder_l)
+	_shield_key = "black_knight_shield" if key == "black_knight" else key
+	var def: Dictionary = EBAssetRegistry.SHIELDS[_shield_key]
+	var inst := _load_scene(def.path).instantiate() as Node3D
+	var height := rig_height * float(def.ratio)
+	inst.transform = Fit.shield(def, height, _palm_width)
+	Fit.finish(inst, tint, Color.TRANSPARENT)
 	_shield_holder_l.add_child(inst)
-	# Strictly proportional to character stature (e.g. 0.36 * 1.89m = 0.68m tall heater shield!)
-	var desired_h: float = rig_height * float(sdef.get("ratio", 0.36))
-	var sc: float = desired_h / maxf(0.1, float(sdef.get("raw_h", 0.75)))
-	inst.scale = Vector3.ONE * sc
-	inst.rotation_degrees = Vector3(float(sdef["tilt_x"]), 0.0, 0.0)
-	inst.position = Vector3(0, -float(sdef.get("center_y", 0.38)) * sc, 0.02)
-	_grade_equipment_meshes(inst, tint.lerp(Color.WHITE, 0.45), Color.TRANSPARENT, false)
+	_shield_holder_l.add_child(Fit.shield_grip(def, height, _palm_width))
 
 func _clear_helmet() -> void:
 	_helm_key = ""
-	for c in _helm_holder.get_children():
-		c.queue_free()
+	_clear_holder(_helm_holder)
 
-func _mount_helmet(key: String, tint: Color, glow: Color = Color.TRANSPARENT, envelop_built_in: bool = false) -> void:
+func _mount_helmet(key: String, tint: Color, glow: Color) -> void:
 	_clear_helmet()
-	if not EBAssetRegistry.HELMETS.has(key):
-		return
 	_helm_key = key
 	var hdef: Dictionary = EBAssetRegistry.HELMETS[key]
-	var ps := _load_scene(String(hdef["path"]))
-	if ps == null:
-		return
-	var inst := ps.instantiate() as Node3D
+	var body: Dictionary = EBAssetRegistry.CHARACTERS[_model_key]
+	var inst := Fit.helmet(hdef, rig_height * float(hdef.ratio) * float(body.get("helm_scale", 1.0)))
+	inst.position = body.get("helm_seat", Vector3(0, -0.036, 0.01)) * rig_height
+	Fit.finish(inst, tint, glow)
 	_helm_holder.add_child(inst)
-	# Scale proportional to character head span (~0.17 * rig_height; 1.24x enveloping when over built-in sallet -> ZERO clipping!)
-	var desired_h: float = rig_height * (0.215 if envelop_built_in else 0.175)
-	var sc: float = desired_h / maxf(0.1, float(hdef.get("raw_h", 0.40)))
-	inst.scale = Vector3.ONE * sc
-	inst.position = Vector3(0, float(hdef.get("y_off", -0.05)) * sc, 0.015 * _body_scale)
-	_grade_equipment_meshes(inst, tint.lerp(Color.WHITE, 0.42), glow, false)
-
-func _grade_equipment_meshes(root_n: Node, tint: Color, glow: Color, strong_glow: bool) -> void:
-	var meshes: Array[MeshInstance3D] = []
-	_collect_meshes(root_n, meshes)
-	for mi in meshes:
-		if mi.mesh == null:
-			continue
-		for si in range(mi.mesh.get_surface_count()):
-			var sm := mi.get_active_material(si)
-			if sm is StandardMaterial3D:
-				var m := sm.duplicate() as StandardMaterial3D
-				m.albedo_color = tint.lerp(Color.WHITE, 0.62)
-				m.metallic = maxf(m.metallic, 0.78)
-				m.roughness = minf(m.roughness, 0.30)
-				m.rim_enabled = true
-				m.rim = 0.62
-				m.rim_tint = 0.65
-				# Keep sculpted PBR details & engravings crisp — NEVER wash out whole surface with flat emission!
-				if strong_glow:
-					m.emission_enabled = true
-					m.emission = glow if glow.a > 0.2 else Color(0.32, 0.85, 1.0)
-					m.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-					m.emission_energy_multiplier = 0.45
-				elif glow.a > 0.2 and m.emission_enabled:
-					m.emission = glow
-					m.emission_energy_multiplier = 0.65
-				elif glow.a > 0.2:
-					m.emission_enabled = true
-					m.emission = glow
-					m.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-					m.emission_energy_multiplier = 0.12
-				mi.set_surface_override_material(si, m)
 
 func _cache_bones() -> void:
 	_bones.clear()
@@ -470,25 +390,14 @@ func _cache_bones() -> void:
 	for i in range(_skel.get_bone_count()):
 		_bones[_skel.get_bone_name(i)] = i
 
-func _find_skeleton(n: Node) -> Skeleton3D:
-	if n is Skeleton3D: return n as Skeleton3D
-	for c in n.get_children():
-		var f := _find_skeleton(c)
-		if f != null: return f
-	return null
-
-func _find_animation_player(n: Node) -> AnimationPlayer:
-	if n is AnimationPlayer: return n as AnimationPlayer
-	for c in n.get_children():
-		var f := _find_animation_player(c)
-		if f != null: return f
-	return null
-
-func _collect_meshes(n: Node, out: Array[MeshInstance3D]) -> void:
-	if n is MeshInstance3D: out.append(n as MeshInstance3D)
-	for c in n.get_children(): _collect_meshes(c, out)
+func extend_dodge(seconds: float) -> void:
+	# Stay off-centre for the same extra time the held input grants in combat.
+	if _pose == "dodge_l" or _pose == "dodge_r":
+		_pose_duration += seconds
 
 func _process(delta: float) -> void:
+	if not _skel or not is_visible_in_tree():
+		return
 	_clock += delta
 	_pose_time += delta
 	var t := clampf(_pose_time / maxf(0.05, _pose_duration), 0.0, 1.0)
@@ -499,10 +408,10 @@ func _process(delta: float) -> void:
 		_telegraph_color = Color.TRANSPARENT
 
 	var breath := sin(_clock * 2.5) * 0.04
-	var r_arm := Vector3(-0.42, -0.52 + breath, 0.72)
-	var r_fore := Vector3(-0.18, 0.32 + breath, 0.92)
-	var l_arm := Vector3(0.56, -0.54 - breath, 0.62)
-	var l_fore := Vector3(0.16, 0.12, 0.96)
+	var r_arm := Vector3(-0.32, -0.89 + breath, 0.32)
+	var r_fore := Vector3(-0.13, 0.07 + breath, 0.98)
+	var l_arm := Vector3(0.34, -0.85 - breath, 0.39)
+	var l_fore := Vector3(-0.17, 0.04, 0.98)
 	var r_leg := Vector3(-0.08, -0.96, -0.24)
 	var r_shin := Vector3(-0.06, -0.96, -0.26)
 	var l_leg := Vector3(0.08, -0.96, 0.24)
@@ -510,7 +419,19 @@ func _process(delta: float) -> void:
 	var spine_rot := Vector3(0.05, 0.22, 0.0)
 	var head_rot := Vector3(-0.03, -0.18, 0.0)
 	var hips_off := Vector3(0.0, -0.04 + breath * 0.2, 0.0)
-	var blade_up := Vector3(-0.30, 0.88, 0.35)
+	var blade_up := Vector3(-0.20, 0.94, 0.28)
+	if _is_player and duel_opponent_height > 0.0:
+		# A giant holds its hammer lower and farther out than a swordsman.
+		# Move the point into the space between that hand and the torso.
+		var high := smoothstep(2.32, 2.94, duel_opponent_height)
+		blade_up = Vector3(0.15, 0.98, 0.06).lerp(Vector3(-0.14, 0.93, 0.25), high)
+	elif archetype == EBTypes.EnemyArchetype.GIANT_TITAN:
+		r_arm = Vector3(-0.45, -0.85, 0.24)
+		r_fore = Vector3(-0.28, -0.30 + breath, 0.91)
+		blade_up = Vector3(-0.66, 0.68, 0.32)
+		l_fore = Vector3(0.25, -0.58, 0.80)
+	elif _is_dual_wield:
+		blade_up = Vector3(-0.61, 0.65, 0.45)
 	var piv_off := Vector3.ZERO
 	var piv_yaw := 0.0
 	var piv_pitch := 0.0
@@ -538,11 +459,18 @@ func _process(delta: float) -> void:
 		"windup":
 			var coil := ease(t, 0.45)
 			var dv := _dir_vec(_pose_dir)
-			r_arm = Vector3(-0.55 - dv.x * 0.55, 0.35 + dv.y * 0.55, 0.35 - coil * 0.45).normalized()
-			r_fore = Vector3(-0.30 - dv.x * 0.45, 0.65 + dv.y * 0.40, 0.55 - coil * 0.35).normalized()
-			blade_up = Vector3(-dv.x * 0.65, 0.72 + dv.y * 0.35, -0.25).normalized()
-			l_arm = Vector3(0.48, -0.25, 0.82)
-			l_fore = Vector3(0.12, 0.20, 0.95)
+			r_arm = Vector3(-0.68 - dv.x * 0.28, 0.05 + dv.y * 0.35, 0.60 - coil * 0.57).normalized()
+			r_fore = Vector3(-dv.x * 0.39, 0.56 + dv.y * 0.21, 0.70).normalized()
+			blade_up = Vector3(-dv.x * 0.58, 0.68 + dv.y * 0.20, -0.55).normalized()
+			l_arm = Vector3(0.62, -0.62, 0.46)
+			l_fore = Vector3(0.25, -0.13, 0.92)
+			if archetype == EBTypes.EnemyArchetype.GIANT_TITAN:
+				# Open the free arm to counterbalance the hammer, below the face.
+				r_arm = Vector3(-0.87, -0.31 + coil * 0.35, 0.36)
+				r_fore = Vector3(-0.22, 0.44 + coil * 0.20, 0.76)
+				blade_up = Vector3(-0.78, 0.42 + coil * 0.10, 0.17)
+				l_arm = Vector3(0.81, -0.43, 0.26)
+				l_fore = Vector3(0.36, -0.27, 0.88)
 			spine_rot = Vector3(-0.10 * coil, (-0.52 if dv.x <= 0.0 else 0.52) * coil, 0.08 * dv.x * coil)
 			hips_off = Vector3(0, -0.09 * coil, -0.10 * coil)
 			blend_speed = 18.0
@@ -552,6 +480,10 @@ func _process(delta: float) -> void:
 			r_arm = Vector3(lerpf(-0.65, 0.55, snap) * (1.0 if dv.x >= 0.0 else -1.0), lerpf(0.55, -0.35, snap), 0.88).normalized()
 			r_fore = Vector3(lerpf(-0.35, 0.65, snap) * (1.0 if dv.x >= 0.0 else -1.0), lerpf(0.45, -0.20, snap), 0.96).normalized()
 			blade_up = Vector3(dv.x * 0.78, lerpf(0.85, -0.35, snap), 0.75).normalized()
+			if _has_shield:
+				# Pull the shield back as the sword crosses the body.
+				l_arm = Vector3(0.75, -0.54, 0.25 - 0.60 * snap)
+				l_fore = Vector3(0.32, -0.16, 0.88)
 			spine_rot = Vector3(0.24 * snap, lerpf(-0.48, 0.62, snap) * (1.0 if dv.x >= 0.0 else -1.0), 0.0)
 			piv_off = Vector3(0, (sin(t * PI) * 0.55) if _pose == "jump_finisher" else 0.0, 0.38 * sin(t * PI))
 			blend_speed = 28.0
@@ -575,8 +507,8 @@ func _process(delta: float) -> void:
 			r_leg = Vector3(-0.24 * k, -0.88, -0.18)
 			blend_speed = 26.0
 		"block":
-			l_arm = Vector3(0.24, -0.15, 0.96).normalized()
-			l_fore = Vector3(-0.58, 0.25, 0.78).normalized()
+			l_arm = Vector3(0.01, -0.42, 0.88).normalized()
+			l_fore = Vector3(-0.72, 0.22, 0.68).normalized()
 			r_arm = Vector3(-0.55, -0.38, 0.68)
 			r_fore = Vector3(-0.25, 0.28, 0.90)
 			blade_up = Vector3(-0.45, 0.85, 0.24)
@@ -585,8 +517,8 @@ func _process(delta: float) -> void:
 			blend_speed = 24.0
 		"block_hit":
 			var k := sin(t * PI)
-			l_arm = Vector3(0.24, -0.08, 0.94).normalized()
-			l_fore = Vector3(-0.60, 0.32, 0.74).normalized()
+			l_arm = Vector3(0.02, -0.40, 0.89).normalized()
+			l_fore = Vector3(-0.74, 0.29, 0.66).normalized()
 			spine_rot = Vector3(-0.24 * k, 0.44, 0.0)
 			piv_off = Vector3(0, 0, -0.28 * k)
 			blend_speed = 30.0
@@ -637,9 +569,8 @@ func _process(delta: float) -> void:
 			l_arm = Vector3(0.65, -0.15, 0.72)
 			blend_speed = 18.0
 		"phase_retreat":
-			var spin := ease(minf(t * 1.4, 1.0), 0.4)
 			piv_off = Vector3(0, sin(minf(t * 1.4, 1.0) * PI) * 0.35, -0.85 * sin(t * PI))
-			piv_yaw = TAU * spin if t < 0.65 else 0.0
+			piv_yaw = TAU * smoothstep(0.04, 0.88, t)
 			spine_rot = Vector3(-0.22 * sin(t * PI), 0.45 * sin(t * PI), 0.0)
 			r_arm = Vector3(-0.78, 0.28, 0.50).normalized()
 			r_fore = Vector3(-0.35, 0.72, 0.58).normalized()
@@ -674,12 +605,13 @@ func _process(delta: float) -> void:
 			l_arm = Vector3(0.62, -0.30, 0.65)
 			blend_speed = 20.0
 		"death":
-			var fall := ease(minf(t * 1.25, 1.0), 0.35)
-			piv_pitch = -1.32 * fall
-			piv_off = Vector3(0, -0.82 * fall, -0.55 * fall)
-			spine_rot = Vector3(-0.35 * fall, 0.25 * fall, 0.0)
+			var fall := smoothstep(0.12, 0.94, t)
+			piv_pitch = -1.44 * fall
+			piv_off = Vector3(0, 0.083 * rig_height * fall, -0.32 * fall)
+			spine_rot = Vector3(-0.06 * fall, 0.25 * fall, 0.0)
 			r_arm = Vector3(-0.85, -0.35, 0.30)
 			l_arm = Vector3(0.85, -0.35, 0.30)
+			blade_up = Vector3(-0.98, -0.12, 0.05)
 			blend_speed = 10.0
 
 	var k_dt := clampf(delta * blend_speed, 0.0, 1.0)
@@ -696,39 +628,62 @@ func _process(delta: float) -> void:
 	_cur_hips_offset = _cur_hips_offset.lerp(hips_off, k_dt)
 	_cur_blade_up = _cur_blade_up.lerp(blade_up.normalized(), k_dt).normalized()
 	_cur_pivot_offset = _cur_pivot_offset.lerp(piv_off, k_dt)
-	_cur_pivot_yaw = lerpf(_cur_pivot_yaw, piv_yaw, k_dt)
+	_cur_pivot_yaw = lerp_angle(_cur_pivot_yaw, piv_yaw, k_dt)
 	_cur_pivot_pitch = lerpf(_cur_pivot_pitch, piv_pitch, k_dt)
 
-	_apply_skeleton_pose()
+	_apply_skeleton_pose(delta)
 	_sync_equipment_sockets()
 	_update_telegraph_vfx(delta)
 
 func _apply_pose_immediate() -> void:
+	if not is_inside_tree():
+		return
 	_apply_skeleton_pose()
 	_sync_equipment_sockets()
 
-func _apply_skeleton_pose() -> void:
+func _apply_skeleton_pose(dt: float = 1.0) -> void:
 	if _model_pivot == null:
 		return
 	_model_pivot.position = _cur_pivot_offset + Vector3(0, _cur_hips_offset.y, 0)
 	_model_pivot.rotation = Vector3(_cur_pivot_pitch, _cur_pivot_yaw, 0.0)
 	if _skel == null:
 		return
+	var last_r := _skel.get_bone_global_pose(_bones["RightForeArm"]).basis.orthonormalized()
+	var last_l := _skel.get_bone_global_pose(_bones["LeftForeArm"]).basis.orthonormalized()
 	_skel.reset_bone_poses()
 
 	_rotate_bone_delta("Spine02", _cur_spine_rot * 0.35)
 	_rotate_bone_delta("Spine01", _cur_spine_rot * 0.35)
 	_rotate_bone_delta("Spine", _cur_spine_rot * 0.30)
 	_rotate_bone_delta("Head", _cur_head_rot)
+	if not _helm_key.is_empty():
+		# Closed external helmets replace the embedded head/plume. The original
+		# rest scale is restored by reset_bone_poses when the helmet is removed.
+		_skel.set_bone_pose_scale(_bones["Head"], Vector3.ONE * 0.16)
 
-	_aim_bone_dir("RightArm", _cur_r_arm)
-	_aim_bone_dir("RightForeArm", _cur_r_fore)
-	_aim_bone_dir("LeftArm", _cur_l_arm)
-	_aim_bone_dir("LeftForeArm", _cur_l_fore)
-	_aim_bone_dir("RightUpLeg", _cur_r_leg)
-	_aim_bone_dir("RightLeg", _cur_r_shin)
-	_aim_bone_dir("LeftUpLeg", _cur_l_leg)
-	_aim_bone_dir("LeftLeg", _cur_l_shin)
+	if archetype == EBTypes.EnemyArchetype.POLEARM and not _has_shield:
+		_pose_polearm(dt)
+	else:
+		_aim_bone_dir("RightArm", _cur_r_arm)
+		_aim_bone_dir("RightForeArm", _cur_r_fore)
+		_aim_bone_dir("LeftArm", _cur_l_arm)
+		_aim_bone_dir("LeftForeArm", _cur_l_fore)
+		_right_frame = _hand_frame(_cur_r_fore, _cur_blade_up, _right_frame, dt)
+		if _has_shield:
+			var forward := Vector3(0.46, 0.05, 0.89)
+			if _pose == "block" or _pose == "block_hit":
+				forward = Vector3(0.06, 0.04, 1.0)
+			var normal := (forward + _cur_l_fore * 0.35).normalized()
+			_left_frame = _left_frame.slerp(Basis.looking_at(-normal, Vector3.UP), minf(1.0, dt * 24.0))
+		else:
+			var axis := Vector3(0.52, 0.76, 0.37) if _is_dual_wield else Vector3.UP
+			if _is_player:
+				axis = _cur_blade_up
+			_left_frame = _hand_frame(_cur_l_fore, axis, _left_frame, dt)
+	_pose_wrist("RightHand", _right_grip, _right_frame, last_r, dt)
+	_pose_wrist("LeftHand", _left_grip, _left_frame, last_l, dt)
+	_pose_leg("Right", _cur_r_leg, _cur_r_shin)
+	_pose_leg("Left", _cur_l_leg, _cur_l_shin)
 
 func _rotate_bone_delta(bname: String, euler: Vector3) -> void:
 	if not _bones.has(bname):
@@ -766,85 +721,128 @@ func _shortest_arc_quat(from_v: Vector3, to_v: Vector3) -> Quaternion:
 		return Quaternion(ortho.normalized(), PI)
 	return Quaternion(a, b)
 
+## Transport the previous edge as the shaft turns. Crossing the parallel
+## position during a thrust must not flip the wrist or blade by 180 degrees.
+func _hand_frame(reach: Vector3, direction: Vector3, previous: Basis, dt: float) -> Basis:
+	var y := direction.normalized()
+	if y.is_zero_approx():
+		return previous
+	var turn := _shortest_arc_quat(previous.y, y)
+	if turn.get_angle() > 24.0 * dt:
+		turn = Quaternion.IDENTITY.slerp(turn, 24.0 * dt / turn.get_angle())
+		y = (turn * previous.y).normalized()
+	var x := (turn * previous.x).slide(y).normalized()
+	var edge := y.cross(reach)
+	if edge.length_squared() > 0.01:
+		var roll := x.signed_angle_to(edge.normalized(), y)
+		var limit := dt * 16.0 * smoothstep(0.01, 0.15, edge.length_squared())
+		x = x.rotated(y, clampf(roll, -limit, limit))
+	return Basis(x, y, x.cross(y).normalized())
+
+func _pose_wrist(hand: String, grip: Transform3D, target: Basis, previous: Basis, dt: float) -> void:
+	var index: int = _bones[hand]
+	var parent := _skel.get_bone_parent(index)
+	var fore := _skel.get_bone_global_pose(parent).basis.orthonormalized()
+	var desired := _skeleton_to_body.basis.orthonormalized().transposed() * target * grip.basis.transposed()
+	# Distribute pronation along the forearm instead of pinching the wrist.
+	var rest := _skel.get_bone_rest(index).basis.orthonormalized()
+	var delta := fore.transposed() * desired * rest.transposed()
+	var twist := atan2(delta.z.x - delta.x.z, delta.x.x + delta.z.z)
+	# atan2 has a branch cut at +/-PI. Bound the actual change around the
+	# elbow, not the raw angle relative to a freshly reset skeleton.
+	var prior_x := _shortest_arc_quat(previous.y, fore.y) * previous.x
+	var prior_roll := fore.x.signed_angle_to(prior_x, fore.y)
+	var change := angle_difference(prior_roll, twist * 0.62)
+	var roll := Quaternion(Vector3.UP, prior_roll + clampf(change, -16.0 * dt, 16.0 * dt))
+	_skel.set_bone_pose_rotation(parent, (_skel.get_bone_pose_rotation(parent) * roll).normalized())
+	_skel.set_bone_pose_rotation(index, ((fore * Basis(roll)).transposed() * desired).get_rotation_quaternion().normalized())
+
+func _body_joint(name: String) -> Vector3:
+	return _skeleton_to_body * _skel.get_bone_global_pose(_bones[name]).origin
+
+## Place both palms on one line BEFORE posing the arms. The centre is
+## constrained to both reach spheres, so neither hand needs to stretch.
+func _pose_polearm(dt: float) -> void:
+	var axis := (Vector3(0.99, 0.02, 0.10) + _cur_blade_up * 0.90).normalized()
+	_right_frame = _hand_frame(Vector3.BACK, axis, _right_frame, dt)
+	axis = _right_frame.y
+	_left_frame = _hand_frame(Vector3.BACK, -axis, _left_frame, dt)
+	var half_span := 0.087 * _weapon_length / _body_scale
+	var right := _body_joint("RightArm")
+	var left := _body_joint("LeftArm")
+	var r_limit := _arm_length("Right")
+	var l_limit := _arm_length("Left")
+	var r_offset := axis * half_span + _right_frame * _grip_offset_r
+	var l_offset := -axis * half_span + _left_frame * _grip_offset_l
+	var center := right.lerp(left, 0.5) + Vector3(_cur_r_arm.x * 0.12, _cur_r_arm.y * 0.5, 0.91) * minf(r_limit, l_limit)
+	for i in 4:
+		center = right + r_offset + (center - right - r_offset).limit_length(r_limit)
+		center = left + l_offset + (center - left - l_offset).limit_length(l_limit)
+	_reach("RightArm", "RightForeArm", "RightHand", center - r_offset, Vector3(-0.62, -1, -0.24))
+	_reach("LeftArm", "LeftForeArm", "LeftHand", center - l_offset, Vector3(0.62, -1, -0.24))
+
+func _arm_length(side: String) -> float:
+	var elbow := _body_joint(side + "ForeArm")
+	return (elbow.distance_to(_body_joint(side + "Arm")) + elbow.distance_to(_body_joint(side + "Hand"))) * 0.985
+
+## Retain the original sole height and foot angle on the ground. A bent-knee
+## rest pose cannot be straightened like a human leg (notably the brute).
+func _pose_leg(side: String, thigh: Vector3, shin: Vector3) -> void:
+	var top := side + "UpLeg"
+	var mid := side + "Leg"
+	var end := side + "Foot"
+	var foot: int = _bones[end]
+	var rest := _skel.get_bone_global_rest(foot)
+	var hip := _body_joint(top)
+	var knee := _body_joint(mid)
+	var target := hip + thigh * hip.distance_to(knee) + shin * knee.distance_to(_body_joint(end))
+	var lift := maxf(0.0, thigh.z - shin.z - 0.11) * 0.26
+	target.y = (_skeleton_to_body * rest).origin.y + lift - (_cur_hips_offset.y + minf(_cur_pivot_offset.y, 0.0)) / _body_scale
+	_reach(top, mid, end, target, Vector3(signf(thigh.x) * 0.17, 0, 1))
+	var parent := _skel.get_bone_global_pose(_bones[mid]).basis.orthonormalized()
+	_skel.set_bone_pose_rotation(foot, (parent.transposed() * rest.basis.orthonormalized()).get_rotation_quaternion())
+
+func _reach(top: String, mid: String, end: String, target: Vector3, pole_dir: Vector3) -> void:
+	var start := _body_joint(top)
+	var joint := _body_joint(mid)
+	var upper := start.distance_to(joint)
+	var lower := joint.distance_to(_body_joint(end))
+	var ray := (target - start).normalized()
+	var dist := clampf(target.distance_to(start), absf(upper - lower) + 0.0001, upper + lower - 0.0001)
+	var along := (upper*upper - lower*lower + dist*dist) / (2.0 * dist)
+	var pole := pole_dir.slide(ray).normalized()
+	var bend := ray * along + pole * sqrt(maxf(0, upper*upper - along*along))
+	_aim_bone_dir(top, bend)
+	_aim_bone_dir(mid, ray * dist - bend)
+
 func _bone_local_xform(bname: String) -> Transform3D:
-	if _skel == null or not _bones.has(bname):
-		return Transform3D(Basis.IDENTITY, Vector3(0, 1.2 * _body_scale, 0))
-	var idx: int = _bones[bname]
-	var bp := _skel.get_bone_global_pose(idx)
-	var n: Node = _skel
-	var xform := Transform3D.IDENTITY
-	while n != null and n != self:
-		if n is Node3D:
-			xform = (n as Node3D).transform * xform
-		n = n.get_parent()
-	return xform * bp
+	return _model_pivot.transform * _skeleton_to_body * _skel.get_bone_global_pose(_bones[bname])
 
 func _sync_equipment_sockets() -> void:
 	if _skel == null:
 		return
-	var cinfo: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, {})
-	var palm_ratio: float = float(cinfo.get("palm_ratio", 0.34))
-
-	# Right hand weapon socket: proportional palm center past wrist so ALL 11 rigs (1.5m..3.4m) grip dead-center!
-	var r_hand := _bone_local_xform("RightHand").origin
-	var r_elbow := _bone_local_xform("RightForeArm").origin
-	var r_seg := r_hand - r_elbow
-	var r_flen := maxf(0.12, r_seg.length())
-	var r_fdir := (r_seg / r_flen) if r_seg.length_squared() > 0.0001 else Vector3(0, 0, 1)
-	var palm_pos := r_hand + r_fdir * (r_flen * palm_ratio)
-
-	# Keep blade naturally coupled to forearm plane (prevents awkward wrist snapping on windups!)
-	var desired_blade_y := (_model_pivot.basis.orthonormalized() * _cur_blade_up).normalized()
-	var blade_y := desired_blade_y.lerp((r_fdir * 0.30 + Vector3.UP * 0.95).normalized(), 0.20).normalized()
-	var blade_x := r_fdir.cross(blade_y)
-	if blade_x.length_squared() < 0.001: blade_x = Vector3.RIGHT
-	blade_x = blade_x.normalized()
-	var blade_z := blade_x.cross(blade_y).normalized()
-	blade_x = blade_y.cross(blade_z).normalized()
-	socket_weapon_r.transform = Transform3D(Basis(blade_x, blade_y, blade_z), palm_pos)
-
-	# Left forearm shield (snugly strapped directly onto outer vambrace — ZERO floating gap!) or dual offhand blade
-	var l_hand := _bone_local_xform("LeftHand").origin
-	var l_elbow := _bone_local_xform("LeftForeArm").origin
-	var l_seg := l_hand - l_elbow
-	var l_flen := maxf(0.12, l_seg.length())
-	var l_fdir := (l_seg / l_flen) if l_seg.length_squared() > 0.0001 else Vector3(0, 0, 1)
-	if _has_shield:
-		var is_blk := (_pose == "block" or _pose == "block_hit")
-		var sh_z := (Vector3(0.14, 0.04, 0.99) if is_blk else Vector3(0.68, 0.05, 0.73)).normalized()
-		# Offset cleanly outside left fingers/gauntlet so ZERO fingers ever clip through the shield front face!
-		var sh_pos := l_elbow.lerp(l_hand, 0.62) + sh_z * (l_flen * 0.50 + 0.09)
-		var sh_y := Vector3.UP
-		var sh_x := sh_y.cross(sh_z).normalized()
-		sh_y = sh_z.cross(sh_x).normalized()
-		socket_shield_l.transform = Transform3D(Basis(sh_x, sh_y, sh_z), sh_pos)
-	else:
-		var l_palm := l_hand + l_fdir * (l_flen * palm_ratio)
-		var lb_y := (_model_pivot.basis.orthonormalized() * Vector3(0.28, 0.85, 0.44).normalized()).normalized()
-		var lb_x := l_fdir.cross(lb_y)
-		if lb_x.length_squared() < 0.001: lb_x = Vector3.RIGHT
-		lb_x = lb_x.normalized()
-		var lb_z := lb_x.cross(lb_y).normalized()
-		socket_shield_l.transform = Transform3D(Basis(lb_x, lb_y, lb_z), l_palm)
-
-	# Swappable 3D Helmet Socket tracking Head bone cleanly!
-	if not _helm_key.is_empty():
+	# Apply the bind-space offset before stripping centimetre and body scale.
+	socket_weapon_r.transform = (_bone_local_xform("RightHand") * _right_grip).orthonormalized()
+	socket_shield_l.transform = (_bone_local_xform("LeftHand") * _left_grip).orthonormalized()
+	if not _helm_key.is_empty() or _crown_aura:
 		var head_xf := _bone_local_xform("Head")
-		socket_helmet.transform = Transform3D(head_xf.basis.orthonormalized(), head_xf.origin)
+		var rest := _skeleton_to_body * _skel.get_bone_global_rest(_bones["Head"])
+		socket_helmet.transform = Transform3D(head_xf.basis.orthonormalized() * rest.basis.orthonormalized().transposed(), head_xf.origin)
 
 func _update_telegraph_vfx(delta: float) -> void:
-	if _telegraph_light == null or _telegraph_blade_mesh == null:
-		return
-	if _telegraph_color.a > 0.05:
+	var active := _telegraph_color.a > 0.05
+	if active != _lit or (active and _telegraph_light.light_color != _telegraph_color):
+		_lit = active
+		# Light the actual weapon, never an unrelated fixed-length cylinder.
+		for state in _blade_materials:
+			var mat: StandardMaterial3D = state.mat
+			mat.emission_enabled = active or state.on
+			mat.emission = _telegraph_color if active else state.color
+			mat.emission_energy_multiplier = 0.85 if active else state.power
+	if active:
 		_telegraph_light.light_color = _telegraph_color
-		_telegraph_light.light_energy = lerpf(_telegraph_light.light_energy, 4.2, delta * 20.0)
-		_telegraph_blade_mesh.visible = true
-		_telegraph_mat.albedo_color = Color(_telegraph_color.r, _telegraph_color.g, _telegraph_color.b, 0.58)
-		_telegraph_mat.emission = _telegraph_color
-		_telegraph_mat.emission_energy_multiplier = 4.8
-	else:
-		_telegraph_light.light_energy = lerpf(_telegraph_light.light_energy, 0.0, delta * 14.0)
-		_telegraph_blade_mesh.visible = false
+	_telegraph_light.light_energy = lerpf(_telegraph_light.light_energy, 1.7 if active else 0.0, minf(1.0, delta * 20.0))
+	_telegraph_light.visible = _telegraph_light.light_energy > 0.01
 
 func _dir_vec(dir: int) -> Vector2:
 	match dir:

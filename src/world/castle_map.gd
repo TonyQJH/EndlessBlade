@@ -1,8 +1,7 @@
 class_name EBCastleMap
 extends Node3D
 
-## Complete connected HD 3D Dark Citadel faithful to Infinity Blade I's room layout,
-## built for third-person free-walking:
+## Connected citadel rooms for third-person exploration and duels:
 ##  - Entry Gate (Ancient Tree, Chest, The Well shortcut)
 ##  - Statue Courtyard + Balcony 1 (guarded chest)
 ##  - Dungeon Cells under The Well (2 encounters + hidden chest -> Elevator Hall)
@@ -10,6 +9,8 @@ extends Node3D
 ##  - Smooth Slope-Collider Stone Staircase + Balcony 2 (guarded chest)
 ##  - Elevator Hall + Underground White Obelisk Infinity Blade Altar (4 sealed doors)
 ##  - Golden Throne Room (Polished dark marble, The Dark Knight -> The God King!)
+
+const Fit = preload("res://src/characters/gear_fit.gd")
 
 var interactables: Array[EBInteractable] = []
 var gates: Dictionary = {}        # {gate_id: Node3D}
@@ -19,6 +20,7 @@ var _flicker_clock: float = 0.0
 
 func build_castle(prog: EBProgression) -> void:
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	interactables.clear()
 	gates.clear()
@@ -36,7 +38,7 @@ func build_castle(prog: EBProgression) -> void:
 
 func _setup_sky_and_moonlight() -> void:
 	var we := WorldEnvironment.new()
-	we.environment = EBMaterialsLib.build_dark_citadel_environment()
+	we.environment = EBMaterialsLib.build_night_citadel_environment()
 	add_child(we)
 
 	var moon := DirectionalLight3D.new()
@@ -65,7 +67,7 @@ func _build_zone_entry(prog: EBProgression) -> void:
 	_solid_box(Vector3(0, 6.2, -14.0), Vector3(6.2, 1.8, 1.6), pil_m)
 	_add_portcullis("gate_entry", Vector3(0, 0, -14.0), 5.6, 5.2, prog)
 
-	# Ancient twisted entry tree + tree-base chest (classic IB1!)
+	# Entrance tree and chest
 	_build_ancient_tree(Vector3(-5.6, 0, -3.6))
 	_add_torch(Vector3(-3.6, 3.0, -13.1))
 	_add_torch(Vector3(3.6, 3.0, -13.1))
@@ -356,46 +358,79 @@ func open_gate(gate_id: String, instant: bool = false) -> void:
 	var tw := create_tween()
 	tw.tween_property(g, "position:y", g.position.y + 5.4, 1.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
+static var _tree_mesh: ArrayMesh
+
 func _build_ancient_tree(pos: Vector3) -> void:
-	var root := Node3D.new()
-	root.position = pos
-	var bark := EBMaterialsLib.dungeon_wall()
-	var trunk := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.42
-	cm.bottom_radius = 0.85
-	cm.height = 5.4
-	trunk.mesh = cm
-	trunk.material_override = bark
-	trunk.position = Vector3(0, 2.7, 0)
-	trunk.rotation = Vector3(0.08, 0, -0.06)
-	root.add_child(trunk)
-	for i in range(4):
-		var br := MeshInstance3D.new()
-		var bcm := CylinderMesh.new()
-		bcm.top_radius = 0.12
-		bcm.bottom_radius = 0.28
-		bcm.height = 3.2
-		br.mesh = bcm
-		br.material_override = bark
-		var a: float = float(i) * PI * 0.5 + 0.3
-		br.position = Vector3(cos(a) * 1.1, 4.6, sin(a) * 1.1)
-		br.rotation = Vector3(sin(a) * 0.75, 0, -cos(a) * 0.75)
-		root.add_child(br)
-	add_child(root)
+	var tree := MeshInstance3D.new()
+	if not _tree_mesh:
+		# Sweep the grain along the curved trunk, roots and forks. All branches
+		# share one surface, including when a save slot rebuilds the castle.
+		var bark := EBMaterialsLib.dark_wood().duplicate() as StandardMaterial3D
+		bark.uv1_triplanar = false
+		bark.uv1_scale = Vector3.ONE
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tool.set_material(bark)
+		var next := _limb(tool, 0, [Vector3(0, -0.15, 0), Vector3(0, 0.44, 0), Vector3(-0.16, 1.32, 0.05),
+			Vector3(0.12, 2.19, -0.11), Vector3(0.06, 2.98, 0.06), Vector3(-0.4, 4.08, 0.16),
+			Vector3(-0.27, 5.1, 0.11), Vector3(-0.7, 5.85, 0)], [1.03, 0.7, 0.57, 0.54, 0.44, 0.31, 0.16, 0.01])
+		for i in 7:
+			var a := i * 2.4 + 0.4
+			var out := Vector3(cos(a), 0, sin(a))
+			var bend := Vector3.UP.cross(out) * 0.28
+			next = _limb(tool, next, [Vector3.UP * 0.95, out * 0.7 + Vector3.UP * 0.3,
+				out * 1.1 + bend, out * 1.66 - Vector3.UP * 0.10], [0.37, 0.28, 0.16, 0.01])
+			var base := Vector3(0, 2.38 + i * 0.26, 0)
+			var fork := base + out * 1.24 + Vector3.UP * 0.96
+			next = _limb(tool, next, [base, base + out * 0.64 + Vector3.UP * 0.73 + bend, fork,
+				fork + out * 0.7 + Vector3.UP * 0.83, fork + out * 1.2 + Vector3.UP * 1.09 - bend],
+				[0.26, 0.20, 0.13, 0.07, 0.008])
+			next = _limb(tool, next, [fork, fork + Vector3.UP * 0.8 - bend, fork + Vector3.UP * 1.4 + out * 0.4],
+				[0.10, 0.055, 0.008])
+		tool.generate_normals()
+		tool.generate_tangents()
+		_tree_mesh = tool.commit()
+	tree.mesh = _tree_mesh
+	tree.position = pos
+	add_child(tree)
+	_prop_collision(tree, Vector3(1.1, 2.4, 1.1))
+
+func _limb(tool: SurfaceTool, start: int, path: Array, radii: Array) -> int:
+	const SIDES := 16
+	var x := Vector3.FORWARD
+	var along := 0.0
+	for k in path.size():
+		var axis: Vector3 = (path[mini(k + 1, path.size()-1)] - path[maxi(0, k-1)]).normalized()
+		x = x.slide(axis).normalized()
+		var z := x.cross(axis)
+		if k > 0:
+			along += path[k].distance_to(path[k-1])
+		for i in SIDES + 1:
+			var a := TAU * i / SIDES + k * 0.14
+			var radius: float = radii[k] * (1.0 + 0.14 * cos(5 * a - k * 0.4) + 0.07 * sin(7 * a))
+			tool.set_uv(Vector2(along * 0.3, i / float(SIDES)))
+			tool.add_vertex(path[k] + (x * cos(a) + z * sin(a)) * radius)
+			if k > 0 and i > 0:
+				var b := start + k * (SIDES + 1) + i
+				var c := b - SIDES - 1
+				for idx in [c-1, c, b-1, c, b, b-1]:
+					tool.add_index(idx)
+	return start + path.size() * (SIDES + 1)
 
 static var _prop_cache: Dictionary = {}
 
 func _spawn_prop(key: String, pos: Vector3, sc: float = 1.0, yaw: float = 0.0, tint: Color = Color.WHITE) -> Node3D:
 	var path: String = EBAssetRegistry.PROPS.get(key, "")
 	if path.is_empty() or not ResourceLoader.exists(path):
-		return Node3D.new()
+		push_error("Missing castle prop: " + key)
+		return null
 	var ps: PackedScene = _prop_cache.get(path, null)
 	if ps == null:
 		ps = load(path) as PackedScene
 		_prop_cache[path] = ps
 	if ps == null:
-		return Node3D.new()
+		push_error("Could not load " + path)
+		return null
 	var inst := ps.instantiate() as Node3D
 	inst.position = pos
 	inst.rotation.y = yaw
@@ -403,19 +438,35 @@ func _spawn_prop(key: String, pos: Vector3, sc: float = 1.0, yaw: float = 0.0, t
 	if tint != Color.WHITE:
 		_tint_prop(inst, tint)
 	add_child(inst)
+	# Replacing blockouts with art must not make the player able to stand
+	# inside the throne, the well, or the rack. Pickups remain walkable.
+	match key:
+		"well": _prop_collision(inst, Vector3(1.65, 0.98, 1.65))
+		"throne": _prop_collision(inst, Vector3(0.90, 1.05, 0.83))
+		"altar": _prop_collision(inst, Vector3(1.04, 0.9, 0.96))
+		"weapon_rack": _prop_collision(inst, Vector3(1.38, 1.5, 0.55))
 	return inst
+
+func _prop_collision(inst: Node3D, size: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.position = inst.position
+	body.rotation = inst.rotation
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size * inst.scale
+	collision.shape = shape
+	collision.position.y = shape.size.y * 0.5
+	body.add_child(collision)
+	add_child(body)
 
 func _tint_prop(n: Node, tint: Color) -> void:
 	if n is MeshInstance3D:
 		var mi := n as MeshInstance3D
 		if mi.mesh:
 			for i in range(mi.mesh.get_surface_count()):
-				var sm := mi.get_active_material(i)
-				if sm is StandardMaterial3D:
-					var m := sm.duplicate() as StandardMaterial3D
+				var m := Fit.instance_material(mi, i)
+				if m:
 					m.albedo_color = tint
-					m.metallic = maxf(m.metallic, 0.55)
-					mi.set_surface_override_material(i, m)
 	for c in n.get_children():
 		_tint_prop(c, tint)
 
@@ -446,16 +497,7 @@ func _add_torch(pos: Vector3) -> void:
 func _add_enemy(id: String, enemy_id: String, pos: Vector3, yaw: float, unlocks_gate: String, prog: EBProgression) -> void:
 	var defeated: Array = prog.castle_state.get("defeated_rooms", [])
 	var def: Dictionary = EBEnemyCatalog.build_enemy(enemy_id, prog.bloodline, prog.god_king_kills, prog.level)
-	var arch: int = int(def.get("archetype", EBTypes.EnemyArchetype.SWORD_SHIELD))
-	var prof: Dictionary = EBAssetRegistry.enemy_visual_profile(enemy_id, arch)
 	var rig := EBSkinnedRig.new()
-	rig.build(
-		arch, str(def.get("color", "#8a94a6")), "", false,
-		str(prof.get("model", "knight")),
-		str(prof.get("weapon", "longsword")),
-		str(prof.get("shield", "")),
-		float(prof.get("scale", -1.0))
-	)
 	rig.apply_enemy_style(def)
 	rig.position = pos
 	rig.rotation.y = yaw

@@ -1,16 +1,14 @@
 class_name EBItemCatalog
 extends RefCounted
 
-## Complete 1:1 Infinity Blade I (v1.41) 146-Item Catalog!
-## Exact counts matching the complete original game:
+## EndlessBlade equipment definitions. Several items share a mesh, with
+## different stats, surface finishes or elemental effects.
 ##   - 54 Weapons
 ##   - 29 Shields
 ##   - 31 Helmets
 ##   -  9 Armors
 ##   - 23 Magic Rings
-##   = 146 Total Items (with exact progression tiers, 8 elemental types,
-##     6 bonus perks (+/++/+++), Lv.1-6 ring spell ladders, Dragoor boss drops,
-##     5 NG+ exclusive tech items, and 5 Negative Bloodline -10 Dark Gear items).
+##   = 146 inventory entries, not 146 distinct meshes.
 
 static var _cache: Dictionary = {}
 
@@ -192,9 +190,9 @@ static func _build_catalog() -> Dictionary:
 		_mk("hlm_fusion", "聚变战术盔", "Fusion Helmet", S.HELM, 980750, 54000, {"health": 6, "attack": 18}, {"unlock": "ng_plus", "bonuses": {B.XP_GAIN: 3}, "mesh_key": "warlord_draconic_helm", "color": "#8bb8d9", "glow": "#69e2ff"}),
 		_mk("hlm_dark_fusion", "暗黑聚变盔", "Dark Fusion", S.HELM, 1075000, 75000, {"attack": 25}, {"unlock": "dark_neg10", "bonuses": {B.GOLD: 3, B.XP_GAIN: 3}, "mesh_key": "warlord_draconic_helm", "color": "#1c1528", "glow": "#c442ff"}),
 
-		# ==================== 9 ARMORS (EXACT 9 OFFICIAL IB1 ARMORS!) ====================
+		# ==================== ARMOR ====================
 		_mk("arm_leather", "皮甲", "Leather Armor", S.ARMOR, 0, 3800, {"health": 6}, {"unlock": "starter", "mesh_key": "man_at_arms", "color": "#8a705a"}),
-		_mk("arm_bronze", "青铜甲", "Bronze Armor", S.ARMOR, 6400, 7200, {"health": 10}, {"mesh_key": "guard_captain", "color": "#b88a58"}),
+		_mk("arm_bronze", "青铜甲", "Bronze Armor", S.ARMOR, 6400, 7200, {"health": 10}, {"mesh_key": "captain", "color": "#b88a58"}),
 		_mk("arm_iron", "黑铁甲", "Iron Armor", S.ARMOR, 20750, 10000, {"health": 15}, {"bonuses": {B.XP_GAIN: 1}, "mesh_key": "knight", "color": "#7b8494"}),
 		_mk("arm_plate", "重装板甲", "Plate Armor", S.ARMOR, 40850, 13400, {"health": 21}, {"mesh_key": "knight", "color": "#b0bccf"}),
 		_mk("arm_adamant", "精金战甲", "Adamant Armor", S.ARMOR, 96000, 16000, {"health": 28}, {"mesh_key": "armored_knight_gold", "color": "#647e99"}),

@@ -17,10 +17,15 @@ class Runner:
 			printerr("FAIL: " + msg)
 
 func _initialize() -> void:
+	# Wait until Skeleton3D can evaluate poses in the live scene tree.
+	call_deferred("_run")
+
+func _run() -> void:
 	var runner := Runner.new()
 	TestGesturesAndRunes.run(runner)
 	TestCombatEngine.run(runner)
 	TestProgressionAndSave.run(runner)
+	runner.expect(preload("res://tests/test_equipment_fit.gd").run(runner, root), "Equipment checks ran to completion")
 
 	print("=========================================")
 	print("EndlessBlade Headless Tests: %d passed, %d failed" % [runner.passed, runner.failed])

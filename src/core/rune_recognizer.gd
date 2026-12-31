@@ -109,6 +109,13 @@ func _add_template_bidirectional(spell_id: int, pts: PackedVector2Array) -> void
 		rev.append(pts[i])
 	_add_template(spell_id, rev)
 
+## Draw an accepted stroke instead of approximating it with a font glyph.
+func guide_stroke(spell_id: int) -> PackedVector2Array:
+	for template in _templates:
+		if template.spell == spell_id:
+			return template.points.duplicate()
+	return PackedVector2Array()
+
 ## Recognize a hand-drawn stroke. If allowed_spells is non-empty, only match
 ## spells unlocked by the player's currently equipped ring.
 func recognize(raw_points: PackedVector2Array, allowed_spells: Array[int] = []) -> Dictionary:

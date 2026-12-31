@@ -1,9 +1,7 @@
 class_name EBSfxSynth
 extends Node
 
-## Complete CC0 Real Medieval Audio + Orchestral Boss BGM + Procedural Complement Engine.
-## Uses VibeAssets CC0 studio-grade sword clash/parry/armor/whoosh/roar/fireball/thunder/grunts
-## and 3 dynamic looping BGM tracks (Dark Castle Explore, Regular Battle, Epic Boss Orchestral)!
+## CC0 audio clips plus synthesized effects.
 
 const SAMPLE_RATE := 22050
 var _streams: Dictionary = {}
@@ -11,7 +9,14 @@ var _players: Array[AudioStreamPlayer] = []
 var _bgm_player: AudioStreamPlayer
 var _bgm_mode: String = ""
 var _next_player := 0
-var muted: bool = false
+var _alternate_step := false
+var muted: bool = false:
+	set(value):
+		muted = value
+		if muted:
+			stop_bgm()
+			for player in _players:
+				player.stop()
 
 const CC0_SFX_PATHS := {
 	"parry": "res://assets/audio/cc0/parry_ring.mp3",
@@ -26,10 +31,34 @@ const CC0_SFX_PATHS := {
 	"demon_roar": "res://assets/audio/cc0/demon_roar.mp3",
 	"demon_howl": "res://assets/audio/cc0/demon_howl.mp3",
 	"spell_fire": "res://assets/audio/cc0/spell_fire.mp3",
+	"spell_ice": "res://assets/audio/cc0/spell_ice.ogg",
 	"spell_shock": "res://assets/audio/cc0/spell_shock.mp3",
+	"spell_heal": "res://assets/audio/cc0/spell_heal.ogg",
 	"grunt_attack": "res://assets/audio/cc0/grunt_attack.mp3",
 	"grunt_pain": "res://assets/audio/cc0/grunt_pain.mp3",
-	"shield_block": "res://assets/audio/cc0/punch_thud.wav",
+	"impact": "res://assets/audio/cc0/punch_thud.wav",
+	"shield_block": "res://assets/audio/cc0/shield_metal.ogg",
+	"shield_crack": "res://assets/audio/cc0/shield_crack.ogg",
+	"chest_open": "res://assets/audio/cc0/chest_open.ogg",
+	"coin": "res://assets/audio/cc0/coin_clink.ogg",
+	"equip": "res://assets/audio/cc0/equip_metal.ogg",
+	"potion_pickup": "res://assets/audio/cc0/potion_pickup.wav",
+	"potion_drink": "res://assets/audio/cc0/potion_drink.wav",
+	"gate": "res://assets/audio/cc0/gate_grind.ogg",
+	"step": "res://assets/audio/cc0/footstep_stone.ogg",
+	"step_alt": "res://assets/audio/cc0/footstep_stone_alt.ogg",
+	"ui_click": "res://assets/audio/cc0/ui_click.ogg",
+}
+
+const SPELL_SFX := {
+	EBTypes.SpellId.FIRE: "spell_fire",
+	EBTypes.SpellId.ICE: "spell_ice",
+	EBTypes.SpellId.SHOCK: "spell_shock",
+	EBTypes.SpellId.POISON: "spell_poison",
+	EBTypes.SpellId.HEAL: "spell_heal",
+	EBTypes.SpellId.SHIELD: "spell_shield",
+	EBTypes.SpellId.LIGHT: "spell_light",
+	EBTypes.SpellId.DARK: "spell_dark",
 }
 
 const CC0_BGM_PATHS := {
@@ -50,6 +79,12 @@ func _ready() -> void:
 	add_child(_bgm_player)
 	_load_cc0_and_synth()
 
+func _exit_tree() -> void:
+	stop_bgm()
+	for player in _players:
+		player.stop()
+		player.stream = null
+
 func _load_cc0_and_synth() -> void:
 	for key in CC0_SFX_PATHS.keys():
 		var p: String = CC0_SFX_PATHS[key]
@@ -64,25 +99,29 @@ func _load_cc0_and_synth() -> void:
 	if not _streams.has("hit_light"): _streams["hit_light"] = _make_impact(0.14, 320.0, 120.0)
 	if not _streams.has("shield_block"): _streams["shield_block"] = _make_impact(0.20, 240.0, 95.0)
 	if not _streams.has("victory"): _streams["victory"] = _make_chord(0.75, [440.0, 554.37, 659.25, 880.0])
-	_streams["shield_crack"] = _make_noise_whoosh(0.32, 3200.0, 220.0)
+	if not _streams.has("shield_crack"): _streams["shield_crack"] = _make_noise_whoosh(0.32, 3200.0, 220.0)
+	if not _streams.has("coin"): _streams["coin"] = _make_metallic_ring(0.22, 2600.0, 3900.0)
+	if not _streams.has("step"): _streams["step"] = _make_impact(0.06, 120.0, 58.0)
+	if not _streams.has("step_alt"): _streams["step_alt"] = _streams["step"]
 	_streams["dodge"] = _make_noise_whoosh(0.13, 950.0, 320.0)
 	_streams["spell"] = _make_chord(0.58, [523.25, 659.25, 783.99, 1046.5])
+	_streams["spell_poison"] = _make_noise_whoosh(0.53, 420.0, 2400.0)
+	_streams["spell_shield"] = _make_metallic_ring(0.68, 659.25, 987.77)
+	_streams["spell_light"] = _make_chord(0.72, [659.25, 987.77, 1318.51, 1975.53])
+	_streams["spell_dark"] = _make_chord(0.78, [98.0, 146.83, 196.0, 233.08])
 	_streams["super"] = _make_chord(0.52, [220.0, 330.0, 440.0, 660.0])
-	_streams["coin"] = _make_metallic_ring(0.22, 2600.0, 3900.0)
-	_streams["step"] = _make_impact(0.06, 120.0, 58.0)
 	_streams["phase_horn"] = _make_chord(0.70, [110.0, 164.81, 220.0])
 
 func play_bgm(mode: String) -> void:
-	if muted or _bgm_mode == mode:
-		return
-	_bgm_mode = mode
-	if not CC0_BGM_PATHS.has(mode):
+	if muted or _bgm_mode == mode or not CC0_BGM_PATHS.has(mode):
 		return
 	var p: String = CC0_BGM_PATHS[mode]
 	if ResourceLoader.exists(p):
 		var st := load(p) as AudioStream
 		if st != null:
+			_bgm_mode = mode
 			if st is AudioStreamMP3:
+				st = st.duplicate() as AudioStreamMP3
 				(st as AudioStreamMP3).loop = true
 			_bgm_player.stream = st
 			_bgm_player.volume_db = -15.0 if mode == "explore" else -12.0
@@ -92,14 +131,15 @@ func stop_bgm() -> void:
 	_bgm_mode = ""
 	if _bgm_player:
 		_bgm_player.stop()
+		_bgm_player.stream = null
 
 func play_spell(spell_id: int) -> void:
-	if spell_id == EBTypes.SpellId.FIRE and _streams.has("spell_fire"):
-		play("spell_fire", -4.0)
-	elif spell_id == EBTypes.SpellId.SHOCK and _streams.has("spell_shock"):
-		play("spell_shock", -4.0)
-	else:
-		play("spell", -3.0)
+	var key: String = SPELL_SFX.get(spell_id, "spell")
+	play(key if _streams.has(key) else "spell", -4.0)
+
+func play_step() -> void:
+	play("step_alt" if _alternate_step else "step", -10.0, 0.04)
+	_alternate_step = not _alternate_step
 
 func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06) -> void:
 	if muted or not _streams.has(sfx_name):

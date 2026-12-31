@@ -79,7 +79,12 @@ static func dark_wood() -> StandardMaterial3D:
 	return _build_pbr("dark_wood", "dark_wood", Color(0.62, 0.50, 0.40), 0.05, 0.88, 1.2, 0.30)
 
 static func build_night_citadel_environment() -> Environment:
-	return build_dark_citadel_environment()
+	var env := build_dark_citadel_environment()
+	var backdrop := ShaderMaterial.new()
+	backdrop.shader = preload("res://src/world/citadel_sky.gdshader")
+	backdrop.set_shader_parameter("courtyard", _load_tex("courtyard_night_1k.hdr"))
+	env.sky.sky_material = backdrop
+	return env
 
 static func stone_floor() -> StandardMaterial3D:
 	return _build_pbr("stone_floor", "cobblestone_floor_001", Color(0.55, 0.57, 0.64), 0.06, 0.86, 1.3, 0.26)

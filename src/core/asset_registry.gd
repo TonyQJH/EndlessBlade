@@ -1,72 +1,68 @@
 class_name EBAssetRegistry
 extends RefCounted
 
-## Central CC0 3D Asset Registry for ALL 11 Rigged Characters, 21 Weapons,
-## 5 Shields, 4 Swappable Helmets, and 10 Dark Citadel Landmark Props.
-## Every weapon stores exact MeshDataTool-verified pommel, tip, AND 3D vertex-centroid
-## leather grip point plus strict height-proportional ratios (`ratio` of character rig_height)
-## so NO weapon ever floats off a hand or looks oversized!
+## Imported model dimensions in metres. The palm frames belong to the
+## skinned meshes, not to the weapon catalogue (see tools/import/grip_pose.gd).
 
 const CHARACTERS := {
-	"knight":              {"path": "res://assets/models/cc0/characters/knight_gothic.glb",              "height": 1.89, "built_in_helm": true,  "palm_ratio": 0.34},
-	"captain":             {"path": "res://assets/models/cc0/characters/guard_captain.glb",              "height": 1.90, "built_in_helm": false, "palm_ratio": 0.34},
-	"inquisitor":          {"path": "res://assets/models/cc0/characters/inquisitor.glb",                 "height": 1.95, "built_in_helm": false, "palm_ratio": 0.34},
-	"brute":               {"path": "res://assets/models/cc0/characters/demon_brute.glb",                "height": 2.30, "built_in_helm": true,  "palm_ratio": 0.38},
-	"wraith":              {"path": "res://assets/models/cc0/characters/demon_wraith.glb",               "height": 1.93, "built_in_helm": true,  "palm_ratio": 0.32},
-	"man_at_arms":         {"path": "res://assets/models/cc0/characters/man_at_arms.glb",                "height": 1.89, "built_in_helm": false, "palm_ratio": 0.34},
-	"skeleton_warrior":    {"path": "res://assets/models/cc0/characters/skeleton_warrior_rigged.glb",    "height": 1.80, "built_in_helm": true,  "palm_ratio": 0.34},
-	"stone_golem":         {"path": "res://assets/models/cc0/characters/stone_golem_rigged.glb",         "height": 2.80, "built_in_helm": true,  "palm_ratio": 0.36},
-	"dragonkin":           {"path": "res://assets/models/cc0/characters/dragonkin_rigged.glb",           "height": 2.00, "built_in_helm": true,  "palm_ratio": 0.24},
-	"robot_mech":          {"path": "res://assets/models/cc0/characters/robot_mech_rigged.glb",          "height": 1.50, "built_in_helm": true,  "palm_ratio": 0.34},
-	"armored_knight_gold": {"path": "res://assets/models/cc0/characters/armored_knight_gold_rigged.glb", "height": 2.10, "built_in_helm": true,  "palm_ratio": 0.34},
+	"knight":              {"path": "res://assets/models/cc0/characters/knight_gothic.glb",              "height": 1.89},
+	"captain":             {"path": "res://assets/models/cc0/characters/guard_captain.glb",              "height": 1.90},
+	"inquisitor":          {"path": "res://assets/models/cc0/characters/inquisitor.glb",                 "height": 1.95},
+	"brute":               {"path": "res://assets/models/cc0/characters/demon_brute.glb",                "height": 2.30},
+	"wraith":              {"path": "res://assets/models/cc0/characters/demon_wraith.glb",               "height": 1.93},
+	"man_at_arms":         {"path": "res://assets/models/cc0/characters/man_at_arms.glb",                "height": 1.89},
+	"skeleton_warrior":    {"path": "res://assets/models/cc0/characters/skeleton_warrior_rigged.glb",    "height": 1.80},
+	"stone_golem":         {"path": "res://assets/models/cc0/characters/stone_golem_rigged.glb",         "height": 2.80},
+	"dragonkin":           {"path": "res://assets/models/cc0/characters/dragonkin_rigged.glb",           "height": 2.00},
+	"robot_mech":          {"path": "res://assets/models/cc0/characters/robot_mech_rigged.glb",          "height": 1.50,
+		"helm_scale": 1.16, "helm_seat": Vector3(0, -0.091, 0.002)},
+	"armored_knight_gold": {"path": "res://assets/models/cc0/characters/armored_knight_gold_rigged.glb", "height": 2.10},
 }
 
-## Exact MeshDataTool-verified pommel, tip, 3D grip vertex centroid (`grip_pt`),
-## and realistic height ratio (`ratio` = weapon length / character height)!
+## Anchor on the middle of the usable shaft, not the pommel or the AABB.
+## "axis" is local to the handle (not necessarily parallel to a curved blade).
+## "radius" is the handle radius after import; "ratio" is length / stature.
 const WEAPONS := {
-	"longsword":                  {"path": "res://assets/models/cc0/weapons/longsword.glb",                  "pommel": Vector3(0.951, 0.002, -0.002),  "tip": Vector3(-0.951, 0.0, 0.0),      "grip_pt": Vector3(0.795, -0.002, 0.001),  "ratio": 0.56},
-	"wooden_training_sword":      {"path": "res://assets/models/cc0/weapons/wooden_training_sword.glb",      "pommel": Vector3(-0.383, 0.044, -0.001), "tip": Vector3(0.371, 1.0, 0.0),       "grip_pt": Vector3(-0.277, 0.135, 0.002),  "ratio": 0.52},
-	"medieval_arming_sword":      {"path": "res://assets/models/cc0/weapons/medieval_arming_sword.glb",      "pommel": Vector3(-0.005, 1.0, -0.001),   "tip": Vector3(0.001, 0.001, 0.002),   "grip_pt": Vector3(0.0, 0.898, 0.001),     "ratio": 0.52},
-	"viking_sword":               {"path": "res://assets/models/cc0/weapons/viking_sword.glb",               "pommel": Vector3(0.0, 0.848, 0.012),     "tip": Vector3(0.041, -0.006, 0.0),    "grip_pt": Vector3(0.001, 0.751, 0.006),   "ratio": 0.54},
-	"chaos_katana":               {"path": "res://assets/models/cc0/weapons/chaos_katana.glb",               "pommel": Vector3(-0.486, 0.035, -0.024), "tip": Vector3(0.493, 0.961, 0.0),     "grip_pt": Vector3(-0.358, 0.117, 0.0),    "ratio": 0.56},
-	"runic_fantasy_sword":        {"path": "res://assets/models/cc0/weapons/runic_fantasy_sword.glb",        "pommel": Vector3(0.0, 1.2, 0.0),         "tip": Vector3(0.001, 0.0, 0.001),     "grip_pt": Vector3(0.001, 1.065, 0.0),     "ratio": 0.56},
-	"moonlight":                  {"path": "res://assets/models/cc0/weapons/moonlight_greatsword.glb",       "pommel": Vector3(-0.725, 1.577, -0.007), "tip": Vector3(0.741, 0.005, -0.004),  "grip_pt": Vector3(-0.589, 1.420, 0.0),    "ratio": 0.62},
-	"moonlight_greatsword":       {"path": "res://assets/models/cc0/weapons/moonlight_greatsword.glb",       "pommel": Vector3(-0.725, 1.577, -0.007), "tip": Vector3(0.741, 0.005, -0.004),  "grip_pt": Vector3(-0.589, 1.420, 0.0),    "ratio": 0.62},
-	"golden_dragon_slayer":       {"path": "res://assets/models/cc0/weapons/golden_dragon_slayer.glb",       "pommel": Vector3(0.002, 1.574, -0.782),  "tip": Vector3(-0.003, 0.003, 0.8),    "grip_pt": Vector3(-0.002, 1.427, -0.636), "ratio": 0.60},
-	"dragon_fossil_blade":        {"path": "res://assets/models/cc0/weapons/dragon_fossil_blade.glb",        "pommel": Vector3(-0.001, 0.055, -0.549), "tip": Vector3(-0.001, 0.052, 0.549),  "grip_pt": Vector3(-0.001, 0.053, -0.439), "ratio": 0.58},
-	"tomb_lord_sword":            {"path": "res://assets/models/cc0/weapons/tomb_lord_sword.glb",            "pommel": Vector3(-0.003, 1.578, -0.778), "tip": Vector3(0.002, 0.006, 0.799),   "grip_pt": Vector3(0.004, 1.425, -0.617),  "ratio": 0.60},
-	"crimson":                    {"path": "res://assets/models/cc0/weapons/crimson_greatsword.glb",         "pommel": Vector3(0.0, 1.584, -0.79),     "tip": Vector3(0.003, 0.001, 0.797),   "grip_pt": Vector3(-0.001, 1.413, -0.611), "ratio": 0.62},
-	"crimson_greatsword":         {"path": "res://assets/models/cc0/weapons/crimson_greatsword.glb",         "pommel": Vector3(0.0, 1.584, -0.79),     "tip": Vector3(0.003, 0.001, 0.797),   "grip_pt": Vector3(-0.001, 1.413, -0.611), "ratio": 0.62},
-	"void_shadow_greatsword":     {"path": "res://assets/models/cc0/weapons/void_shadow_greatsword.glb",     "pommel": Vector3(-0.009, 1.582, -0.764), "tip": Vector3(0.001, 0.014, 0.778),   "grip_pt": Vector3(-0.001, 1.409, -0.604), "ratio": 0.62},
-	"colossal_rusted_greatsword": {"path": "res://assets/models/cc0/weapons/colossal_rusted_greatsword.glb", "pommel": Vector3(-0.062, 2.148, -1.047), "tip": Vector3(0.043, 0.002, 1.091),   "grip_pt": Vector3(0.001, 1.916, -0.825),  "ratio": 0.66},
-	"halberd":                    {"path": "res://assets/models/cc0/weapons/halberd.glb",                    "pommel": Vector3(0.002, -0.954, 0.001),  "tip": Vector3(0.001, 0.95, 0.0),      "grip_pt": Vector3(0.0, -0.433, -0.001),   "ratio": 1.04},
-	"dark_knight_halberd":        {"path": "res://assets/models/cc0/weapons/dark_knight_halberd.glb",        "pommel": Vector3(0.634, 0.002, -0.002),  "tip": Vector3(-0.469, 2.197, 0.0),    "grip_pt": Vector3(0.341, 0.625, -0.005),  "ratio": 1.04},
-	"winged_spear":               {"path": "res://assets/models/cc0/weapons/winged_spear.glb",               "pommel": Vector3(-0.002, -0.952, -0.002),"tip": Vector3(0.0, 0.951, 0.0),       "grip_pt": Vector3(-0.007, -0.410, -0.004),"ratio": 1.06},
-	"divine_lightning_spear":     {"path": "res://assets/models/cc0/weapons/divine_lightning_spear.glb",     "pommel": Vector3(0.003, 0.005, 0.537),   "tip": Vector3(0.007, 2.165, -0.484),  "grip_pt": Vector3(0.0, 0.541, 0.121),     "ratio": 1.04},
-	"axe":                        {"path": "res://assets/models/cc0/weapons/battle_axe.glb",                 "pommel": Vector3(0.117, -0.967, 0.001),  "tip": Vector3(-0.147, 0.951, 0.001),  "grip_pt": Vector3(0.116, -0.424, 0.002),  "ratio": 0.66},
-	"battle_axe":                 {"path": "res://assets/models/cc0/weapons/battle_axe.glb",                 "pommel": Vector3(0.117, -0.967, 0.001),  "tip": Vector3(-0.147, 0.951, 0.001),  "grip_pt": Vector3(0.116, -0.424, 0.002),  "ratio": 0.66},
-	"mace":                       {"path": "res://assets/models/cc0/weapons/flanged_mace.glb",               "pommel": Vector3(0.016, -0.951, -0.001), "tip": Vector3(0.002, 0.95, -0.003),   "grip_pt": Vector3(0.001, -0.415, 0.003),  "ratio": 0.46},
-	"flanged_mace":               {"path": "res://assets/models/cc0/weapons/flanged_mace.glb",               "pommel": Vector3(0.016, -0.951, -0.001), "tip": Vector3(0.002, 0.95, -0.003),   "grip_pt": Vector3(0.001, -0.415, 0.003),  "ratio": 0.46},
-	"inquisitor_mace":            {"path": "res://assets/models/cc0/weapons/inquisitor_mace.glb",            "pommel": Vector3(0.005, 0.056, 0.398),   "tip": Vector3(0.001, 0.056, -0.4),    "grip_pt": Vector3(0.0, 0.058, 0.173),     "ratio": 0.48},
-	"boss_war_hammer":            {"path": "res://assets/models/cc0/weapons/boss_war_hammer.glb",            "pommel": Vector3(0.035, 0.046, 0.348),   "tip": Vector3(-0.008, 1.068, -0.283), "grip_pt": Vector3(0.015, 0.344, 0.144),   "ratio": 0.65},
+	"longsword":                  {"path": "res://assets/models/cc0/weapons/longsword.glb",                  "pommel": Vector3(0.951, 0, 0),      "tip": Vector3(-0.951, 0, 0),      "grip_pt": Vector3(0.672, -0.001, -0.001), "radius": 0.035, "ratio": 0.54},
+	"wooden_training_sword":      {"path": "res://assets/models/cc0/weapons/wooden_training_sword.glb",      "pommel": Vector3(-0.35, 0.025, 0), "tip": Vector3(0.371, 1, 0),       "grip_pt": Vector3(-0.271, 0.131, 0),  "radius": 0.031, "ratio": 0.46},
+	"medieval_arming_sword":      {"path": "res://assets/models/cc0/weapons/medieval_arming_sword.glb",      "pommel": Vector3(0, 1, 0),         "tip": Vector3.ZERO,               "grip_pt": Vector3(0, 0.856, 0),       "radius": 0.028, "ratio": 0.49},
+	"viking_sword":               {"path": "res://assets/models/cc0/weapons/viking_sword.glb",               "pommel": Vector3(0, -0.032, 0),    "tip": Vector3(0, 1.048, 0),       "grip_pt": Vector3(0, 0.103, 0),       "radius": 0.023, "ratio": 0.51},
+	"chaos_katana":               {"path": "res://assets/models/cc0/weapons/chaos_katana.glb",               "pommel": Vector3(-0.486, 0.035, 0),"tip": Vector3(0.493, 0.961, 0),   "grip_pt": Vector3(-0.335, 0.136, 0),  "radius": 0.027, "ratio": 0.55, "axis": Vector3(0.805, 0.594, 0)},
+	"runic_fantasy_sword":        {"path": "res://assets/models/cc0/weapons/runic_fantasy_sword.glb",        "pommel": Vector3(0, 1.2, 0),       "tip": Vector3.ZERO,               "grip_pt": Vector3(0, 1.03, 0),        "radius": 0.023, "ratio": 0.55},
+	"moonlight_greatsword":       {"path": "res://assets/models/cc0/weapons/moonlight_greatsword.glb",       "pommel": Vector3(-0.725, 1.577, 0),"tip": Vector3(0.741, 0.005, 0),   "grip_pt": Vector3(-0.491, 1.315, 0),  "radius": 0.034, "ratio": 0.57},
+	"golden_dragon_slayer":       {"path": "res://assets/models/cc0/weapons/golden_dragon_slayer.glb",       "pommel": Vector3(0, 1.574, -0.782),"tip": Vector3(0, 0.003, 0.8),     "grip_pt": Vector3(0, 1.334, -0.532),  "radius": 0.041, "ratio": 0.57},
+	"dragon_fossil_blade":        {"path": "res://assets/models/cc0/weapons/dragon_fossil_blade.glb",        "pommel": Vector3(0, 0.053, -0.55), "tip": Vector3(0, 0.053, 0.55),    "grip_pt": Vector3(0, 0.053, -0.404),  "radius": 0.020, "ratio": 0.55},
+	"tomb_lord_sword":            {"path": "res://assets/models/cc0/weapons/tomb_lord_sword.glb",            "pommel": Vector3(0, 1.578, -0.778),"tip": Vector3(0, 0.006, 0.799),   "grip_pt": Vector3(0.003, 1.341, -0.530), "radius": 0.042, "ratio": 0.56},
+	"crimson_greatsword":         {"path": "res://assets/models/cc0/weapons/crimson_greatsword.glb",         "pommel": Vector3(0, 1.584, -0.79), "tip": Vector3(0, 0.001, 0.797),   "grip_pt": Vector3(0, 1.33, -0.53),    "radius": 0.040, "ratio": 0.59},
+	"void_shadow_greatsword":     {"path": "res://assets/models/cc0/weapons/void_shadow_greatsword.glb",     "pommel": Vector3(0, 1.582, -0.764),"tip": Vector3(0, 0.014, 0.778),   "grip_pt": Vector3(0, 1.335, -0.53),   "radius": 0.043, "ratio": 0.59},
+	"colossal_rusted_greatsword": {"path": "res://assets/models/cc0/weapons/colossal_rusted_greatsword.glb", "pommel": Vector3(0, 2.148, -1.047),"tip": Vector3(0, 0.002, 1.091),   "grip_pt": Vector3(0.005, 1.806, -0.719), "radius": 0.066, "ratio": 0.63},
+	"halberd":                    {"path": "res://assets/models/cc0/weapons/halberd.glb",                    "pommel": Vector3(0, -0.954, 0),    "tip": Vector3(0, 0.95, 0),        "grip_pt": Vector3(0, -0.433, 0),      "radius": 0.022, "ratio": 0.97, "head": 0.68},
+	"dark_knight_halberd":        {"path": "res://assets/models/cc0/weapons/dark_knight_halberd.glb",        "pommel": Vector3(0.634, 0.002, 0), "tip": Vector3(-0.469, 2.197, 0),  "grip_pt": Vector3(0.342, 0.625, 0),   "radius": 0.033, "ratio": 0.98, "head": 0.63, "axis": Vector3(-0.454, 0.891, 0)},
+	"winged_spear":               {"path": "res://assets/models/cc0/weapons/winged_spear.glb",               "pommel": Vector3(0, -0.952, 0),    "tip": Vector3(0, 0.951, 0),       "grip_pt": Vector3(-0.001, -0.41, 0),  "radius": 0.021, "ratio": 1.01, "head": 0.72},
+	"divine_lightning_spear":     {"path": "res://assets/models/cc0/weapons/divine_lightning_spear.glb",     "pommel": Vector3(0, 0, -0.033),    "tip": Vector3(0, 2.2, -0.033),    "grip_pt": Vector3(0, 0.48, -0.033),   "radius": 0.024, "ratio": 0.98, "head": 0.54, "edge": Vector3.FORWARD},
+	"battle_axe":                 {"path": "res://assets/models/cc0/weapons/battle_axe.glb",                 "pommel": Vector3(0.116, -0.967, 0),"tip": Vector3(-0.147, 0.951, 0),  "grip_pt": Vector3(0.114, -0.424, 0),  "radius": 0.046, "ratio": 0.63, "head": 0.74, "axis": Vector3.UP},
+	"flanged_mace":               {"path": "res://assets/models/cc0/weapons/flanged_mace.glb",               "pommel": Vector3(0, -0.951, 0),    "tip": Vector3(0, 0.95, 0),        "grip_pt": Vector3(0, -0.415, 0),      "radius": 0.055, "ratio": 0.44, "head": 0.70},
+	"inquisitor_mace":            {"path": "res://assets/models/cc0/weapons/inquisitor_mace.glb",            "pommel": Vector3(0, 0.057, 0.398), "tip": Vector3(0, 0.057, -0.4),    "grip_pt": Vector3(-0.001, 0.057, 0.173), "radius": 0.019, "ratio": 0.45, "head": 0.61},
+	"boss_war_hammer":            {"path": "res://assets/models/cc0/weapons/boss_war_hammer.glb",            "pommel": Vector3(0, 0.026, 0.34),  "tip": Vector3(0, 1.076, -0.309),  "grip_pt": Vector3(0.001, 0.3405, 0.1384), "radius": 0.032, "ratio": 0.56, "head": 0.56},
 }
 
-## Exact shield mesh heights & proportional height ratio relative to character height!
+## Tilt compensates the source's lean about its centre, not the origin at its foot.
+## "back" is the resting plane of the back of the boss, along the outward normal.
+## "mount" fits the two bail ends inside the plate: depth beyond the back
+## as a fraction of shield height, then dz/dy along the raked mounting strip.
 const SHIELDS := {
-	"black_knight":         {"path": "res://assets/models/cc0/weapons/black_knight_shield.glb",  "raw_h": 0.75, "ratio": 0.36, "tilt_x": -14.0, "center_y": 0.38},
-	"black_knight_shield":  {"path": "res://assets/models/cc0/weapons/black_knight_shield.glb",  "raw_h": 0.75, "ratio": 0.36, "tilt_x": -14.0, "center_y": 0.38},
-	"round_knight":         {"path": "res://assets/models/cc0/weapons/knight_shield.glb",        "raw_h": 0.80, "ratio": 0.35, "tilt_x": 0.0,   "center_y": 0.40},
-	"knight_shield":        {"path": "res://assets/models/cc0/weapons/knight_shield.glb",        "raw_h": 0.80, "ratio": 0.35, "tilt_x": 0.0,   "center_y": 0.40},
-	"viking_round_shield":  {"path": "res://assets/models/cc0/weapons/viking_round_shield.glb",  "raw_h": 0.79, "ratio": 0.35, "tilt_x": 0.0,   "center_y": 0.40},
-	"heraldic_shield":      {"path": "res://assets/models/cc0/weapons/heraldic_shield.glb",      "raw_h": 0.75, "ratio": 0.36, "tilt_x": -10.0, "center_y": 0.38},
-	"medieval_kite_shield": {"path": "res://assets/models/cc0/weapons/medieval_kite_shield.glb", "raw_h": 0.90, "ratio": 0.41, "tilt_x": -5.0,  "center_y": 0.45},
+	"black_knight_shield":  {"path": "res://assets/models/cc0/weapons/black_knight_shield.glb",  "raw_h": 0.75, "ratio": 0.35, "tilt_x": 20.4, "back": 0.045,  "mount": Vector2(0.049, 0.05)},
+	"knight_shield":        {"path": "res://assets/models/cc0/weapons/knight_shield.glb",        "raw_h": 0.80, "ratio": 0.33, "tilt_x": 0.0,  "back": -0.060, "mount": Vector2(0.055, 0.0)},
+	"viking_round_shield":  {"path": "res://assets/models/cc0/weapons/viking_round_shield.glb",  "raw_h": 0.79, "ratio": 0.34, "tilt_x": 0.0,  "back": -0.070, "mount": Vector2(0.057, 0.0)},
+	"heraldic_shield":      {"path": "res://assets/models/cc0/weapons/heraldic_shield.glb",      "raw_h": 0.75, "ratio": 0.35, "tilt_x": 8.9,  "back": -0.015, "mount": Vector2(0.073, 0.20)},
+	"medieval_kite_shield": {"path": "res://assets/models/cc0/weapons/medieval_kite_shield.glb", "raw_h": 0.90, "ratio": 0.40, "tilt_x": 4.2,  "back": 0.018,  "mount": Vector2(0.030, 0.09)},
 }
 
 const HELMETS := {
-	"knight_great_helm":       {"path": "res://assets/models/cc0/helmets/knight_great_helm.glb",       "raw_h": 0.35, "y_off": -0.04},
-	"dwarven_hammered_helm":   {"path": "res://assets/models/cc0/helmets/dwarven_hammered_helm.glb",   "raw_h": 0.50, "y_off": -0.06},
-	"great_helm_brown_silver": {"path": "res://assets/models/cc0/helmets/great_helm_brown_silver.glb", "raw_h": 0.45, "y_off": -0.06},
-	"warlord_draconic_helm":   {"path": "res://assets/models/cc0/helmets/warlord_draconic_helm.glb",   "raw_h": 0.45, "y_off": -0.05},
+	"knight_great_helm":       {"path": "res://assets/models/cc0/helmets/knight_great_helm.glb",       "raw_h": 0.35,  "ratio": 0.18},
+	"dwarven_hammered_helm":   {"path": "res://assets/models/cc0/helmets/dwarven_hammered_helm.glb",   "raw_h": 0.50,  "ratio": 0.19},
+	"great_helm_brown_silver": {"path": "res://assets/models/cc0/helmets/great_helm_brown_silver.glb", "raw_h": 0.45,  "ratio": 0.22},
+	"warlord_draconic_helm":   {"path": "res://assets/models/cc0/helmets/warlord_draconic_helm.glb",   "shell": "dwarven_hammered_helm", "ratio": 0.19},
 }
 
 const PROPS := {
@@ -82,7 +78,7 @@ const PROPS := {
 	"weapon_rack": "res://assets/models/cc0/props/medieval_weapon_rack.glb",
 }
 
-## Maps EVERY one of the 28 regular enemies + 7 bosses to a distinct CC0 rigged character + weapon + shield!
+## Visual loadouts share the same fitted models as the armory.
 static func enemy_visual_profile(enemy_id: String, archetype: int) -> Dictionary:
 	var table := {
 		"iron_guard":      {"model": "captain",             "weapon": "longsword",                  "shield": "knight_shield",        "scale": 1.06},
@@ -113,13 +109,13 @@ static func enemy_visual_profile(enemy_id: String, archetype: int) -> Dictionary
 		"iron_golem":      {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "",                     "scale": 1.12},
 		"plated_golem":    {"model": "stone_golem",         "weapon": "colossal_rusted_greatsword", "shield": "",                     "scale": 1.18},
 		"stone_titan":     {"model": "stone_golem",         "weapon": "colossal_rusted_greatsword", "shield": "",                     "scale": 1.24},
-		# 6 Bosses (7 profiles — menacing authentic closed-helm / colossus silhouettes, zero clipping!):
+		# Boss loadouts
 		"the_dark_knight": {"model": "knight",              "weapon": "crimson_greatsword",         "shield": "black_knight_shield",  "scale": 1.14},
 		"the_god_king":    {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "heraldic_shield",      "scale": 1.18},
 		"kuero":           {"model": "dragonkin",           "weapon": "chaos_katana",               "shield": "",                     "scale": 1.20},
 		"gortoel":         {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "",                     "scale": 1.28},
 		"ealoseum":        {"model": "wraith",              "weapon": "dragon_fossil_blade",        "shield": "black_knight_shield",  "scale": 1.24},
-		"zero_mech":       {"model": "stone_golem",         "weapon": "void_shadow_greatsword",     "shield": "",                     "scale": 1.22},
+		"zero_mech":       {"model": "robot_mech",          "weapon": "void_shadow_greatsword",     "shield": "",                     "scale": 2.25, "helmet": "warlord_draconic_helm"},
 		"archarin":        {"model": "knight",              "weapon": "void_shadow_greatsword",     "shield": "black_knight_shield",  "scale": 1.14},
 	}
 	if table.has(enemy_id):

@@ -28,6 +28,7 @@ enum IconKind {
 signal icon_pressed
 signal icon_down
 signal icon_up
+signal shield_pointer(event: InputEvent)
 
 var kind: int = IconKind.DODGE_LEFT
 var charge_ratio: float = 1.0 # 0..1 for Super/Magic/Clash progress
@@ -41,36 +42,51 @@ var _active_touch_id: int = -1
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	visibility_changed.connect(cancel_press)
+
+func cancel_press() -> void:
+	_active_touch_id = -1
+	_pressed = false
+
+func set_shield_held(held: bool) -> void:
+	_pressed = held
 
 func _process(delta: float) -> void:
 	_pulse += delta * 4.0
-	if visible:
+	if is_visible_in_tree():
 		queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not can_process():
+		return
+	if kind == IconKind.SHIELD:
+		# The router owns the whole gesture, including a drag outside the icon.
+		shield_pointer.emit(event.xformed_by(get_global_transform_with_canvas()))
+		accept_event()
+		return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
-		if st.pressed:
+		if st.pressed and _active_touch_id == -1:
 			_active_touch_id = st.index
 			_pressed = true
 			icon_down.emit()
 			icon_pressed.emit()
 			accept_event()
-		elif st.index == _active_touch_id:
-			_active_touch_id = -1
-			_pressed = false
+		elif not st.pressed and st.index == _active_touch_id:
+			cancel_press()
 			icon_up.emit()
 			accept_event()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
+			if mb.pressed and _active_touch_id == -1:
+				_active_touch_id = -2
 				_pressed = true
 				icon_down.emit()
 				icon_pressed.emit()
 				accept_event()
-			else:
-				_pressed = false
+			elif not mb.pressed and _active_touch_id == -2:
+				cancel_press()
 				icon_up.emit()
 				accept_event()
 

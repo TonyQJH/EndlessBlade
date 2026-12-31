@@ -46,6 +46,7 @@ var is_blocking: bool = false
 var dodge_side: int = EBTypes.DodgeSide.NONE
 var dodge_timer: float = 0.0
 var dodge_held: bool = false
+var _dodge_extension_left := 0.0
 var magic_drawing: bool = false
 
 # Enemy combat state
@@ -121,6 +122,8 @@ func transition_follow_up_enemy(next_enemy_def: Dictionary) -> void:
 	is_blocking = false
 	dodge_side = EBTypes.DodgeSide.NONE
 	dodge_timer = 0.0
+	dodge_held = false
+	_dodge_extension_left = 0.0
 	combo_tracker.reset()
 	phase = EBTypes.CombatPhase.NEUTRAL
 	phase_timer = 0.9
@@ -145,6 +148,7 @@ func _apply_player(p: Dictionary) -> void:
 	dodge_side = EBTypes.DodgeSide.NONE
 	dodge_timer = 0.0
 	dodge_held = false
+	_dodge_extension_left = 0.0
 	magic_drawing = false
 
 func _apply_enemy(e: Dictionary) -> void:
@@ -219,6 +223,7 @@ func step(dt: float) -> void:
 	if dodge_side != EBTypes.DodgeSide.NONE:
 		dodge_timer -= dt
 		if dodge_timer <= 0.0:
+			dodge_timer = 0.0
 			dodge_side = EBTypes.DodgeSide.NONE
 			dodge_held = false
 
@@ -361,12 +366,19 @@ func press_dodge(side: int) -> bool:
 	dodge_side = side
 	dodge_held = true
 	dodge_timer = DODGE_WINDOW_BASE
+	_dodge_extension_left = DODGE_WINDOW_HOLD_MAX - DODGE_WINDOW_BASE
 	_emit("player_dodge", {"side": side})
 	return true
 
-func hold_dodge_extend(dt: float) -> void:
-	if dodge_held and dodge_side != EBTypes.DodgeSide.NONE:
-		dodge_timer = minf(dodge_timer + dt * 0.45, DODGE_WINDOW_HOLD_MAX)
+## Cap the total evasion, not the shrinking countdown. The pose consumes
+## precisely the same time grant as the combat logic, including partial holds.
+func hold_dodge_extend(dt: float) -> float:
+	if not dodge_held or dodge_side == EBTypes.DodgeSide.NONE or dt <= 0.0:
+		return 0.0
+	var extra := minf(dt * 0.45, _dodge_extension_left)
+	_dodge_extension_left -= extra
+	dodge_timer += extra
+	return extra
 
 func release_dodge() -> void:
 	dodge_held = false

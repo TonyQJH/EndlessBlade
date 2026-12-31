@@ -10,13 +10,14 @@ extends Node
 
 enum Mode { EXPLORE, COMBAT, RUNE_DRAW, MENU }
 
+signal pause_requested
 signal explore_look(delta: Vector2)
 signal combat_swipe(start_pos: Vector2, end_pos: Vector2)
 signal combat_swipe_preview(points: PackedVector2Array)
 signal combat_tap(pos: Vector2)
 signal rune_stroke_updated(points: PackedVector2Array)
 signal rune_stroke_finished(points: PackedVector2Array)
-signal shield_slid_off()
+signal shield_hold_changed(active: bool)
 
 var mode: int = Mode.EXPLORE
 var move_vector: Vector2 = Vector2.ZERO
@@ -39,11 +40,16 @@ var _swipe_points: PackedVector2Array = PackedVector2Array()
 var _rune_finger: int = -1
 var _rune_points: PackedVector2Array = PackedVector2Array()
 var _shield_finger: int = -1
+var _shield_start: Vector2 = Vector2.ZERO
 var _shield_rect: Rect2 = Rect2()
 
 func set_mode(new_mode: int) -> void:
+	# Raising a shield cancels a rune synchronously inside the press signal.
+	# Retain that new contact so its release can still lower the shield.
+	var guard := _shield_finger if mode == Mode.RUNE_DRAW and new_mode == Mode.COMBAT else -1
 	mode = new_mode
 	_reset_pointers()
+	_shield_finger = guard
 
 func set_shield_rect(r: Rect2) -> void:
 	_shield_rect = r
@@ -77,6 +83,12 @@ func _process(_dt: float) -> void:
 			kb = kb.normalized()
 		move_vector = kb
 		is_sprinting = Input.is_action_pressed("sprint") and kb.length() > 0.1
+
+func _input(event: InputEvent) -> void:
+	# The menu key must also work while the game tree is paused.
+	if event.is_action_pressed("pause_menu"):
+		get_viewport().set_input_as_handled()
+		pause_requested.emit()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if mode == Mode.MENU:
@@ -133,57 +145,61 @@ func _handle_explore(event: InputEvent, vp_size: Vector2) -> void:
 		var mm := event as InputEventMouseMotion
 		explore_look.emit(mm.relative)
 
-## Called by HUD Shield button when touch begins on shield (enables IB1 slide-off-shield slash!)
+## A Control captures drags and releases after a press, so these events may
+## never reach _unhandled_input. Route them through the same gesture tracker.
+func handle_shield_input(event: InputEvent, rect: Rect2) -> void:
+	if mode == Mode.COMBAT or mode == Mode.RUNE_DRAW:
+		set_shield_rect(rect)
+		_handle_combat(event, true)
+
 func begin_shield_hold(finger_index: int, pos: Vector2) -> void:
+	if finger_index == -1 or _shield_finger != -1:
+		return
 	_shield_finger = finger_index
+	_shield_start = pos
+	shield_hold_changed.emit(true)
+
+func end_shield_hold(finger_index: int) -> void:
+	if finger_index != -1 and _shield_finger == finger_index:
+		_shield_finger = -1
+		shield_hold_changed.emit(false)
+
+func _start_swipe(finger: int, pos: Vector2) -> void:
+	_swipe_finger = finger
 	_swipe_start = pos
 	_swipe_points = PackedVector2Array([pos])
 
-func end_shield_hold(finger_index: int) -> void:
-	if _shield_finger == finger_index:
-		_shield_finger = -1
+func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
+	var is_touch := event is InputEventScreenTouch or event is InputEventScreenDrag
+	if not is_touch and not (event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT)):
+		return
+	var finger: int = event.index if is_touch else -2
+	var pos: Vector2 = event.position
+	var motion := event is InputEventScreenDrag or event is InputEventMouseMotion
+	if not motion and event.is_pressed():
+		if from_shield:
+			begin_shield_hold(finger, pos)
+		elif _swipe_finger == -1:
+			_start_swipe(finger, pos)
+		return
 
-func _handle_combat(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		var e := event as InputEventScreenTouch
-		if e.pressed:
-			if _swipe_finger == -1:
-				_swipe_finger = e.index
-				_swipe_start = e.position
-				_swipe_points = PackedVector2Array([e.position])
-		else:
-			if e.index == _shield_finger:
-				_shield_finger = -1
-			if e.index == _swipe_finger:
-				_finish_combat_stroke(e.position)
-				_swipe_finger = -1
-	elif event is InputEventScreenDrag:
-		var d := event as InputEventScreenDrag
-		# Slide-off-shield directly into a sword slash without lifting!
-		if d.index == _shield_finger and _shield_rect.size.x > 0 and not _shield_rect.has_point(d.position):
-			_shield_finger = -1
-			shield_slid_off.emit()
-			_swipe_finger = d.index
-			_swipe_start = d.position
-			_swipe_points = PackedVector2Array([d.position])
-			return
-		if d.index == _swipe_finger:
-			_swipe_points.append(d.position)
-			combat_swipe_preview.emit(_swipe_points)
-	elif event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				_swipe_finger = -2
-				_swipe_start = mb.position
-				_swipe_points = PackedVector2Array([mb.position])
-			elif _swipe_finger == -2:
-				_finish_combat_stroke(mb.position)
-				_swipe_finger = -1
-	elif event is InputEventMouseMotion and _swipe_finger == -2:
-		var mm := event as InputEventMouseMotion
-		_swipe_points.append(mm.position)
+	if finger == _shield_finger:
+		var slid_off := _shield_rect.has_area() and not _shield_rect.has_point(pos)
+		if slid_off or not motion:
+			end_shield_hold(finger)
+			if slid_off and mode == Mode.COMBAT and not event.is_canceled() and _swipe_finger == -1:
+				_start_swipe(finger, _shield_start)
+	if finger != _swipe_finger:
+		return
+	if motion:
+		_swipe_points.append(pos)
 		combat_swipe_preview.emit(_swipe_points)
+	else:
+		_swipe_finger = -1
+		if event.is_canceled():
+			_swipe_points.clear()
+		else:
+			_finish_combat_stroke(pos)
 
 func _finish_combat_stroke(end_pos: Vector2) -> void:
 	if _swipe_start.distance_to(end_pos) >= EBGestureDetector.DEFAULT_MIN_SWIPE_PX:

@@ -25,3 +25,13 @@ All bundled textures, 3D character models, weapon/shield meshes, HDRIs, sound ef
 
 ## Medieval Melee SFX & Orchestral Boss BGM — VibeAssets (CC0 1.0)
 - `parry_ring.mp3`, `armor_hit.mp3`, `flesh_hit.mp3`, `sword_whoosh.mp3`, `heavy_whoosh.mp3`, `stab_swish.mp3`, `demon_roar.mp3`, `demon_howl.mp3`, `spell_fire.mp3`, `spell_shock.mp3`, `grunt_attack.mp3`, `grunt_pain.mp3`, `punch_thud.wav`, `bgm_menu.mp3`, `bgm_battle.mp3`, `bgm_boss_epic.mp3`, `sfx_victory.mp3`
+
+## Interactions, impacts and spells — OpenGameArt (CC0 1.0)
+Source clips below are in `assets/audio/cc0/`. The Vorbis files were renamed, not transcoded.
+
+- Kenney, [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects): `creak1` → `chest_open.ogg`, `handleCoins2` → `coin_clink.ogg`, `metalClick` → `equip_metal.ogg`, `footstep00` / `footstep01` → `footstep_stone.ogg` / `footstep_stone_alt.ogg`.
+- Kenney, [Interface Sounds](https://opengameart.org/content/interface-sounds): `click_001` → `ui_click.ogg`.
+- rubberduck, [100 CC0 metal and wood SFX](https://opengameart.org/content/100-cc0-metal-and-wood-sfx): `metal_hit_02` → `shield_metal.ogg`, `wood_breaking_01` → `shield_crack.ogg`.
+- rubberduck, [80 CC0 RPG SFX](https://opengameart.org/content/80-cc0-rpg-sfx): `spell_01` / `spell_02` → `spell_ice.ogg` / `spell_heal.ogg`.
+- bonebrah, [Stone Door](https://opengameart.org/content/stone-door): `stone_door` → `gate_grind.ogg`.
+- qubodup, [Liquid Bottle Drink Set](https://opengameart.org/content/liquid-bottle-drink-set): `bottle-shake-02.flac` / `swallow-01.flac` → `potion_pickup.wav` / `potion_drink.wav` (converted to mono 22.05 kHz PCM, peak normalized).
