@@ -218,10 +218,11 @@ func apply_player_loadout(equipped: Dictionary) -> void:
 	var hkey: String = str(h.get("mesh_key", ""))
 	var hcol := Color.from_string(str(h.get("color", "#9aa4b4")), Color(0.85, 0.88, 0.92))
 	var hglow := Color.from_string(str(h.get("glow", "")), Color.TRANSPARENT)
-	# Only mount external overlay helmet if player upgrades beyond starter sallet (or explicitly wears a unique helm!)
+	var char_info: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, EBAssetRegistry.CHARACTERS["knight"])
 	var hid := str(h.get("id", "hlm_steel"))
+	# Mount swappable external 3D helmet cleanly (enveloping scale on built-in-helm knights so ZERO clipping!)
 	if hid != "hlm_steel" and not hkey.is_empty():
-		_mount_helmet(hkey, hcol, hglow)
+		_mount_helmet(hkey, hcol, hglow, bool(char_info.get("built_in_helm", false)))
 	else:
 		_clear_helmet()
 
@@ -244,28 +245,31 @@ func apply_enemy_style(enemy_def: Dictionary) -> void:
 	var el_glow := _element_color(el_id)
 
 	if is_gk:
-		_apply_pbr_tint(Color(1.0, 0.86, 0.44), Color(0.38, 0.88, 1.0), false, 0.95, 0.22)
-		_mount_weapon("moonlight_greatsword", Color(0.35, 0.88, 1.0), 1.15)
-		_mount_shield("heraldic_shield", Color(0.98, 0.82, 0.38), Color(1.0, 0.85, 0.42))
-		_mount_helmet("warlord_draconic_helm", Color(1.0, 0.84, 0.38), Color(1.0, 0.90, 0.50))
-		_add_royal_cape(Color(0.54, 0.06, 0.08))
+		_apply_pbr_tint(Color(1.0, 0.84, 0.40), Color(0.38, 0.88, 1.0), false, 0.96, 0.20)
+		_mount_weapon("moonlight_greatsword", Color(0.35, 0.88, 1.0), 1.04)
+		_mount_shield("heraldic_shield", Color(1.0, 0.85, 0.42), Color.TRANSPARENT)
+		_clear_helmet()
 		_add_god_king_crown_aura()
 	elif is_dk:
-		_apply_pbr_tint(Color(0.36, 0.34, 0.44), Color(1.0, 0.20, 0.16), false, 0.92, 0.26)
-		_mount_weapon("crimson_greatsword", Color(1.0, 0.20, 0.16), 1.14)
-		_mount_shield("black_knight_shield", Color(0.34, 0.32, 0.40), Color(0.95, 0.20, 0.18))
-		_mount_helmet("warlord_draconic_helm", Color(0.28, 0.26, 0.34), Color(1.0, 0.22, 0.18))
-		_add_royal_cape(Color(0.18, 0.04, 0.05))
+		_apply_pbr_tint(Color(0.32, 0.30, 0.40), Color(1.0, 0.20, 0.16), false, 0.92, 0.26)
+		_mount_weapon("crimson_greatsword", Color(1.0, 0.20, 0.16), 1.04)
+		_mount_shield("black_knight_shield", Color(0.34, 0.32, 0.40), Color.TRANSPARENT)
+		_clear_helmet()
+	elif eid == "zero_mech":
+		# Menacing gunmetal-titanium sci-fi colossus with glowing cyan reactor core!
+		_apply_pbr_tint(Color(0.42, 0.54, 0.68), Color(0.28, 0.92, 1.0), false, 0.94, 0.22)
+		_mount_weapon("void_shadow_greatsword", Color(0.35, 0.92, 1.0), 1.0)
 	else:
 		var prim := Color.from_string(str(enemy_def.get("color", "#8a94a6")), Color(0.76, 0.80, 0.86))
 		var readable := prim.lerp(Color(0.94, 0.92, 0.88), 0.48)
 		_apply_pbr_tint(readable, el_glow, false)
-		_mount_weapon(wkey, el_glow, 1.25 if arch == EBTypes.EnemyArchetype.GIANT_TITAN else 1.04)
+		_mount_weapon(wkey, el_glow, 1.0)
 		if not skey.is_empty():
 			_has_shield = true
-			_mount_shield(skey, readable, el_glow)
+			_mount_shield(skey, readable, Color.TRANSPARENT)
 		if not hkey.is_empty():
-			_mount_helmet(hkey, readable, el_glow)
+			var cinfo: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, {})
+			_mount_helmet(hkey, readable, el_glow, bool(cinfo.get("built_in_helm", false)))
 
 func _element_color(el: int) -> Color:
 	match el:
@@ -335,11 +339,13 @@ func _apply_pbr_tint(tint: Color, glow: Color, boost_hero_sheen: bool, metallic_
 					m.emission_energy_multiplier = 2.0
 				mi.set_surface_override_material(surf_i, m)
 
-## Universal principal-axis weapon mounter: aligns ANY of the 21 CC0 weapons
-## cleanly from pommel -> tip onto +Y with the leather grip dead-center in palm!
-static func align_weapon_instance(inst: Node3D, wdef: Dictionary, scale_mult: float = 1.0) -> float:
+## Universal exact-vertex-centroid weapon mounter:
+## Aligns pommel -> tip onto +Y, scales strictly proportional to target_len (rig_height * ratio),
+## and seats the EXACT 3D leather grip centroid (`grip_pt`) at local (0, 0, 0) = dead center of palm!
+static func align_weapon_instance(inst: Node3D, wdef: Dictionary, target_len: float) -> float:
 	var pommel: Vector3 = wdef["pommel"]
 	var tip: Vector3 = wdef["tip"]
+	var grip_pt: Vector3 = wdef.get("grip_pt", pommel.lerp(tip, 0.16))
 	var raw_vec := tip - pommel
 	var raw_len := maxf(0.05, raw_vec.length())
 	var axis := raw_vec / raw_len
@@ -352,13 +358,12 @@ static func align_weapon_instance(inst: Node3D, wdef: Dictionary, scale_mult: fl
 	else:
 		q = Quaternion(axis, Vector3.UP)
 
-	var target_len: float = float(wdef["len"]) * scale_mult
 	var s := target_len / raw_len
-	var grip_pt := pommel.lerp(tip, float(wdef["grip"]))
 	var rotated_grip := q * (grip_pt * s)
 	inst.basis = Basis(q) * Basis.from_scale(Vector3.ONE * s)
 	inst.position = -rotated_grip
-	return target_len * (1.0 - float(wdef["grip"]))
+	var tip_y: float = (q * ((tip - grip_pt) * s)).y
+	return maxf(0.45, tip_y)
 
 func _mount_weapon(key: String, glow: Color = Color.TRANSPARENT, scale_mult: float = 1.0, tint: Color = Color.WHITE) -> void:
 	for c in _weapon_holder_r.get_children():
@@ -369,7 +374,9 @@ func _mount_weapon(key: String, glow: Color = Color.TRANSPARENT, scale_mult: flo
 		return
 	var inst := ps.instantiate() as Node3D
 	_weapon_holder_r.add_child(inst)
-	var tip_y := align_weapon_instance(inst, wdef, _body_scale * scale_mult)
+	var target_len: float = rig_height * float(wdef.get("ratio", 0.56)) * scale_mult
+	var tip_y := align_weapon_instance(inst, wdef, target_len)
+	blade_base.position = Vector3(0, tip_y * 0.16, 0)
 	blade_tip.position = Vector3(0, tip_y, 0)
 	_grade_equipment_meshes(inst, tint, glow, key == "moonlight" or key == "moonlight_greatsword")
 
@@ -382,10 +389,10 @@ func _mount_offhand_blade(key: String, glow: Color) -> void:
 		return
 	var inst := ps.instantiate() as Node3D
 	_weapon_holder_l.add_child(inst)
-	align_weapon_instance(inst, wdef, _body_scale * 0.78)
+	align_weapon_instance(inst, wdef, rig_height * 0.46)
 	_grade_equipment_meshes(inst, Color.WHITE, glow, false)
 
-func _mount_shield(key: String, tint: Color, glow: Color = Color.TRANSPARENT) -> void:
+func _mount_shield(key: String, tint: Color, _glow: Color = Color.TRANSPARENT) -> void:
 	for c in _shield_holder_l.get_children():
 		c.queue_free()
 	var sdef: Dictionary = EBAssetRegistry.SHIELDS.get(key, EBAssetRegistry.SHIELDS["black_knight_shield"])
@@ -394,10 +401,12 @@ func _mount_shield(key: String, tint: Color, glow: Color = Color.TRANSPARENT) ->
 		return
 	var inst := ps.instantiate() as Node3D
 	_shield_holder_l.add_child(inst)
-	var sc := _body_scale * float(sdef["scale"])
+	# Strictly proportional to character stature (e.g. 0.36 * 1.89m = 0.68m tall heater shield!)
+	var desired_h: float = rig_height * float(sdef.get("ratio", 0.36))
+	var sc: float = desired_h / maxf(0.1, float(sdef.get("raw_h", 0.75)))
 	inst.scale = Vector3.ONE * sc
 	inst.rotation_degrees = Vector3(float(sdef["tilt_x"]), 0.0, 0.0)
-	inst.position = Vector3(0, float(sdef["y_off"]) * _body_scale, 0.05 * _body_scale)
+	inst.position = Vector3(0, -float(sdef.get("center_y", 0.38)) * sc, 0.02)
 	_grade_equipment_meshes(inst, tint.lerp(Color.WHITE, 0.45), Color.TRANSPARENT, false)
 
 func _clear_helmet() -> void:
@@ -405,7 +414,7 @@ func _clear_helmet() -> void:
 	for c in _helm_holder.get_children():
 		c.queue_free()
 
-func _mount_helmet(key: String, tint: Color, glow: Color = Color.TRANSPARENT) -> void:
+func _mount_helmet(key: String, tint: Color, glow: Color = Color.TRANSPARENT, envelop_built_in: bool = false) -> void:
 	_clear_helmet()
 	if not EBAssetRegistry.HELMETS.has(key):
 		return
@@ -416,9 +425,11 @@ func _mount_helmet(key: String, tint: Color, glow: Color = Color.TRANSPARENT) ->
 		return
 	var inst := ps.instantiate() as Node3D
 	_helm_holder.add_child(inst)
-	var sc := _body_scale * float(hdef["scale"])
+	# Scale proportional to character head span (~0.17 * rig_height; 1.24x enveloping when over built-in sallet -> ZERO clipping!)
+	var desired_h: float = rig_height * (0.215 if envelop_built_in else 0.175)
+	var sc: float = desired_h / maxf(0.1, float(hdef.get("raw_h", 0.40)))
 	inst.scale = Vector3.ONE * sc
-	inst.position = Vector3(0, float(hdef["y_off"]) * _body_scale, 0.01 * _body_scale)
+	inst.position = Vector3(0, float(hdef.get("y_off", -0.05)) * sc, 0.015 * _body_scale)
 	_grade_equipment_meshes(inst, tint.lerp(Color.WHITE, 0.42), glow, false)
 
 func _grade_equipment_meshes(root_n: Node, tint: Color, glow: Color, strong_glow: bool) -> void:
@@ -771,13 +782,20 @@ func _bone_local_xform(bname: String) -> Transform3D:
 func _sync_equipment_sockets() -> void:
 	if _skel == null:
 		return
-	# Right hand weapon socket
+	var cinfo: Dictionary = EBAssetRegistry.CHARACTERS.get(_model_key, {})
+	var palm_ratio: float = float(cinfo.get("palm_ratio", 0.34))
+
+	# Right hand weapon socket: proportional palm center past wrist so ALL 11 rigs (1.5m..3.4m) grip dead-center!
 	var r_hand := _bone_local_xform("RightHand").origin
 	var r_elbow := _bone_local_xform("RightForeArm").origin
-	var r_fdir := (r_hand - r_elbow).normalized()
-	if r_fdir.length_squared() < 0.01: r_fdir = Vector3(0, 0, 1)
-	var palm_pos := r_hand + r_fdir * (0.04 * _body_scale)
-	var blade_y := (_model_pivot.basis.orthonormalized() * _cur_blade_up).normalized()
+	var r_seg := r_hand - r_elbow
+	var r_flen := maxf(0.12, r_seg.length())
+	var r_fdir := (r_seg / r_flen) if r_seg.length_squared() > 0.0001 else Vector3(0, 0, 1)
+	var palm_pos := r_hand + r_fdir * (r_flen * palm_ratio)
+
+	# Keep blade naturally coupled to forearm plane (prevents awkward wrist snapping on windups!)
+	var desired_blade_y := (_model_pivot.basis.orthonormalized() * _cur_blade_up).normalized()
+	var blade_y := desired_blade_y.lerp((r_fdir * 0.30 + Vector3.UP * 0.95).normalized(), 0.20).normalized()
 	var blade_x := r_fdir.cross(blade_y)
 	if blade_x.length_squared() < 0.001: blade_x = Vector3.RIGHT
 	blade_x = blade_x.normalized()
@@ -785,21 +803,23 @@ func _sync_equipment_sockets() -> void:
 	blade_x = blade_y.cross(blade_z).normalized()
 	socket_weapon_r.transform = Transform3D(Basis(blade_x, blade_y, blade_z), palm_pos)
 
-	# Left forearm shield or offhand dual blade
+	# Left forearm shield (snugly strapped directly onto outer vambrace — ZERO floating gap!) or dual offhand blade
 	var l_hand := _bone_local_xform("LeftHand").origin
 	var l_elbow := _bone_local_xform("LeftForeArm").origin
-	var l_fdir := (l_hand - l_elbow).normalized()
-	if l_fdir.length_squared() < 0.01: l_fdir = Vector3(0, 0, 1)
+	var l_seg := l_hand - l_elbow
+	var l_flen := maxf(0.12, l_seg.length())
+	var l_fdir := (l_seg / l_flen) if l_seg.length_squared() > 0.0001 else Vector3(0, 0, 1)
 	if _has_shield:
 		var is_blk := (_pose == "block" or _pose == "block_hit")
-		var sh_pos := l_elbow.lerp(l_hand, 0.68) + (Vector3(-0.04, 0.06, 0.14) if is_blk else Vector3(0.11, 0.02, 0.09)) * _body_scale
-		var sh_z := (Vector3(0.16, 0.04, 0.98) if is_blk else Vector3(0.72, 0.06, 0.69)).normalized()
+		var sh_z := (Vector3(0.14, 0.04, 0.99) if is_blk else Vector3(0.68, 0.05, 0.73)).normalized()
+		# Offset cleanly outside left fingers/gauntlet so ZERO fingers ever clip through the shield front face!
+		var sh_pos := l_elbow.lerp(l_hand, 0.62) + sh_z * (l_flen * 0.50 + 0.09)
 		var sh_y := Vector3.UP
 		var sh_x := sh_y.cross(sh_z).normalized()
 		sh_y = sh_z.cross(sh_x).normalized()
 		socket_shield_l.transform = Transform3D(Basis(sh_x, sh_y, sh_z), sh_pos)
 	else:
-		var l_palm := l_hand + l_fdir * (0.04 * _body_scale)
+		var l_palm := l_hand + l_fdir * (l_flen * palm_ratio)
 		var lb_y := (_model_pivot.basis.orthonormalized() * Vector3(0.28, 0.85, 0.44).normalized()).normalized()
 		var lb_x := l_fdir.cross(lb_y)
 		if lb_x.length_squared() < 0.001: lb_x = Vector3.RIGHT
@@ -807,7 +827,7 @@ func _sync_equipment_sockets() -> void:
 		var lb_z := lb_x.cross(lb_y).normalized()
 		socket_shield_l.transform = Transform3D(Basis(lb_x, lb_y, lb_z), l_palm)
 
-	# Swappable 3D Helmet Socket tracking Head bone!
+	# Swappable 3D Helmet Socket tracking Head bone cleanly!
 	if not _helm_key.is_empty():
 		var head_xf := _bone_local_xform("Head")
 		socket_helmet.transform = Transform3D(head_xf.basis.orthonormalized(), head_xf.origin)

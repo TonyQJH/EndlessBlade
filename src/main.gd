@@ -24,12 +24,20 @@ var player_trail: EBBladeTrail
 var enemy_trail: EBBladeTrail
 
 var _in_combat: bool = false
+var _combat_paused: bool = false
 var _in_execution: bool = false
 var _active_encounter: EBInteractable = null
 var _active_enemy_rig: EBSkinnedRig = null
 var _hit_stop_timer: float = 0.0
 var _step_sound_timer: float = 0.0
 var _god_king_stage2_zoom: bool = false
+var _active_slot: int = 0
+var _settings: Dictionary = {
+	"muted": false,
+	"invert_y": false,
+	"large_dodge": false,
+	"slot_idx": 0,
+}
 
 func _ready() -> void:
 	if save_manager.has_slot(0):
@@ -69,7 +77,7 @@ func _ready() -> void:
 
 	input_router = EBInputRouter.new()
 	add_child(input_router)
-	input_router.explore_look.connect(func(d: Vector2) -> void: cam_director.apply_look_delta(d))
+	input_router.explore_look.connect(func(d: Vector2) -> void: cam_director.apply_look_delta(d, bool(_settings.get("invert_y", false))))
 	input_router.combat_swipe.connect(_on_combat_swipe)
 	input_router.combat_tap.connect(_on_combat_tap)
 	input_router.shield_slid_off.connect(func() -> void: combat.set_block(false))
@@ -90,14 +98,26 @@ func _ready() -> void:
 	hud.interact_tapped.connect(_on_interact_by_id)
 	hud.scout_tapped.connect(_on_scout_tapped)
 	hud.menu_toggled.connect(_on_menu_toggled)
+	hud.combat_resume_pressed.connect(_on_combat_resume)
 	hud.restart_battle_pressed.connect(_on_restart_battle)
+	hud.retreat_battle_pressed.connect(_on_retreat_battle)
+	hud.combat_setting_toggled.connect(_on_combat_setting_toggled)
 	hud.god_king_choice.connect(_on_god_king_choice)
-	hud.equip_item_requested.connect(_on_equip_item)
-	hud.buy_item_requested.connect(_on_buy_item)
-	hud.stat_point_requested.connect(_on_stat_upgrade)
-	hud.restat_requested.connect(_on_restat)
-	hud.master_now_requested.connect(_on_master_now)
 	hud.rune_stroke_completed.connect(_on_rune_stroke_finished)
+
+	# Wire Non-Combat 5-Page Armory & Character Suite signals (strictly unreachable during combat!)
+	hud.armory_menu.closed.connect(_on_armory_closed)
+	hud.armory_menu.equip_requested.connect(_on_equip_item)
+	hud.armory_menu.sell_requested.connect(_on_sell_item)
+	hud.armory_menu.buy_requested.connect(_on_buy_item)
+	hud.armory_menu.master_now_requested.connect(_on_master_now)
+	hud.armory_menu.use_potion_requested.connect(_on_use_potion)
+	hud.armory_menu.stat_upgrade_requested.connect(_on_stat_upgrade)
+	hud.armory_menu.restat_requested.connect(_on_restat)
+	hud.armory_menu.restart_bl1_requested.connect(_on_restart_bl1)
+	hud.armory_menu.reset_character_requested.connect(_on_reset_character)
+	hud.armory_menu.save_slot_changed.connect(_on_save_slot_changed)
+	hud.armory_menu.setting_changed.connect(_on_setting_changed)
 
 	hud.set_mode_combat(false)
 	hud.update_explore_status(progression)
@@ -143,7 +163,10 @@ func _update_explore_hud() -> void:
 		hud.update_interact_prompt(null, Vector2.ZERO, false, nearest_enemy != null)
 
 func _step_combat(dt: float) -> void:
-	if _in_execution:
+	if Input.is_action_just_pressed("pause_menu"):
+		_on_menu_toggled()
+		return
+	if _combat_paused or _in_execution:
 		return
 
 	if Input.is_action_just_pressed("dodge_left"):
@@ -160,8 +183,6 @@ func _step_combat(dt: float) -> void:
 		_on_super_clicked()
 	if Input.is_action_just_pressed("cast_magic"):
 		_on_magic_clicked()
-	if Input.is_action_just_pressed("pause_menu"):
-		_on_menu_toggled()
 
 	combat.hold_dodge_extend(dt)
 	combat.step(dt)
@@ -229,8 +250,11 @@ func _on_interact(it: EBInteractable) -> void:
 
 func _begin_duel(enc: EBInteractable) -> void:
 	_in_combat = true
+	_combat_paused = false
 	_in_execution = false
 	_god_king_stage2_zoom = false
+	hud.armory_menu.visible = false
+	hud.set_combat_pause_visible(false)
 	_active_encounter = enc
 	_active_enemy_rig = castle.enemy_rigs.get(enc.interact_id, null)
 	player.exploration_enabled = false
@@ -540,7 +564,9 @@ func _finish_duel_defeat() -> void:
 
 func _end_combat_to_explore() -> void:
 	_in_combat = false
+	_combat_paused = false
 	_in_execution = false
+	hud.set_combat_pause_visible(false)
 	_god_king_stage2_zoom = false
 	_active_encounter = null
 	_active_enemy_rig = null
@@ -554,50 +580,157 @@ func _end_combat_to_explore() -> void:
 	sfx.play_bgm("explore")
 
 func _on_menu_toggled() -> void:
-	hud.toggle_menu(progression)
+	if _in_combat:
+		# STRICT IB1 RULE: During combat ONLY allow Pause (Resume / Restart / Retreat / Settings)!
+		_combat_paused = not _combat_paused
+		hud.set_combat_pause_visible(_combat_paused, _settings)
+		input_router.set_mode(EBInputRouter.Mode.MENU if _combat_paused else EBInputRouter.Mode.COMBAT)
+	else:
+		if hud.armory_menu.visible:
+			hud.armory_menu.visible = false
+			_on_armory_closed()
+		else:
+			player.exploration_enabled = false
+			input_router.set_mode(EBInputRouter.Mode.MENU)
+			hud.armory_menu.open_menu(progression, _settings, "character")
+
+func _on_armory_closed() -> void:
+	if not _in_combat:
+		player.exploration_enabled = true
+		input_router.set_mode(EBInputRouter.Mode.EXPLORE)
+		hud.update_explore_status(progression)
+
+func _on_combat_resume() -> void:
+	_combat_paused = false
+	hud.set_combat_pause_visible(false)
+	input_router.set_mode(EBInputRouter.Mode.COMBAT)
+
+func _on_retreat_battle() -> void:
+	if _in_combat:
+		_combat_paused = false
+		hud.set_combat_pause_visible(false)
+		_end_combat_to_explore()
+		hud.show_callout("已撤退回城堡 · 可整备装备后再战", Color(0.75, 0.90, 1.0), 1.6)
+
+func _on_combat_setting_toggled(key: String) -> void:
+	_on_setting_changed(key, not bool(_settings.get(key, false)))
+	hud.set_combat_pause_visible(_combat_paused, _settings)
+
+func _on_setting_changed(key: String, value: Variant) -> void:
+	_settings[key] = value
+	if key == "muted":
+		sfx.muted = bool(value)
+		if sfx.muted:
+			sfx.stop_bgm()
+		else:
+			sfx.play_bgm("battle" if _in_combat else "explore")
 
 func _on_restart_battle() -> void:
 	if _in_combat:
+		_combat_paused = false
 		_in_execution = false
 		_god_king_stage2_zoom = false
 		combat.restart_battle()
 		cam_director.return_to_duel()
+		hud.set_combat_pause_visible(false)
 		hud.set_cutscene_active(false)
 		input_router.set_mode(EBInputRouter.Mode.COMBAT)
 		hud.show_callout("已重开本场决斗", Color(0.75, 0.90, 1.0), 1.0)
 
 func _on_equip_item(item_id: String) -> void:
+	if _in_combat:
+		return # Strictly forbidden mid-battle!
 	if progression.equip_item(item_id):
 		player_rig.apply_player_loadout(progression.equipped)
 		sfx.play("parry", -4.0)
-		save_manager.save_slot(0, progression)
-		hud.refresh_menu(progression)
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
 
-func _on_buy_item(item_id: String) -> void:
-	if progression.buy_item(item_id):
-		progression.equip_item(item_id)
-		player_rig.apply_player_loadout(progression.equipped)
+func _on_sell_item(item_id: String) -> void:
+	if _in_combat:
+		return
+	if progression.sell_item(item_id):
 		sfx.play("coin")
-		save_manager.save_slot(0, progression)
-		hud.refresh_menu(progression)
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
+
+func _on_buy_item(item_id: String, auto_equip: bool = true) -> void:
+	if _in_combat:
+		return # Strictly forbidden mid-battle!
+	if progression.buy_item(item_id):
+		if auto_equip and not progression.is_negative_bloodline():
+			progression.equip_item(item_id)
+			player_rig.apply_player_loadout(progression.equipped)
+		sfx.play("coin")
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
+
+func _on_use_potion() -> void:
+	if _in_combat:
+		return
+	if progression.use_health_potion(false):
+		sfx.play("spell")
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
 
 func _on_stat_upgrade(stat_key: String) -> void:
+	if _in_combat:
+		return
 	if progression.allocate_stat(stat_key):
 		sfx.play("coin")
-		save_manager.save_slot(0, progression)
-		hud.refresh_menu(progression)
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
 
 func _on_restat() -> void:
+	if _in_combat:
+		return
 	if progression.redistribute_stats():
 		sfx.play("spell")
-		save_manager.save_slot(0, progression)
-		hud.refresh_menu(progression)
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
 
 func _on_master_now(item_id: String) -> void:
+	if _in_combat:
+		return
 	if progression.instant_master_item(item_id):
 		sfx.play("victory")
-		save_manager.save_slot(0, progression)
-		hud.refresh_menu(progression)
+		save_manager.save_slot(_active_slot, progression)
+		hud.armory_menu.refresh(progression, _settings)
+		hud.update_explore_status(progression)
+
+func _on_restart_bl1() -> void:
+	progression.restart_bloodline_1()
+	save_manager.save_slot(_active_slot, progression)
+	castle.build_castle(progression)
+	player.global_position = Vector3(0, 0.1, 1.8)
+	_on_armory_closed()
+	hud.show_callout("已重开血脉轮回 1（保留等级、装备与金币）", Color(1.0, 0.86, 0.42), 2.5)
+
+func _on_reset_character() -> void:
+	save_manager.delete_slot(_active_slot)
+	progression = EBProgression.new()
+	save_manager.save_slot(_active_slot, progression)
+	player_rig.apply_player_loadout(progression.equipped)
+	castle.build_castle(progression)
+	player.global_position = Vector3(0, 0.1, 1.8)
+	_on_armory_closed()
+	hud.show_callout("已彻底重置角色存档", Color(1.0, 0.55, 0.42), 2.5)
+
+func _on_save_slot_changed(slot_idx: int) -> void:
+	_active_slot = clampi(slot_idx, 0, 2)
+	_settings["slot_idx"] = _active_slot
+	progression = save_manager.load_slot(_active_slot) if save_manager.has_slot(_active_slot) else EBProgression.new()
+	player_rig.apply_player_loadout(progression.equipped)
+	castle.build_castle(progression)
+	player.global_position = Vector3(0, 0.1, 1.8)
+	hud.armory_menu.refresh(progression, _settings)
+	hud.update_explore_status(progression)
 
 func _find_nearest_in_range() -> EBInteractable:
 	var best: EBInteractable = null

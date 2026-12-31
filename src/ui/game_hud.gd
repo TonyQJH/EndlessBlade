@@ -23,20 +23,21 @@ signal fast_forward_pressed
 signal interact_tapped(interact_id: String)
 signal scout_tapped
 signal menu_toggled
+signal combat_resume_pressed
 signal restart_battle_pressed
+signal retreat_battle_pressed
+signal combat_setting_toggled(key: String)
 signal god_king_choice(join_him: bool)
-signal equip_item_requested(item_id: String)
-signal buy_item_requested(item_id: String)
-signal stat_point_requested(stat_key: String)
-signal restat_requested
-signal master_now_requested(item_id: String)
 signal rune_stroke_completed(pts: PackedVector2Array)
 
 var _combat_root: Control
 var _explore_root: Control
 var _cutscene_root: Control
 var _top_bar: Control
-var _menu_panel: Control
+var armory_menu: EBArmoryMenu
+var _combat_pause_modal: PanelContainer
+var _cp_mute_btn: Button
+var _cp_inv_btn: Button
 var _scout_panel: Control
 var _god_king_modal: Control
 var _victory_panel: Control
@@ -93,13 +94,6 @@ var _joy_origin: Vector2 = Vector2.ZERO
 var _joy_pos: Vector2 = Vector2.ZERO
 var _joy_sprint: bool = false
 
-# Dynamic menu content + live 3D rotating item showcase!
-var _menu_body: VBoxContainer
-var _menu_tab: String = "equip"
-var _shop_slot_filter: int = EBTypes.EquipSlot.WEAPON
-var _item_preview: EBItemPreview3D
-var _preview_lbl: Label
-var _last_prog_ref: EBProgression = null
 var _scout_body: Label
 var _victory_body: Label
 
@@ -109,7 +103,7 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
@@ -589,65 +583,69 @@ func _build_victory_panel(root: Control) -> void:
 	vb.add_child(ok)
 
 func _build_menu_panel(root: Control) -> void:
-	_menu_panel = _make_modal_box(root, Vector2(1140, 720))
+	# 1) STRICT Combat-Only Pause Modal (Resume / Restart Battle / Retreat / Audio & Look Settings — ZERO shop or equip!)
+	_combat_pause_modal = _make_modal_box(root, Vector2(540, 470))
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vb.add_theme_constant_override("separation", 12)
-	_menu_panel.add_child(vb)
+	vb.add_theme_constant_override("separation", 14)
+	_combat_pause_modal.add_child(vb)
 
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 14)
-	vb.add_child(top_row)
-	for tab_def in [["equip", "装备库"], ["shop", "铁匠铺"], ["stats", "属性与洗点"], ["sys", "系统与选项"]]:
-		var tb := _make_text_btn(tab_def[1], Vector2(190, 48), Color(0.22, 0.26, 0.36))
-		var key: String = tab_def[0]
-		tb.pressed.connect(func():
-			_menu_tab = key
-			menu_toggled.emit()
-			menu_toggled.emit()
-		)
-		top_row.add_child(tb)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_row.add_child(spacer)
-	var b_restart := _make_text_btn("重开本场战斗", Vector2(180, 48), Color(0.55, 0.24, 0.16))
+	var title := Label.new()
+	title.text = "战斗已暂停 · COMBAT PAUSED"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+	vb.add_child(title)
+
+	var note := Label.new()
+	note.text = "※ 战斗中不可更换装备、加点或购买商店物品"
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	note.add_theme_font_size_override("font_size", 16)
+	note.add_theme_color_override("font_color", Color(0.75, 0.82, 0.92))
+	vb.add_child(note)
+
+	var b_resume := _make_text_btn("▶ 继续战斗（Resume Battle）", Vector2(0, 52), Color(0.20, 0.46, 0.28))
+	b_resume.pressed.connect(func():
+		_combat_pause_modal.visible = false
+		combat_resume_pressed.emit()
+	)
+	vb.add_child(b_resume)
+
+	var b_restart := _make_text_btn("↺ 重新开始本场战斗（Restart Battle）", Vector2(0, 52), Color(0.48, 0.34, 0.16))
 	b_restart.pressed.connect(func():
-		_menu_panel.visible = false
+		_combat_pause_modal.visible = false
 		restart_battle_pressed.emit()
 	)
-	top_row.add_child(b_restart)
-	var b_close := _make_text_btn("返回", Vector2(110, 48), Color(0.32, 0.16, 0.18))
-	b_close.pressed.connect(func(): _menu_panel.visible = false)
-	top_row.add_child(b_close)
+	vb.add_child(b_restart)
 
-	var content_row := HBoxContainer.new()
-	content_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_row.add_theme_constant_override("separation", 18)
-	vb.add_child(content_row)
+	var b_retreat := _make_text_btn("🚪 撤退并退出战斗（Retreat to Castle）", Vector2(0, 52), Color(0.52, 0.18, 0.18))
+	b_retreat.pressed.connect(func():
+		_combat_pause_modal.visible = false
+		retreat_battle_pressed.emit()
+	)
+	vb.add_child(b_retreat)
 
-	# Left Live 3D Rotating Armory Showcase!
-	var prev_col := VBoxContainer.new()
-	prev_col.custom_minimum_size = Vector2(280, 0)
-	prev_col.add_theme_constant_override("separation", 10)
-	content_row.add_child(prev_col)
-	_item_preview = EBItemPreview3D.new()
-	_item_preview.custom_minimum_size = Vector2(276, 300)
-	prev_col.add_child(_item_preview)
-	_preview_lbl = Label.new()
-	_preview_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_preview_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preview_lbl.add_theme_font_size_override("font_size", 18)
-	_preview_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.65))
-	prev_col.add_child(_preview_lbl)
+	var sep := ColorRect.new()
+	sep.custom_minimum_size = Vector2(0, 2)
+	sep.color = Color(0.76, 0.62, 0.34, 0.45)
+	vb.add_child(sep)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_row.add_child(scroll)
-	_menu_body = VBoxContainer.new()
-	_menu_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_menu_body.add_theme_constant_override("separation", 10)
-	scroll.add_child(_menu_body)
+	var opt_row := HBoxContainer.new()
+	opt_row.add_theme_constant_override("separation", 12)
+	vb.add_child(opt_row)
+	_cp_mute_btn = _make_text_btn("🔊 音效：开启", Vector2(0, 44), Color(0.20, 0.25, 0.35))
+	_cp_mute_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cp_mute_btn.pressed.connect(func(): combat_setting_toggled.emit("muted"))
+	opt_row.add_child(_cp_mute_btn)
+
+	_cp_inv_btn = _make_text_btn("🎥 反转视角：关", Vector2(0, 44), Color(0.20, 0.25, 0.35))
+	_cp_inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cp_inv_btn.pressed.connect(func(): combat_setting_toggled.emit("invert_y"))
+	opt_row.add_child(_cp_inv_btn)
+
+	# 2) Full 5-Page Non-Combat Armory & Character Suite (Character/Equip + Stats + 146 Store + Codex + Options)
+	armory_menu = EBArmoryMenu.new()
+	root.add_child(armory_menu)
 
 func _make_modal_box(root: Control, sz: Vector2) -> PanelContainer:
 	var pc := PanelContainer.new()
@@ -836,161 +834,15 @@ func close_rune_pad() -> void:
 	_rune_stroke.clear()
 	_rune_drawing = false
 
-func toggle_menu(prog: EBProgression) -> void:
-	_menu_panel.visible = not _menu_panel.visible
-	if _menu_panel.visible:
-		refresh_menu(prog)
+func set_combat_pause_visible(show_pause: bool, settings: Dictionary = {}) -> void:
+	_combat_pause_modal.visible = show_pause
+	if show_pause:
+		armory_menu.visible = false
+		_cp_mute_btn.text = "🔇 音效：静音" if bool(settings.get("muted", false)) else "🔊 音效：开启"
+		_cp_inv_btn.text = "🎥 反转视角：开" if bool(settings.get("invert_y", false)) else "🎥 反转视角：关"
 
-func refresh_menu(prog: EBProgression) -> void:
-	_last_prog_ref = prog
-	for c in _menu_body.get_children():
-		c.queue_free()
-	var w_eq: String = str(prog.equipped.get(EBTypes.EquipSlot.WEAPON, "wpn_oathborn"))
-	if _item_preview != null:
-		_item_preview.show_item(w_eq)
-		var w_it := EBItemCatalog.get_item(w_eq)
-		_preview_lbl.text = "%s\n%s" % [str(w_it.get("name_zh", "")), _stat_desc(w_it)]
-
-	if _menu_tab == "equip":
-		var eff := prog.get_effective_stats()
-		var hdr := Label.new()
-		hdr.text = "当前穿戴  |  攻击 %d  |  护盾 %d  |  最大生命 %d  |  魔法 %d" % [
-			int(eff["attack"]), int(eff["shield"]), int(eff["max_hp"]), int(eff["magic"])
-		]
-		hdr.add_theme_font_size_override("font_size", 21)
-		hdr.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
-		_menu_body.add_child(hdr)
-		for iid in prog.owned_items:
-			var item: Dictionary = EBItemCatalog.get_item(iid)
-			if item.is_empty():
-				continue
-			var mastered: bool = prog.is_mastered(iid)
-			var is_eq: bool = _is_equipped(prog, iid)
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 10)
-			var l := Label.new()
-			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.add_theme_font_size_override("font_size", 18)
-			var xp_str := "★已精通" if mastered else "XP %d/%d" % [int(prog.item_xp.get(iid, 0)), prog.required_mastery_xp(iid)]
-			l.text = "%s%s  (%s)  [%s]" % ["[已装备] " if is_eq else "", item["name_zh"], _stat_desc(item), xp_str]
-			row.add_child(l)
-			var bp := _make_text_btn("3D预览", Vector2(90, 40), Color(0.24, 0.30, 0.44))
-			var cap_p: String = iid
-			bp.pressed.connect(func():
-				_item_preview.show_item(cap_p)
-				var pi := EBItemCatalog.get_item(cap_p)
-				_preview_lbl.text = "%s\n%s" % [str(pi.get("name_zh", "")), _stat_desc(pi)]
-			)
-			row.add_child(bp)
-			if not is_eq:
-				var be := _make_text_btn("装备", Vector2(88, 40), Color(0.24, 0.44, 0.30))
-				var cap_id: String = iid
-				be.pressed.connect(func(): equip_item_requested.emit(cap_id))
-				row.add_child(be)
-			if not mastered:
-				var cost := prog.instant_master_cost(iid)
-				var bm := _make_text_btn("^ 精通(%dG)" % cost, Vector2(140, 40), Color(0.46, 0.36, 0.16))
-				var cap_id2: String = iid
-				bm.pressed.connect(func(): master_now_requested.emit(cap_id2))
-				row.add_child(bm)
-			_menu_body.add_child(row)
-	elif _menu_tab == "shop":
-		var hdr := Label.new()
-		hdr.text = "城堡铁匠铺（146 件全图鉴）  |  持有金币：%d G" % prog.gold
-		hdr.add_theme_font_size_override("font_size", 21)
-		hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.40))
-		_menu_body.add_child(hdr)
-		var slot_bar := HBoxContainer.new()
-		slot_bar.add_theme_constant_override("separation", 8)
-		for sd in [
-			[EBTypes.EquipSlot.WEAPON, "武器(54)"],
-			[EBTypes.EquipSlot.SHIELD, "盾牌(29)"],
-			[EBTypes.EquipSlot.HELM, "头盔(31)"],
-			[EBTypes.EquipSlot.ARMOR, "盔甲(9)"],
-			[EBTypes.EquipSlot.RING, "戒指(23)"],
-		]:
-			var sb := _make_text_btn(sd[1], Vector2(120, 40), Color(0.38, 0.30, 0.18) if _shop_slot_filter == int(sd[0]) else Color(0.18, 0.22, 0.30))
-			var s_id: int = int(sd[0])
-			sb.pressed.connect(func():
-				_shop_slot_filter = s_id
-				if _last_prog_ref != null:
-					refresh_menu(_last_prog_ref)
-			)
-			slot_bar.add_child(sb)
-		_menu_body.add_child(slot_bar)
-		for item in EBItemCatalog.items_by_slot(_shop_slot_filter):
-			var iid: String = item["id"]
-			if prog.owned_items.has(iid) or int(item.get("cost", 0)) <= 0:
-				continue
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 10)
-			var l := Label.new()
-			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.add_theme_font_size_override("font_size", 18)
-			l.text = "%s  —  %s  |  %d G" % [item["name_zh"], _stat_desc(item), int(item["cost"])]
-			row.add_child(l)
-			var bp := _make_text_btn("3D", Vector2(64, 40), Color(0.24, 0.30, 0.44))
-			var cap_p: String = iid
-			bp.pressed.connect(func():
-				_item_preview.show_item(cap_p)
-				var pi := EBItemCatalog.get_item(cap_p)
-				_preview_lbl.text = "%s\n%s\n%d G" % [str(pi.get("name_zh", "")), _stat_desc(pi), int(pi.get("cost", 0))]
-			)
-			row.add_child(bp)
-			var bb := _make_text_btn("购买", Vector2(96, 40), Color(0.32, 0.44, 0.22))
-			bb.disabled = prog.gold < int(item["cost"]) or not prog.is_item_purchasable(iid)
-			var cap_id: String = iid
-			bb.pressed.connect(func(): buy_item_requested.emit(cap_id))
-			row.add_child(bb)
-			_menu_body.add_child(row)
-	elif _menu_tab == "stats":
-		var hdr := Label.new()
-		hdr.text = "角色属性加点（可用点数：%d）" % prog.unspent_stat_points
-		hdr.add_theme_font_size_override("font_size", 24)
-		hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
-		_menu_body.add_child(hdr)
-		for sdef in [
-			["health", "生命 Health (+60 HP/点)", prog.stat_health],
-			["attack", "攻击 Attack (+2 攻击/点)", prog.stat_attack],
-			["shield", "盾牌 Shield (+1 盾牌耐久/点)", prog.stat_shield],
-			["magic", "魔法 Magic (+法强与充能速度)", prog.stat_magic],
-		]:
-			var row := HBoxContainer.new()
-			var l := Label.new()
-			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.add_theme_font_size_override("font_size", 21)
-			l.text = "%s：当前 %d" % [sdef[1], int(sdef[2])]
-			row.add_child(l)
-			var bp := _make_text_btn("+1", Vector2(90, 44), Color(0.24, 0.44, 0.28))
-			bp.disabled = prog.unspent_stat_points <= 0
-			var sk: String = sdef[0]
-			bp.pressed.connect(func(): stat_point_requested.emit(sk))
-			row.add_child(bp)
-			_menu_body.add_child(row)
-		var br := _make_text_btn("免费洗点（重置全部属性点）", Vector2(300, 50), Color(0.42, 0.26, 0.16))
-		br.pressed.connect(func(): restat_requested.emit())
-		_menu_body.add_child(br)
-	else:
-		var l := Label.new()
-		l.add_theme_font_size_override("font_size", 20)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.text = "EndlessBlade（永劫之刃）— 1:1 致敬无尽之剑 I 开源免费非商用项目\n\n操作提示：\n• 探索：左半屏虚拟摇杆 / WASD 自由行走与冲刺，右半屏 / 鼠标拖动自由环视\n• 战斗：沿来刀方向划屏触发招架弹反（PARRY BREAK!!）与拼刀/突刺\n• 敌人血量每降到 2/3 与 1/3 时触发电影级过场切入动画与后撤狂暴连段（可点右下 >> 快进）\n• 所有 3D 模型、纹理与音效均为 100% CC0 公共领域素材"
-		_menu_body.add_child(l)
-
-func _is_equipped(prog: EBProgression, iid: String) -> bool:
-	for k in prog.equipped.keys():
-		if str(prog.equipped[k]) == iid:
-			return true
-	return false
-
-func _stat_desc(item: Dictionary) -> String:
-	var parts: Array[String] = []
-	if int(item.get("attack", 0)) > 0: parts.append("攻+%d" % int(item["attack"]))
-	if int(item.get("shield", 0)) > 0: parts.append("盾+%d" % int(item["shield"]))
-	if int(item.get("health", 0)) > 0: parts.append("血+%d" % int(item["health"]))
-	if int(item.get("magic", 0)) > 0: parts.append("魔+%d" % int(item["magic"]))
-	if int(item.get("element", 0)) > 0: parts.append(EBTypes.element_name_zh(int(item["element"])))
-	return " ".join(parts)
+func is_any_overlay_open() -> bool:
+	return _combat_pause_modal.visible or armory_menu.visible or _scout_panel.visible or _god_king_modal.visible or _victory_panel.visible
 
 func set_joystick_visual(active: bool, origin: Vector2, cur: Vector2, sprinting: bool) -> void:
 	_joy_active = active

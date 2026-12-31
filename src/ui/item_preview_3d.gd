@@ -73,9 +73,9 @@ func show_item(item_id: String) -> void:
 			if ps:
 				var inst := ps.instantiate() as Node3D
 				_turntable.add_child(inst)
-				EBSkinnedRig.align_weapon_instance(inst, wdef, 1.05)
+				EBSkinnedRig.align_weapon_instance(inst, wdef, 1.32)
 				inst.position.y -= 0.45
-				_cam.position = Vector3(0, 0.25, 2.1)
+				_cam.look_at_from_position(Vector3(0, 0.25, 2.0), Vector3(0, 0.15, 0), Vector3.UP)
 				_grade(inst, tint, glow)
 		EBTypes.EquipSlot.SHIELD:
 			var sdef: Dictionary = EBAssetRegistry.SHIELDS.get(mkey, EBAssetRegistry.SHIELDS["heraldic_shield"])
