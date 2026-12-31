@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#1E2744"/>
+      <stop offset="65%" stop-color="#0D1120"/>
+      <stop offset="100%" stop-color="#06070D"/>
+    </radialGradient>
+    <linearGradient id="blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6FCFF"/>
+      <stop offset="45%" stop-color="#7FD4FF"/>
+      <stop offset="100%" stop-color="#2D7DD2"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE699"/>
+      <stop offset="50%" stop-color="#D49B38"/>
+      <stop offset="100%" stop-color="#6F4B14"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="52" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="98" fill="none" stroke="url(#gold)" stroke-width="5" opacity="0.72"/>
+  <circle cx="128" cy="128" r="84" fill="none" stroke="#53B8FF" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.5"/>
+  <!-- Iconic glowing blade -->
+  <polygon points="128,28 142,60 135,168 121,168 114,60" fill="url(#blade)"/>
+  <polygon points="128,36 132,164 124,164" fill="#FFFFFF" opacity="0.85"/>
+  <!-- Crossguard -->
+  <polygon points="82,164 128,176 174,164 166,180 128,188 90,180" fill="url(#gold)"/>
+  <!-- Grip & Pommel -->
+  <rect x="121" y="184" width="14" height="32" rx="4" fill="#2A1D1B" stroke="url(#gold)" stroke-width="2"/>
+  <polygon points="128,230 138,218 128,210 118,218" fill="url(#gold)"/>
+  <!-- Rune glow core -->
+  <circle cx="128" cy="174" r="7" fill="#7FE3FF"/>
+</svg>

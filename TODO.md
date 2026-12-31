@@ -9,32 +9,32 @@
 - [x] 创建 GitHub 公开开源仓库 `TonyQJH/EndlessBlade`
 - [x] 写入 `docs/PLAN.md`（100% 完整零缩水规划）与本 `TODO.md`
 - [x] 写入 `README.md`、MIT + 非商业致敬 `LICENSE` 与 `.gitignore`
-- [ ] 在本机 Mac 安装 **Godot 4.8-stable** 并校验 `godot --version`
-- [ ] 初始化 `project.godot`（横屏 16:9、`Mobile` 渲染器、`canvas_items + expand` 适配、输入映射）
-- [ ] 搭建 `tests/run_tests.gd` 无头 CLI 自动化测试入口（`godot --headless --script tests/run_tests.gd`）
+- [x] 在本机 Mac 安装 **Godot 4.8-stable** 并校验 `godot --version`（`4.8.stable.official.6b1d9928d`）
+- [x] 初始化 `project.godot`（高清横屏 1920×1080、`Mobile` 渲染器、MSAA 4×、2048px 阴影、`canvas_items + expand` 适配、输入映射）
+- [x] 搭建 `tests/run_tests.gd` 无头 CLI 自动化测试入口（`godot --headless --path . --script res://tests/run_tests.gd`）
 
 ---
 
 ## M1 · 100% 战斗与 RPG 纯逻辑内核（零渲染依赖，全单测覆盖）
-- [ ] `src/core/types.gd`：完整方向、元素（6 互克 + 吸血 + 全抗 Spectrum）、4 种命中态、5 装备槽、6 副词条枚举
-- [ ] `src/core/gesture_detector.gd`：8 向划屏识别 + 同轴双向 `±35°` 弹反判定 + 任意起始方向相对变形的 `Huge (200%)` / `Mega (250%)` / `Ultra (300%)` 三大连击链
-- [ ] `src/core/rune_recognizer.gd`：`$1 Unistroke` 识别全部 8 系原版手绘符文（火 `O` / 冰 `┐` / 雷 `⚡` / 毒 `X` / 治愈 `U` / 护盾 `∩` / 光 `A` / 暗 `V`）
-- [ ] `src/core/combat_engine.gd`：
-  - [ ] 敌人三拍时序（`Windup` 白光/红光预警 → `Active` 判定窗 → `Recovery`）
-  - [ ] 4 种命中态精确结算（`Full 100%+元素` / `Scratch 20%纯物理` / `Blocked 0%` / `Missed 0%`）
-  - [ ] 闪避无敌帧（`0.38s` + 长按延帧）与 `Dodge Break!`（`2.0s`），支持 15 英尺泰坦不可弹反与定向砸地规则
-  - [ ] 盾牌格挡（`Shield HP`、高盾防跨级减伤、元素穿盾、红光破盾裂纹、战后自动回满）与 `Block Break!`（`1.5s`）
-  - [ ] 招架弹反与 `Parry Break!`（`2.8–3.2s`）、拼刀（Sword Clash 狂点进度条）、弱点突刺（Stab 蓝色光圈 2× 伤害）
-  - [ ] 必杀技（Super 攻防双充能、强制打断并强晕 `4.5–5.0s`）
-  - [ ] 实时不断时手绘魔法（被击打断施法、施法成功强制打断敌招、雷/毒/光 10 跳持续 DoT、免疫 10% 伤害）
-  - [ ] 战中重开（Restart Battle）与无缝连战状态切换（支持 Zero Mech → Archarin 零间隔连战）
-- [ ] `src/core/progression.gd`：
-  - [ ] 5 项战后 XP 奖励（基础 + 剩余护盾 + 速杀 + 魔法 + 必杀/连击）与 `XP+` vs `XPGain+` 精确分离
-  - [ ] 5 格装备 1/5 均分 XP、仅未精通装备推进角色经验、满级 `+1` 技能点、卖价翻倍、`^` 花金币一键精通
-  - [ ] 4 项加点精确公式（体 `+60 HP` / 攻 `+1` / 盾 `+1` / 魔 `+10` 及 10 点后百分比加成）与洗点递增价格（`10万→25万→50万→100万→200万`）
-  - [ ] 正轮回、Restart Bloodline 1、Reset Character、负轮回（`-1..-10` 锁定黑暗神装与解锁）、New Game+（经验 ×2）
-- [ ] `src/core/save_manager.gd`：多存档槽 JSON 持久化、房间/门/宝箱/已死三神王断点恢复
-- [ ] 编写并全部跑通 M1 无头 CLI 单元测试（`test_combat_engine.gd`、`test_gestures_and_runes.gd`、`test_progression_and_items.gd`）
+- [x] `src/core/types.gd`：完整方向、元素（6 互克 + 吸血 + 全抗 Spectrum）、4 种命中态、5 装备槽、6 副词条枚举
+- [x] `src/core/gesture_detector.gd`：8 向划屏识别 + 同轴双向 `±35°` 弹反判定 + 任意起始方向相对变形的 `Huge (200%)` / `Mega (250%)` / `Ultra (300%)` 三大连击链
+- [x] `src/core/rune_recognizer.gd`：定向 `$1 Unistroke` 识别全部 8 系原版手绘符文（火 `O` / 冰 `┐` / 雷 `⚡` / 毒 `X` / 治愈 `U` / 护盾 `∩` / 光 `A` / 暗 `V`）
+- [x] `src/core/combat_engine.gd`：
+  - [x] 敌人三拍时序（`Windup` 白光/红光预警 → `Active` 判定窗 → `Recovery`）
+  - [x] 4 种命中态精确结算（`Full 100%+元素` / `Scratch 20%纯物理` / `Blocked 0%` / `Missed 0%`）
+  - [x] 闪避无敌帧（`0.38s` + 长按延帧）与 `Dodge Break!`（`2.0s`），支持 15 英尺泰坦不可弹反与定向砸地规则
+  - [x] 盾牌格挡（`Shield HP`、高盾防跨级减伤、元素穿盾、红光破盾裂纹、战后自动回满）与 `Block Break!`（`1.5s`）
+  - [x] 招架弹反与 `Parry Break!`（`2.8–3.2s`）、拼刀（Sword Clash 狂点进度条）、弱点突刺（Stab 蓝色光圈 2× 伤害）
+  - [x] 必杀技（Super 攻防双充能、强制打断并强晕 `4.8s`）
+  - [x] 实时不断时手绘魔法（被击打断施法、施法成功强制打断敌招、雷/毒/光 10 跳持续 DoT、免疫 10% 伤害）
+  - [x] 战中重开（Restart Battle）与无缝连战状态切换（支持 Zero Mech → Archarin 零间隔连战）
+- [x] `src/core/progression.gd`：
+  - [x] 5 项战后 XP 奖励（基础 + 剩余护盾 + 速杀 + 魔法 + 必杀/连击）与 `XP+` vs `XPGain+` 精确分离
+  - [x] 5 格装备 1/5 均分 XP、仅未精通装备推进角色经验、满级 `+1` 技能点、卖价翻倍、`^` 花金币一键精通
+  - [x] 4 项加点精确公式（体 `+60 HP` / 攻 `+1` / 盾 `+1` / 魔 `+10` 及 10 点后百分比加成）与洗点递增价格（`10万→25万→50万→100万→200万`）
+  - [x] 正轮回、Restart Bloodline 1、Reset Character、负轮回（`-1..-10` 锁定黑暗神装与解锁）、New Game+（经验 ×2）
+- [x] `src/core/save_manager.gd`：多存档槽 JSON 持久化、房间/门/宝箱/已死三神王断点恢复
+- [x] 编写并全部跑通 M1 无头 CLI 单元测试（**71/71 全绿**：`test_gestures_and_runes.gd`、`test_combat_engine.gd`、`test_progression_and_save.gd`）
 
 ---
 
@@ -80,11 +80,11 @@
 
 ---
 
-## M5 · 首批三端原生发布验证（v0.1.0）
-- [ ] 配置 `export_presets.cfg`（macOS Metal / Windows DX12-Vulkan / Android 横屏 Vulkan-GLES3）
+## M5 · 首批原生发布验证（v0.1.0 · Android 高清横屏 APK 优先）
+- [ ] 配置 `export_presets.cfg`（Android 横屏高清 Vulkan-GLES3 优先，同步配置 macOS Metal / Windows DX12-Vulkan）
+- [ ] 搭建 GitHub Actions 自动构建 CI（优先 `build-android.yml` 出签名 `.apk`，同步 `build-macos.yml` / `build-windows.yml`）
 - [ ] 本机实机导出并验证 **macOS 原生 `.app`**
-- [ ] 搭建 GitHub Actions 三端自动构建 CI（`build-macos.yml` / `build-windows.yml` / `build-android.yml`）
-- [ ] 发布 **v0.1.0** 三端原生预览版，在 Mac 与 Android 手机真机完成横屏摇杆+划屏手感验收与调优
+- [ ] 发布 **v0.1.0**，优先交付 **Android 高清横屏 `.apk`** 真机试玩验收（横屏多指摇杆+划屏手感、60fps 与震动反馈调优）
 
 ---
 
