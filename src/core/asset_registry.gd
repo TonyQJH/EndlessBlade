@@ -44,6 +44,16 @@ const WEAPONS := {
 	"flanged_mace":               {"path": "res://assets/models/cc0/weapons/flanged_mace.glb",               "pommel": Vector3(0, -0.951, 0),    "tip": Vector3(0, 0.95, 0),        "grip_pt": Vector3(0, -0.415, 0),      "radius": 0.055, "ratio": 0.44, "head": 0.70},
 	"inquisitor_mace":            {"path": "res://assets/models/cc0/weapons/inquisitor_mace.glb",            "pommel": Vector3(0, 0.057, 0.398), "tip": Vector3(0, 0.057, -0.4),    "grip_pt": Vector3(-0.001, 0.057, 0.173), "radius": 0.019, "ratio": 0.45, "head": 0.61},
 	"boss_war_hammer":            {"path": "res://assets/models/cc0/weapons/boss_war_hammer.glb",            "pommel": Vector3(0, 0.026, 0.34),  "tip": Vector3(0, 1.076, -0.309),  "grip_pt": Vector3(0.001, 0.3405, 0.1384), "radius": 0.032, "ratio": 0.56, "head": 0.56},
+	"viking_sword_helicoidal":    {"path": "res://assets/models/cc0/weapons/viking_sword_helicoidal.glb",    "pommel": Vector3(0, 0.782, -0.374), "tip": Vector3(0, 0.002, 0.393),   "grip_pt": Vector3(0.0011, 0.6277, -0.2384), "radius": 0.032, "ratio": 0.47},
+	"medieval_longsword":         {"path": "res://assets/models/cc0/weapons/medieval_longsword.glb",         "pommel": Vector3(0, 1.2, 0),       "tip": Vector3.ZERO,              "grip_pt": Vector3(0, 1.02, 0),        "radius": 0.032, "ratio": 0.55},
+	"exile_sword":                {"path": "res://assets/models/cc0/weapons/exile_sword.glb",                "pommel": Vector3(0, 1.058, -0.537), "tip": Vector3(0, 0.002, 0.547),   "grip_pt": Vector3(0, 0.873, -0.339),   "radius": 0.039, "ratio": 0.54, "head": 0.39},
+	"absolute_shadow_sword":      {"path": "res://assets/models/cc0/weapons/absolute_shadow_sword.glb",      "pommel": Vector3(0, 1.036, -0.537), "tip": Vector3(0, 0.002, 0.546),   "grip_pt": Vector3(0, 0.8841, -0.3529), "radius": 0.030, "ratio": 0.57},
+	"holy_war_halberd":           {"path": "res://assets/models/cc0/weapons/holy_war_halberd.glb",           "pommel": Vector3(0.505, 0.011, 0), "tip": Vector3(-0.288, 2.196, 0),  "grip_pt": Vector3(0.305, 0.553, 0),   "radius": 0.0495, "ratio": 0.61, "head": 0.70},
+	"cutlass":                    {"path": "res://assets/models/cc0/weapons/cutlass.glb",                    "pommel": Vector3(-0.396, 0.088, 0), "tip": Vector3(0.417, 0.078, 0),   "grip_pt": Vector3(-0.326, 0.088, 0),  "radius": 0.0133, "ratio": 0.50, "axis": Vector3.RIGHT},
+	"rapier":                     {"path": "res://assets/models/cc0/weapons/rapier.glb",                     "pommel": Vector3(-0.522, 0.014, 0), "tip": Vector3(0.522, 0.009, 0),   "grip_pt": Vector3(-0.411, 0.01434, 0), "radius": 0.0126, "ratio": 0.56, "axis": Vector3.RIGHT, "edge": Vector3.BACK, "head": 0.22},
+	"trident":                    {"path": "res://assets/models/cc0/weapons/trident.glb",                    "pommel": Vector3(-0.9, 0.02, 0),    "tip": Vector3(0.9, 0.023, 0),     "grip_pt": Vector3(-0.342, 0.0209, 0),  "radius": 0.0164, "ratio": 0.97, "edge": Vector3.BACK, "head": 0.74},
+	"war_hammer":                 {"path": "res://assets/models/cc0/weapons/war_hammer.glb",                 "pommel": Vector3(-0.447, 0.018, -0.0148), "tip": Vector3(0.447, 0.05, -0.014), "grip_pt": Vector3(-0.295, 0.0231, -0.0148), "radius": 0.0188, "ratio": 0.51, "edge": Vector3.BACK, "head": 0.78},
+	"scythe":                     {"path": "res://assets/models/cc0/weapons/scythe.glb",                     "pommel": Vector3(-0.861, 0.0199, -0.337), "tip": Vector3(0.673, 0.0025, 0.3674), "grip_pt": Vector3(-0.3799, 0.0211, -0.34765), "radius": 0.0187, "ratio": 0.90, "axis": Vector3.RIGHT, "edge": Vector3.BACK, "heel": Vector3(0.77, 0.012, -0.325)},
 }
 
 ## Tilt compensates the source's lean about its centre, not the origin at its foot.
@@ -56,13 +66,21 @@ const SHIELDS := {
 	"viking_round_shield":  {"path": "res://assets/models/cc0/weapons/viking_round_shield.glb",  "raw_h": 0.79, "ratio": 0.34, "tilt_x": 0.0,  "back": -0.070, "mount": Vector2(0.057, 0.0)},
 	"heraldic_shield":      {"path": "res://assets/models/cc0/weapons/heraldic_shield.glb",      "raw_h": 0.75, "ratio": 0.35, "tilt_x": 8.9,  "back": -0.015, "mount": Vector2(0.073, 0.20)},
 	"medieval_kite_shield": {"path": "res://assets/models/cc0/weapons/medieval_kite_shield.glb", "raw_h": 0.90, "ratio": 0.40, "tilt_x": 4.2,  "back": 0.018,  "mount": Vector2(0.030, 0.09)},
+	"round_wood_iron_bound_shield": {"path": "res://assets/models/cc0/weapons/round_wood_iron_bound_shield.glb", "raw_h": 0.40, "ratio": 0.35, "tilt_x": 0.0, "back": -0.012, "mount": Vector2(0.049, 0.0)},
+	"buckler":       {"path": "res://assets/models/cc0/weapons/buckler.glb",      "raw_h": 0.351,  "ratio": 0.27, "tilt_x": 90.0, "center": Vector3.ZERO, "back": 0.033, "mount": Vector2(0.0114, 0.0), "curvature": 0.32},
+	"kite_shield":   {"path": "res://assets/models/cc0/weapons/kite_shield.glb",  "raw_h": 1.019,  "ratio": 0.42, "tilt_x": 90.0, "center": Vector3.ZERO, "back": 0.036, "mount": Vector2(0.021, 0.0)},
+	"tower_shield":  {"path": "res://assets/models/cc0/weapons/tower_shield.glb", "raw_h": 1.2983, "ratio": 0.45, "tilt_x": 0.0, "back": -0.004, "mount": Vector2(0.012, 0.0)},
 }
 
 const HELMETS := {
 	"knight_great_helm":       {"path": "res://assets/models/cc0/helmets/knight_great_helm.glb",       "raw_h": 0.35,  "ratio": 0.18},
 	"dwarven_hammered_helm":   {"path": "res://assets/models/cc0/helmets/dwarven_hammered_helm.glb",   "raw_h": 0.50,  "ratio": 0.19},
-	"great_helm_brown_silver": {"path": "res://assets/models/cc0/helmets/great_helm_brown_silver.glb", "raw_h": 0.45,  "ratio": 0.22},
-	"warlord_draconic_helm":   {"path": "res://assets/models/cc0/helmets/warlord_draconic_helm.glb",   "shell": "dwarven_hammered_helm", "ratio": 0.19},
+	"great_helm_brown_silver": {"path": "res://assets/models/cc0/helmets/great_helm_brown_silver.glb", "raw_h": 0.45,  "ratio": 0.22, "cap": Vector3(0.85, 0.84, 0.88)},
+	"warlord_draconic_helm":   {"path": "res://assets/models/cc0/helmets/warlord_draconic_helm.glb",   "shell": "dwarven_hammered_helm", "ratio": 0.19, "crest_scale": 3.1, "crest_position": Vector3(0, 0.315, -0.024)},
+	"great_helm":              {"path": "res://assets/models/cc0/helmets/great_helm.glb",              "raw_h": 0.332, "ratio": 0.175},
+	"knight_helmet":           {"path": "res://assets/models/cc0/helmets/knight_helmet.glb",           "raw_h": 0.4082, "ratio": 0.215, "cap": Vector3(0.84, 0.69, 0.84)},
+	"knight_visored_helmet":   {"path": "res://assets/models/cc0/helmets/knight_visored_helmet.glb",   "raw_h": 0.60, "ratio": 0.22, "seat_y": -0.048, "cap": Vector3(0.75, 1, 0.80)},
+	"viking_helmet":           {"path": "res://assets/models/cc0/helmets/viking_helmet.glb",           "shell": "great_helm", "ratio": 0.17, "crest_scale": 1.18, "crest_position": Vector3(0, 0.144, 0.0)},
 }
 
 const PROPS := {
@@ -76,6 +94,10 @@ const PROPS := {
 	"banner":      "res://assets/models/cc0/props/knight_banner_lion.glb",
 	"wall_torch":  "res://assets/models/cc0/props/wall_torch.glb",
 	"weapon_rack": "res://assets/models/cc0/props/medieval_weapon_rack.glb",
+	"gothic_window": "res://assets/models/cc0/props/gothic_stained_window.glb",
+	"magic_lantern": "res://assets/models/cc0/props/magic_lantern.glb",
+	"prison_cage": "res://assets/models/cc0/props/prison_cage.glb",
+	"bridge_griffin": "res://assets/models/cc0/props/fantasy_griffin.glb",
 }
 
 ## Visual loadouts share the same fitted models as the armory.
@@ -92,7 +114,7 @@ static func enemy_visual_profile(enemy_id: String, archetype: int) -> Dictionary
 		"storm_paladin":   {"model": "knight",              "weapon": "divine_lightning_spear",     "shield": "heraldic_shield",      "scale": 1.08},
 		"venom_paladin":   {"model": "knight",              "weapon": "tomb_lord_sword",            "shield": "viking_round_shield",  "scale": 1.08},
 		"sun_champion":    {"model": "armored_knight_gold", "weapon": "golden_dragon_slayer",       "shield": "heraldic_shield",      "scale": 1.10},
-		"skeleton_knight": {"model": "skeleton_warrior",    "weapon": "dragon_fossil_blade",        "shield": "viking_round_shield",  "scale": 1.12},
+		"skeleton_knight": {"model": "skeleton_warrior",    "weapon": "dragon_fossil_blade",        "shield": "buckler",              "scale": 1.12, "wide_guard": true},
 		"assassin":        {"model": "inquisitor",          "weapon": "chaos_katana",               "shield": "",                     "scale": 1.00},
 		"wood_jester":     {"model": "inquisitor",          "weapon": "medieval_arming_sword",      "shield": "",                     "scale": 0.98},
 		"marrow_fiend":    {"model": "skeleton_warrior",    "weapon": "tomb_lord_sword",            "shield": "",                     "scale": 1.06},
@@ -104,14 +126,14 @@ static func enemy_visual_profile(enemy_id: String, archetype: int) -> Dictionary
 		"blood_sentinel":  {"model": "dragonkin",           "weapon": "dark_knight_halberd",        "shield": "",                     "scale": 1.16},
 		"brute":           {"model": "dragonkin",           "weapon": "boss_war_hammer",            "shield": "viking_round_shield",  "scale": 1.16},
 		"executioner":     {"model": "brute",               "weapon": "colossal_rusted_greatsword", "shield": "black_knight_shield",  "scale": 1.16},
-		"iron_warden":     {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "black_knight_shield",  "scale": 0.98},
+		"iron_warden":     {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "tower_shield",         "scale": 0.98},
 		"feral_troll":     {"model": "brute",               "weapon": "battle_axe",                 "shield": "",                     "scale": 1.38},
 		"iron_golem":      {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "",                     "scale": 1.12},
 		"plated_golem":    {"model": "stone_golem",         "weapon": "colossal_rusted_greatsword", "shield": "",                     "scale": 1.18},
 		"stone_titan":     {"model": "stone_golem",         "weapon": "colossal_rusted_greatsword", "shield": "",                     "scale": 1.24},
 		# Boss loadouts
-		"the_dark_knight": {"model": "knight",              "weapon": "crimson_greatsword",         "shield": "black_knight_shield",  "scale": 1.14},
-		"the_god_king":    {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "heraldic_shield",      "scale": 1.18},
+		"the_dark_knight": {"model": "knight",              "weapon": "crimson_greatsword",         "shield": "black_knight_shield",  "scale": 1.14, "wide_guard": true, "helmet": "knight_visored_helmet"},
+		"the_god_king":    {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "heraldic_shield",      "scale": 1.18, "helmet": "great_helm", "crest": "sunburst"},
 		"kuero":           {"model": "dragonkin",           "weapon": "chaos_katana",               "shield": "",                     "scale": 1.20},
 		"gortoel":         {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "",                     "scale": 1.28},
 		"ealoseum":        {"model": "wraith",              "weapon": "dragon_fossil_blade",        "shield": "black_knight_shield",  "scale": 1.24},

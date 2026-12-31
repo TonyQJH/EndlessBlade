@@ -1,6 +1,43 @@
 class_name TestGesturesAndRunes
 extends RefCounted
 
+static func _test_edges(t: RefCounted) -> void:
+	for dir in range(EBTypes.Dir8.RIGHT, EBTypes.Dir8.UP_RIGHT + 1):
+		var angle := EBTypes.dir_to_angle(dir)
+		var axis := Vector2.from_angle(angle)
+		var swipe := EBGestureDetector.classify_swipe(Vector2.ZERO, axis * 48.0)
+		t.expect(swipe.valid and swipe.dir == dir and not EBGestureDetector.classify_swipe(Vector2.ZERO, axis * 47.99).valid,
+			"48px swipe threshold in direction %d" % dir)
+		for sign_value in [-1.0, 1.0]:
+			var edge := Vector2.from_angle(angle + PI + sign_value * deg_to_rad(35.0)).angle()
+			var outside := Vector2.from_angle(angle + PI + sign_value * deg_to_rad(35.01)).angle()
+			t.expect(EBGestureDetector.is_parry_aligned(edge, angle) and not EBGestureDetector.is_parry_aligned(outside, angle),
+				"Opposite-axis parry includes the 35 degree edge, direction %d" % dir)
+		var combo := EBGestureDetector.ComboTracker.new()
+		var orth := EBTypes.angle_to_dir8(angle + PI / 2.0)
+		for d in [dir, EBTypes.opposite_dir(dir), orth, EBTypes.opposite_dir(orth)]:
+			combo.push_slash(d)
+		t.expect(combo.push_slash(dir).combo == EBTypes.ComboKind.ULTRA and combo.history.is_empty(),
+			"Rotated combo finishes and clears history, direction %d" % dir)
+
+static func _test_rune_input(t: RefCounted, rec: EBRuneRecognizer) -> void:
+	var ids: Array[int] = []
+	for id in range(EBTypes.SpellId.FIRE, EBTypes.SpellId.DARK + 1):
+		ids.append(id)
+	for id in ids:
+		var guide := rec.guide_stroke(id)
+		var others := ids.duplicate()
+		others.erase(id)
+		t.expect(rec.recognize(guide, ids).spell == id and not rec.recognize(guide, others).matched,
+			"Guide %d cannot spend charge on a different equipped spell" % id)
+	for start in [0.0, PI / 2.0, PI, -PI / 2.0]:
+		var loop := PackedVector2Array()
+		for i in range(33):
+			loop.append(Vector2(240, 250) + Vector2.from_angle(start - TAU * i / 32.0) * 95.0)
+		t.expect(rec.recognize(loop, ids).spell == EBTypes.SpellId.FIRE, "Closed circle can start at angle %s" % start)
+	for end in [Vector2(0, 200), Vector2(140, 140), Vector2(-140, 140), Vector2(200, 0)]:
+		t.expect(not rec.recognize(_poly([Vector2.ZERO, end]), ids).matched, "Straight swipe is not a rune: %s" % end)
+
 static func run(t: RefCounted) -> void:
 	# 1. 8-direction swipe & tap rejection
 	var tap: Dictionary = EBGestureDetector.classify_swipe(Vector2(100, 100), Vector2(112, 105))
@@ -82,7 +119,9 @@ static func run(t: RefCounted) -> void:
 	var r_dark: Dictionary = rec.recognize(dark_pts)
 	t.expect(bool(r_dark["matched"]) and int(r_dark["spell"]) == EBTypes.SpellId.DARK, "Dark V rune (must not confuse with Light A)")
 
-	print("PASS: TestGesturesAndRunes (8-dir swipe, ±35 deg parry, Huge/Mega/Ultra combos, all 8 IB1 runes)")
+	_test_edges(t)
+	_test_rune_input(t, rec)
+	print("PASS: TestGesturesAndRunes (8 directions, parry boundaries, combos and rune recognition)")
 
 static func _poly(corners: Array) -> PackedVector2Array:
 	var pts := PackedVector2Array()

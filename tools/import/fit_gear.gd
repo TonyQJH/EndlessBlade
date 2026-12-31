@@ -12,6 +12,7 @@ const TAPER := {
 	"boss_war_hammer": [Vector3(0.001, 0.344, 0.144), Vector3(0, 0.85, -0.526), 0.135, 0.245, 0.62],
 	"dark_knight_halberd": [Vector3(0.342, 0.625, 0), Vector3(-0.454, 0.891, 0), 0.180, 0.52, 0.70, 0.34],
 	"divine_lightning_spear": [Vector3(0, 0.64, -0.033), Vector3.UP, 0.25, 0.47, 0.72],
+	"holy_war_halberd": [Vector3(0.305, 0.553, 0), Vector3(-0.341, 0.940, 0), 0.16, 0.39, 0.64],
 }
 
 func _post_import(scene: Node) -> Object:

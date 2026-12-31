@@ -1,10 +1,11 @@
 class_name EBCombatEngine
 extends RefCounted
 
-## Pure deterministic, frame-accurate 1:1 Infinity Blade I Aegis combat state machine.
+## Deterministic combat state machine.
 ## Zero rendering dependencies — driven by step(dt) and player action calls,
 ## emitting structured events for 3D rigs, VFX, audio, HUD, and headless tests.
 
+const TIME_EPS: float = 1e-9
 const DODGE_WINDOW_BASE: float = 0.38
 const DODGE_WINDOW_HOLD_MAX: float = 0.58
 const BREAK_DURATIONS := {
@@ -108,7 +109,7 @@ func start_battle(player_snapshot: Dictionary, enemy_def: Dictionary) -> void:
 	events.clear()
 	_emit("battle_started", {"enemy_id": enemy.get("id", ""), "enemy_level": enemy.get("level", 1)})
 
-## Exact IB1 "Restart Battle" from pause menu (restores pre-fight player & enemy cleanly).
+## Restart from the pre-fight snapshots, without spending or settling rewards.
 func restart_battle() -> void:
 	if _initial_player.is_empty() or _initial_enemy.is_empty():
 		return
@@ -118,13 +119,6 @@ func restart_battle() -> void:
 ## Seamless zero-heal transition (e.g. Zero Mech -> Archarin!).
 func transition_follow_up_enemy(next_enemy_def: Dictionary) -> void:
 	_apply_enemy(next_enemy_def)
-	magic_drawing = false
-	is_blocking = false
-	dodge_side = EBTypes.DodgeSide.NONE
-	dodge_timer = 0.0
-	dodge_held = false
-	_dodge_extension_left = 0.0
-	combo_tracker.reset()
 	phase = EBTypes.CombatPhase.NEUTRAL
 	phase_timer = 0.9
 	_emit("follow_up_boss", {"enemy_id": enemy.get("id", ""), "player_hp": player_hp})
@@ -144,12 +138,18 @@ func _apply_player(p: Dictionary) -> void:
 	player_level = maxi(1, int(p.get("level", 1)))
 	super_charge = clampf(float(p.get("super_charge", 0.0)), 0.0, 100.0)
 	magic_charge = clampf(float(p.get("magic_charge", 100.0 if not player_spells.is_empty() else 0.0)), 0.0, 100.0)
+
+func _clear_actions() -> void:
 	is_blocking = false
 	dodge_side = EBTypes.DodgeSide.NONE
 	dodge_timer = 0.0
 	dodge_held = false
 	_dodge_extension_left = 0.0
 	magic_drawing = false
+	clash_taps = 0
+	stab_targets_left = 0
+	break_kind = EBTypes.BreakKind.NONE
+	combo_tracker.reset()
 
 func _apply_enemy(e: Dictionary) -> void:
 	enemy = e.duplicate(true)
@@ -169,11 +169,8 @@ func _apply_enemy(e: Dictionary) -> void:
 	god_king_choice_done = false
 	god_king_arena_shifted = false
 	_fury_stab_offered = false
-	clash_taps = 0
-	stab_targets_left = 0
-	break_kind = EBTypes.BreakKind.NONE
+	_clear_actions()
 	active_dots.clear()
-	combo_tracker.reset()
 
 func _reset_telemetry() -> void:
 	stats = {
@@ -206,83 +203,104 @@ func _emit(kind: String, payload: Dictionary) -> void:
 	ev["time"] = battle_time
 	events.append(ev)
 
-## Main fixed-step simulation.
-func step(dt: float) -> void:
-	if dt <= 0.0:
-		return
-	if phase == EBTypes.CombatPhase.VICTORY or phase == EBTypes.CombatPhase.DEFEAT or phase == EBTypes.CombatPhase.GOD_KING_CHOICE:
-		return
+func _clock_stopped() -> bool:
+	return phase in [EBTypes.CombatPhase.INTRO, EBTypes.CombatPhase.VICTORY,
+		EBTypes.CombatPhase.DEFEAT, EBTypes.CombatPhase.GOD_KING_CHOICE]
 
-	battle_time += dt
+func _can_act() -> bool:
+	# The reticles own these windows. Keyboard shortcuts must not bypass
+	# controls hidden by the touch HUD or start a rune pad over a target.
+	return not _clock_stopped() and phase not in [EBTypes.CombatPhase.PHASE_TRANSITION,
+		EBTypes.CombatPhase.CLASH_QTE, EBTypes.CombatPhase.STAB_QTE]
+
+func _finish_battle(result: int) -> void:
+	_clear_actions()
+	active_dots.clear()
+	active_cutscene_style = ""
+	phase = result
+	phase_timer = 0.0
+
+## Stop at each impact, phase boundary or tick. Carry unused time into the
+## next state, but never charge a new timer for time spent in the old state.
+func step(dt: float) -> void:
+	if dt <= 0.0 or not is_finite(dt):
+		return
+	var remaining := dt
+	while remaining > 0.0 and not _clock_stopped():
+		var previous_phase := phase
+		var boundary := 0.0
+		if phase == EBTypes.CombatPhase.ENEMY_ACTIVE and not move_resolved:
+			boundary = float(current_move.get("active", 0.22)) * 0.45
+		var elapsed := minf(remaining, maxf(0.0, phase_timer - boundary))
+		for dot in active_dots:
+			elapsed = minf(elapsed, maxf(0.0, float(dot["timer"])))
+
+		remaining -= elapsed
+		battle_time += elapsed
+		phase_timer -= elapsed
+		_step_player_timers(elapsed)
+		# A simultaneous lethal tick or stage change cancels the pending strike.
+		_step_dots(elapsed)
+		if phase == previous_phase and phase_timer <= boundary + TIME_EPS:
+			_advance_phase()
+
+func _step_player_timers(dt: float) -> void:
 	# Passive magic charge scales with Magic stat
 	if not player_spells.is_empty() and magic_charge < 100.0:
 		var charge_rate: float = 5.5 + float(player_magic_stat) * 0.45
-		magic_charge = minf(100.0, magic_charge + charge_rate * dt)
+		magic_charge += charge_rate * dt
+		if magic_charge >= 100.0 - TIME_EPS:
+			magic_charge = 100.0
 
 	# Update player dodge window
 	if dodge_side != EBTypes.DodgeSide.NONE:
 		dodge_timer -= dt
-		if dodge_timer <= 0.0:
+		if dodge_timer <= TIME_EPS:
 			dodge_timer = 0.0
 			dodge_side = EBTypes.DodgeSide.NONE
 			dodge_held = false
 
-	# Tick sustained elemental DoTs (Shock / Poison / Light: 10 ticks @ 1/3s)
-	_step_dots(dt)
-	if phase == EBTypes.CombatPhase.VICTORY:
-		return
-
-	phase_timer -= dt
+func _advance_phase() -> void:
 	match phase:
 		EBTypes.CombatPhase.NEUTRAL:
-			if phase_timer <= 0.0:
-				_begin_next_chain()
+			_begin_next_chain()
 		EBTypes.CombatPhase.ENEMY_WINDUP:
-			if phase_timer <= 0.0:
-				phase = EBTypes.CombatPhase.ENEMY_ACTIVE
-				phase_timer = float(current_move.get("active", 0.22))
-				move_resolved = false
-				_emit("enemy_strike_active", {"move": current_move})
+			phase = EBTypes.CombatPhase.ENEMY_ACTIVE
+			phase_timer = float(current_move.get("active", 0.22))
+			move_resolved = false
+			_emit("enemy_strike_active", {"move": current_move})
 		EBTypes.CombatPhase.ENEMY_ACTIVE:
-			if not move_resolved and phase_timer <= float(current_move.get("active", 0.22)) * 0.45:
+			if not move_resolved:
 				_resolve_enemy_impact()
-			if phase == EBTypes.CombatPhase.ENEMY_ACTIVE and phase_timer <= 0.0:
-				if not move_resolved:
-					_resolve_enemy_impact()
-				if phase == EBTypes.CombatPhase.ENEMY_ACTIVE:
-					phase = EBTypes.CombatPhase.ENEMY_RECOVERY
-					phase_timer = float(current_move.get("recovery", 0.24))
+			else:
+				phase = EBTypes.CombatPhase.ENEMY_RECOVERY
+				phase_timer = float(current_move.get("recovery", 0.24))
 		EBTypes.CombatPhase.ENEMY_RECOVERY:
-			if phase_timer <= 0.0:
-				_advance_chain_or_neutral()
+			_advance_chain_or_neutral()
 		EBTypes.CombatPhase.BREAK_WINDOW:
-			if phase_timer <= 0.0:
-				break_kind = EBTypes.BreakKind.NONE
-				combo_tracker.reset()
-				phase = EBTypes.CombatPhase.NEUTRAL
-				phase_timer = 0.55
-				_emit("break_ended", {})
+			break_kind = EBTypes.BreakKind.NONE
+			combo_tracker.reset()
+			phase = EBTypes.CombatPhase.NEUTRAL
+			phase_timer = 0.55
+			_emit("break_ended", {})
 		EBTypes.CombatPhase.CLASH_QTE:
-			if phase_timer <= 0.0:
-				# Lost sword clash -> enemy lands a free heavy blow!
-				_apply_damage_to_player(int(round(float(enemy["attack"]) * 1.15)), int(enemy.get("element", EBTypes.Element.NONE)), "clash_lost")
-				if phase != EBTypes.CombatPhase.DEFEAT:
-					phase = EBTypes.CombatPhase.NEUTRAL
-					phase_timer = 0.65
-		EBTypes.CombatPhase.STAB_QTE:
-			if phase_timer <= 0.0:
-				stab_targets_left = 0
-				_enter_break(EBTypes.BreakKind.STAB)
-		EBTypes.CombatPhase.PHASE_TRANSITION:
-			if phase_timer <= 0.0:
-				active_cutscene_style = ""
+			_apply_damage_to_player(int(round(float(enemy["attack"]) * 1.15)), int(enemy.get("element", EBTypes.Element.NONE)), "clash_lost")
+			if phase != EBTypes.CombatPhase.DEFEAT:
 				phase = EBTypes.CombatPhase.NEUTRAL
-				phase_timer = 0.55
-				_emit("cutscene_ended", {"stage": enemy_stage})
+				phase_timer = 0.65
+		EBTypes.CombatPhase.STAB_QTE:
+			stab_targets_left = 0
+			_enter_break(EBTypes.BreakKind.STAB)
+		EBTypes.CombatPhase.PHASE_TRANSITION:
+			active_cutscene_style = ""
+			phase = EBTypes.CombatPhase.NEUTRAL
+			phase_timer = 0.55
+			_emit("cutscene_ended", {"stage": enemy_stage})
 
-## Authentic IB1 ">>" fast-forward button during 2/3 HP & 1/3 HP mid-battle cutscenes!
+## Timeline seek for deterministic simulations. Held input in main advances
+## the whole simulation and the camera together, not just the phase timer.
 func fast_forward_cutscene(dt: float = 0.12) -> bool:
-	if phase != EBTypes.CombatPhase.PHASE_TRANSITION:
+	if phase != EBTypes.CombatPhase.PHASE_TRANSITION or dt <= 0.0 or not is_finite(dt):
 		return false
 	phase_timer = maxf(0.0, phase_timer - dt * 3.5)
 	return true
@@ -348,6 +366,8 @@ func _advance_chain_or_neutral() -> void:
 			phase_timer = 0.72
 
 func _enter_break(kind: int) -> void:
+	move_resolved = true
+	stab_targets_left = 0
 	break_kind = kind
 	phase = EBTypes.CombatPhase.BREAK_WINDOW
 	phase_timer = float(BREAK_DURATIONS.get(kind, 2.0))
@@ -358,7 +378,7 @@ func _enter_break(kind: int) -> void:
 func press_dodge(side: int) -> bool:
 	if side != EBTypes.DodgeSide.LEFT and side != EBTypes.DodgeSide.RIGHT:
 		return false
-	if phase == EBTypes.CombatPhase.VICTORY or phase == EBTypes.CombatPhase.DEFEAT or phase == EBTypes.CombatPhase.CLASH_QTE:
+	if not _can_act():
 		return false
 	if magic_drawing:
 		magic_drawing = false
@@ -373,7 +393,7 @@ func press_dodge(side: int) -> bool:
 ## Cap the total evasion, not the shrinking countdown. The pose consumes
 ## precisely the same time grant as the combat logic, including partial holds.
 func hold_dodge_extend(dt: float) -> float:
-	if not dodge_held or dodge_side == EBTypes.DodgeSide.NONE or dt <= 0.0:
+	if not dodge_held or dodge_side == EBTypes.DodgeSide.NONE or dt <= 0.0 or not is_finite(dt):
 		return 0.0
 	var extra := minf(dt * 0.45, _dodge_extension_left)
 	_dodge_extension_left -= extra
@@ -386,6 +406,8 @@ func release_dodge() -> void:
 ## Player holds or releases shield block.
 ## Note: IB1 lets players slide directly off the shield button into a slash without lifting!
 func set_block(active: bool) -> void:
+	if active and not _can_act():
+		return
 	if active and player_shield_hp <= 0:
 		is_blocking = false
 		_emit("shield_cracked_refuse", {})
@@ -398,9 +420,9 @@ func set_block(active: bool) -> void:
 ## Automatically routes to Parry if enemy strike is in parry window,
 ## else Full Hit (Break), Scratch Hit (between enemy swings), Blocked, or Missed!
 func submit_slash(dir: int, swipe_angle: float) -> Dictionary:
-	if dir == EBTypes.Dir8.NONE:
+	if dir < EBTypes.Dir8.RIGHT or dir > EBTypes.Dir8.UP_RIGHT or not is_finite(swipe_angle):
 		return {"hit": EBTypes.HitQuality.MISSED, "damage": 0}
-	if phase == EBTypes.CombatPhase.VICTORY or phase == EBTypes.CombatPhase.DEFEAT:
+	if not _can_act() or magic_drawing:
 		return {"hit": EBTypes.HitQuality.MISSED, "damage": 0}
 
 	# Slide-off-shield seamlessly drops guard and attacks!
@@ -409,7 +431,7 @@ func submit_slash(dir: int, swipe_angle: float) -> Dictionary:
 	# 1) Check Parry during late windup or active window
 	var in_parry_window: bool = (
 		(phase == EBTypes.CombatPhase.ENEMY_ACTIVE and not move_resolved)
-		or (phase == EBTypes.CombatPhase.ENEMY_WINDUP and phase_timer <= 0.16)
+		or (phase == EBTypes.CombatPhase.ENEMY_WINDUP and phase_timer <= 0.16 + TIME_EPS)
 	)
 	if in_parry_window and bool(current_move.get("parryable", false)):
 		if EBGestureDetector.is_parry_aligned(swipe_angle, float(current_move["angle"])):
@@ -452,6 +474,8 @@ func submit_slash(dir: int, swipe_angle: float) -> Dictionary:
 func _on_parry_success() -> Dictionary:
 	move_resolved = true
 	stats["parries"] += 1
+	consecutive_blocks = 0
+	consecutive_dodges = 0
 	consecutive_parries += 1
 	super_charge = minf(100.0, super_charge + 14.0)
 	_emit("parry_success", {"consecutive": consecutive_parries, "dir": current_move["dir"]})
@@ -506,9 +530,7 @@ func tap_stab() -> int:
 	return dmg
 
 func activate_super() -> bool:
-	if super_charge < 100.0:
-		return false
-	if phase == EBTypes.CombatPhase.VICTORY or phase == EBTypes.CombatPhase.DEFEAT or phase == EBTypes.CombatPhase.GOD_KING_CHOICE:
+	if super_charge < 100.0 or not _can_act():
 		return false
 	super_charge = 0.0
 	magic_drawing = false
@@ -517,12 +539,12 @@ func activate_super() -> bool:
 	_enter_break(EBTypes.BreakKind.SUPER)
 	return true
 
-## Magic drawing does NOT freeze enemy attacks (authentic IB1 tension!).
+## Drawing leaves the enemy clock running.
 func begin_magic_draw() -> bool:
-	if magic_charge < 100.0 or player_spells.is_empty():
+	if magic_charge < 100.0 or player_spells.is_empty() or magic_drawing or not _can_act():
 		return false
-	if phase == EBTypes.CombatPhase.VICTORY or phase == EBTypes.CombatPhase.DEFEAT or phase == EBTypes.CombatPhase.GOD_KING_CHOICE:
-		return false
+	is_blocking = false
+	release_dodge()
 	magic_drawing = true
 	_emit("magic_draw_started", {"spells": player_spells})
 	return true
@@ -545,8 +567,16 @@ func submit_magic_stroke(points: PackedVector2Array, recognizer: EBRuneRecognize
 		return {"cast": false, "spell": EBTypes.SpellId.NONE, "score": res["score"]}
 	return cast_spell(int(res["spell"]))
 
+## Before resistance, elemental advantage or any subsequent damage ticks.
+## The stat screen previews the same level-one hit the engine will resolve.
+static func spell_scale(magic: int, rank: int) -> float:
+	return pow(1.85, rank - 1) * (1.0 + maxi(0, magic - 10) * 0.01)
+
+static func spell_power(magic: int, rank := 1) -> float:
+	return magic * 10.0 * spell_scale(magic, rank)
+
 func cast_spell(spell_id: int) -> Dictionary:
-	if magic_charge < 100.0:
+	if magic_charge < 100.0 or not _can_act():
 		return {"cast": false, "spell": EBTypes.SpellId.NONE}
 	var spell_level: int = 0
 	for sp in player_spells:
@@ -559,25 +589,23 @@ func cast_spell(spell_id: int) -> Dictionary:
 	magic_charge = 0.0
 	stats["spells_cast"] += 1
 
-	# Casting ANY spell interrupts the enemy's current attack (authentic IB1!)
+	# Even a defensive spell interrupts the current attack.
 	if phase == EBTypes.CombatPhase.ENEMY_WINDUP or phase == EBTypes.CombatPhase.ENEMY_ACTIVE:
 		move_resolved = true
 		phase = EBTypes.CombatPhase.NEUTRAL
 		phase_timer = 0.75
 
-	# Every point of Magic after 10 adds +1% bonus spell power (official IB1 manual!)
-	var over10_mult: float = 1.0 + float(maxi(0, player_magic_stat - 10)) * 0.01
-	var level_scale: float = pow(1.85, float(spell_level - 1))
-
 	if spell_id == EBTypes.SpellId.HEAL:
-		var heal_amt: int = int(round((260.0 + float(player_magic_stat) * 18.0) * level_scale * over10_mult))
-		player_hp = mini(player_max_hp, player_hp + heal_amt)
+		var heal_amt := roundi((260.0 + player_magic_stat * 18.0) * spell_scale(player_magic_stat, spell_level))
+		heal_amt = mini(player_max_hp - player_hp, heal_amt)
+		player_hp += heal_amt
 		_emit("spell_cast", {"spell": spell_id, "level": spell_level, "healed": heal_amt})
 		return {"cast": true, "spell": spell_id, "healed": heal_amt}
 
 	if spell_id == EBTypes.SpellId.SHIELD:
 		var restore: int = int(round((6.0 + float(player_magic_stat) * 0.5) * float(spell_level)))
-		player_shield_hp = mini(player_shield_max, player_shield_hp + restore)
+		restore = mini(player_shield_max - player_shield_hp, restore)
+		player_shield_hp += restore
 		_emit("spell_cast", {"spell": spell_id, "level": spell_level, "shield_restored": restore})
 		return {"cast": true, "spell": spell_id, "shield_restored": restore}
 
@@ -585,12 +613,12 @@ func cast_spell(spell_id: int) -> Dictionary:
 	var el: int = EBTypes.spell_to_element(spell_id)
 	var resists: Array = enemy.get("resistances", [])
 	var resisted: bool = EBTypes.element_is_resisted(el, resists)
-	var raw_power: float = float(player_magic_stat) * 10.0 * level_scale * over10_mult
+	var raw_power := spell_power(player_magic_stat, spell_level)
 	if EBTypes.element_strong_against(el, int(enemy.get("element", EBTypes.Element.NONE))):
 		raw_power *= 1.35
 
 	var dmg: int = maxi(1, player_magic_stat) if resisted else int(round(raw_power))
-	_damage_enemy(dmg, el, "spell")
+	dmg = _damage_enemy(dmg, el, "spell")
 
 	# Shock / Poison / Light also inflict sustained DoT (10 ticks @ 1/3s) if not resisted
 	if not resisted and EBTypes.element_is_sustained(el) and phase != EBTypes.CombatPhase.VICTORY:
@@ -606,7 +634,7 @@ func choose_god_king_offer(join_him: bool) -> void:
 	god_king_choice_done = true
 	if join_him:
 		stats["joined_god_king"] = true
-		phase = EBTypes.CombatPhase.VICTORY
+		_finish_battle(EBTypes.CombatPhase.VICTORY)
 		_emit("god_king_joined", {})
 	else:
 		phase = EBTypes.CombatPhase.PHASE_TRANSITION
@@ -615,6 +643,7 @@ func choose_god_king_offer(join_him: bool) -> void:
 
 func _resolve_enemy_impact() -> void:
 	move_resolved = true
+	consecutive_parries = 0
 	var kind: int = int(current_move.get("kind", EBTypes.AttackKind.SLASH))
 	var safe_side: int = int(current_move.get("dodge_safe", EBTypes.DodgeSide.EITHER))
 	var move_el: int = int(current_move.get("element", enemy.get("element", EBTypes.Element.NONE)))
@@ -625,6 +654,7 @@ func _resolve_enemy_impact() -> void:
 		var dodged: bool = (safe_side == EBTypes.DodgeSide.EITHER) or (dodge_side == safe_side)
 		if dodged:
 			stats["dodges"] += 1
+			consecutive_blocks = 0
 			consecutive_dodges += 1
 			super_charge = minf(100.0, super_charge + 8.0)
 			_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges})
@@ -637,6 +667,7 @@ func _resolve_enemy_impact() -> void:
 			return
 
 	# 2) Shield Block check
+	consecutive_dodges = 0
 	if is_blocking and player_shield_hp > 0:
 		if bool(current_move.get("blockable", true)):
 			var shield_cost: int = maxi(1, int(ceil(float(enemy.get("level", 1)) / maxf(10.0, float(player_shield_stat) * 1.2))))
@@ -645,6 +676,7 @@ func _resolve_enemy_impact() -> void:
 			consecutive_blocks += 1
 			super_charge = minf(100.0, super_charge + 6.0)
 			if player_shield_hp == 0:
+				is_blocking = false
 				stats["shield_broken"] = true
 				_emit("shield_broken", {})
 			else:
@@ -659,34 +691,38 @@ func _resolve_enemy_impact() -> void:
 			# Unblockable bash/kick cracks shield and deals full blow!
 			player_shield_hp = maxi(0, player_shield_hp - 3)
 			if player_shield_hp == 0:
+				is_blocking = false
 				stats["shield_broken"] = true
 			_emit("shield_pierced", {"kind": kind})
 
-	# 3) Unmitigated hit — higher Shield stat reduces high-level enemy damage (official manual tip!)
+	# 3) Direct hit: shield investment still reduces damage.
+	consecutive_blocks = 0
 	var shield_mitigation: float = 1.0 / (1.0 + float(player_shield_stat) * 0.012)
 	var final_dmg: int = maxi(1, int(round(base_dmg * shield_mitigation)))
 	_apply_damage_to_player(final_dmg, move_el, "direct_hit")
 
 func _apply_damage_to_player(dmg: int, el: int, reason: String) -> void:
-	if dmg <= 0:
+	if dmg <= 0 or _clock_stopped():
 		return
 	# Taking damage interrupts active magic drawing!
 	if magic_drawing:
 		magic_drawing = false
 		_emit("magic_draw_interrupted", {})
 
-	player_hp = maxi(0, player_hp - dmg)
+	dmg = mini(dmg, player_hp)
+	player_hp -= dmg
 	stats["damage_taken"] += dmg
 	super_charge = minf(100.0, super_charge + 12.0)
 
 	# Enemy Drain heals the enemy!
 	if el == EBTypes.Element.DRAIN and not EBTypes.element_is_resisted(EBTypes.Element.DRAIN, player_resistances):
-		enemy_hp = mini(enemy_max_hp, enemy_hp + dmg)
-		_emit("enemy_drained", {"amount": dmg})
+		var drained := mini(enemy_max_hp - enemy_hp, dmg)
+		enemy_hp += drained
+		_emit("enemy_drained", {"amount": drained})
 
 	_emit("player_damaged", {"damage": dmg, "element": el, "reason": reason, "hp": player_hp})
 	if player_hp <= 0:
-		phase = EBTypes.CombatPhase.DEFEAT
+		_finish_battle(EBTypes.CombatPhase.DEFEAT)
 		_emit("battle_defeat", {"enemy_id": enemy.get("id", "")})
 
 func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String) -> int:
@@ -705,15 +741,14 @@ func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: Str
 
 		if player_element == EBTypes.Element.DRAIN:
 			el_dmg = int(round(raw_el))
-			player_hp = mini(player_max_hp, player_hp + el_dmg)
+			player_hp = mini(player_max_hp, player_hp + mini(el_dmg, enemy_hp))
 		elif EBTypes.element_is_sustained(player_element):
 			_apply_or_refresh_dot(player_element, raw_el)
 		else:
 			el_dmg = int(round(raw_el))
 
-	var combined: int = total + el_dmg
 	super_charge = minf(100.0, super_charge + (8.0 if quality == EBTypes.HitQuality.FULL else 3.0))
-	_damage_enemy(combined, player_element if el_dmg > 0 else EBTypes.Element.NONE, "slash")
+	var combined := _damage_enemy(total + el_dmg, player_element if el_dmg > 0 else EBTypes.Element.NONE, "slash")
 	_emit("player_strike", {
 		"quality": quality,
 		"damage": combined,
@@ -727,7 +762,7 @@ func _apply_or_refresh_dot(el: int, total_amount: float) -> void:
 	var per_tick: float = maxf(1.0, total_amount * 0.10)
 	for d in active_dots:
 		if int(d["element"]) == el:
-			# Refresh duration and stack remaining damage per IB1 wiki formula
+			# Carry unspent damage into the refreshed duration.
 			var remaining: float = float(d["per_tick"]) * float(d["ticks_left"])
 			d["per_tick"] = maxf(1.0, (remaining + total_amount) * 0.10)
 			d["ticks_left"] = DOT_TOTAL_TICKS
@@ -741,82 +776,84 @@ func _apply_or_refresh_dot(el: int, total_amount: float) -> void:
 	})
 
 func _step_dots(dt: float) -> void:
+	var ticked := false
 	var i: int = active_dots.size() - 1
 	while i >= 0:
 		var d: Dictionary = active_dots[i]
 		d["timer"] = float(d["timer"]) - dt
-		if float(d["timer"]) <= 0.0:
+		if float(d["timer"]) <= TIME_EPS:
 			d["timer"] = float(d["timer"]) + DOT_INTERVAL
 			d["ticks_left"] = int(d["ticks_left"]) - 1
 			var tick_dmg: int = maxi(1, int(round(float(d["per_tick"]))))
-			_damage_enemy(tick_dmg, int(d["element"]), "dot")
+			# All ticks at this instant share one stage check; death takes priority.
+			ticked = true
+			_damage_enemy(tick_dmg, int(d["element"]), "dot", false)
 			if phase == EBTypes.CombatPhase.VICTORY:
 				return
 			if int(d["ticks_left"]) <= 0:
 				active_dots.remove_at(i)
 		i -= 1
+	if ticked:
+		_check_enemy_stage()
 
-func _damage_enemy(dmg: int, el: int, source: String) -> void:
-	if dmg <= 0 or phase == EBTypes.CombatPhase.VICTORY:
-		return
-	enemy_hp = maxi(0, enemy_hp - dmg)
+func _damage_enemy(dmg: int, el: int, source: String, check_stage: bool = true) -> int:
+	if dmg <= 0 or _clock_stopped():
+		return 0
+	dmg = mini(enemy_hp, dmg)
+	enemy_hp -= dmg
 	stats["damage_dealt"] += dmg
 	_emit("enemy_damaged", {"damage": dmg, "element": el, "source": source, "hp": enemy_hp})
 
 	if enemy_hp <= 0:
-		phase = EBTypes.CombatPhase.VICTORY
+		_finish_battle(EBTypes.CombatPhase.VICTORY)
 		_emit("battle_victory", {
 			"enemy_id": enemy.get("id", ""),
 			"rewards": compute_battle_rewards(),
 		})
+	elif check_stage:
+		_check_enemy_stage()
+	return dmg
+
+func _check_enemy_stage() -> void:
+	if not stage2_triggered and enemy_hp * 3 <= enemy_max_hp * 2:
+		enemy_stage = 2
+		stage2_triggered = true
+	elif not stage3_triggered and enemy_hp * 3 <= enemy_max_hp:
+		enemy_stage = 3
+		stage3_triggered = true
+	else:
 		return
 
-	# Authentic IB1 3-Segment Mid-Battle Cutscenes at 2/3 HP (66.7%) and 1/3 HP (33.3%)!
-	var ratio: float = float(enemy_hp) / float(enemy_max_hp)
+	_clear_actions()
+	move_resolved = true
 	var arch: int = int(enemy.get("archetype", EBTypes.EnemyArchetype.SWORD_SHIELD))
+	phase = EBTypes.CombatPhase.PHASE_TRANSITION
 	if bool(enemy.get("has_three_phases", false)):
-		if not god_king_choice_done and ratio <= 0.667:
-			enemy_stage = 2
-			stage2_triggered = true
+		if enemy_stage == 2:
 			phase = EBTypes.CombatPhase.GOD_KING_CHOICE
 			phase_timer = 0.0
 			_emit("god_king_offer", {})
-		elif god_king_choice_done and not god_king_arena_shifted and ratio <= 0.334:
-			enemy_stage = 3
-			stage3_triggered = true
-			god_king_arena_shifted = true
-			active_cutscene_style = "god_king_arena"
-			phase = EBTypes.CombatPhase.PHASE_TRANSITION
-			phase_timer = 1.65
-			combo_tracker.reset()
-			_emit("god_king_arena_shift", {})
-			_emit("mid_battle_cutscene", {"stage": 3, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
+			return
+		god_king_arena_shifted = true
+		active_cutscene_style = "god_king_arena"
+		phase_timer = 1.65
+		_emit("god_king_arena_shift", {})
+	elif enemy_stage == 2:
+		active_cutscene_style = "roar" if arch == EBTypes.EnemyArchetype.GIANT_TITAN else "retreat"
+		phase_timer = 1.45
 	else:
-		if not stage2_triggered and ratio <= 0.667:
-			stage2_triggered = true
-			enemy_stage = 2
-			active_cutscene_style = "roar" if arch == EBTypes.EnemyArchetype.GIANT_TITAN else "retreat"
-			phase = EBTypes.CombatPhase.PHASE_TRANSITION
-			phase_timer = 1.45
-			combo_tracker.reset()
-			_emit("mid_battle_cutscene", {"stage": 2, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
-		elif stage2_triggered and not stage3_triggered and ratio <= 0.334:
-			stage3_triggered = true
-			enemy_stage = 3
-			active_cutscene_style = "fury_roar" if (arch == EBTypes.EnemyArchetype.GIANT_TITAN or arch == EBTypes.EnemyArchetype.HEAVY_SHIELD) else "spin_retreat"
-			phase = EBTypes.CombatPhase.PHASE_TRANSITION
-			phase_timer = 1.60
-			combo_tracker.reset()
-			_emit("mid_battle_cutscene", {"stage": 3, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
+		active_cutscene_style = "fury_roar" if (arch == EBTypes.EnemyArchetype.GIANT_TITAN or arch == EBTypes.EnemyArchetype.HEAVY_SHIELD) else "spin_retreat"
+		phase_timer = 1.60
+	_emit("mid_battle_cutscene", {"stage": enemy_stage, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
 
-## Exact 5-component IB1 post-battle XP & Gold breakdown.
+## Raw encounter rewards. Progression applies bonuses and mastery caps.
 func compute_battle_rewards() -> Dictionary:
 	var base_xp: int = int(enemy.get("xp_reward", 200))
 	var base_gold: int = int(enemy.get("gold_reward", 150))
 
 	var shield_ratio: float = float(player_shield_hp) / float(maxi(1, player_shield_max))
 	var shield_bonus: int = int(round(float(base_xp) * 0.12 * shield_ratio))
-	var speed_bonus: int = int(round(float(base_xp) * (0.18 if battle_time <= 45.0 else (0.10 if battle_time <= 75.0 else 0.03))))
+	var speed_bonus: int = int(round(float(base_xp) * (0.18 if battle_time <= 45.0 + TIME_EPS else (0.10 if battle_time <= 75.0 + TIME_EPS else 0.03))))
 	var magic_bonus: int = int(round(float(base_xp) * 0.08)) if int(stats["spells_cast"]) > 0 else 0
 	var combo_bonus: int = int(round(float(base_xp) * minf(0.25, float(int(stats["combos"]) + int(stats["supers_used"])) * 0.06)))
 

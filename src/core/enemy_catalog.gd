@@ -1,11 +1,8 @@
 class_name EBEnemyCatalog
 extends RefCounted
 
-## Complete 1:1 Infinity Blade I (v1.41) Enemy Roster:
-##   - ALL 28 Regular / Elite Castle & Dungeon Titans across all 5 archetypes
-##   - ALL 6 Boss Encounters (7 Boss Profiles: Dark Knight, God King,
-##     Kuero, Gortoel, Ealoseum, Zero Mech -> seamless zero-heal Archarin)
-##   - Bloodline-scaled dynamic castle encounter pool!
+## Combat profiles and attack families. Castle placement is defined in
+## EBCastleMap; having a profile here does not open a story encounter.
 
 static func all_standard_enemy_ids() -> Array[String]:
 	return [

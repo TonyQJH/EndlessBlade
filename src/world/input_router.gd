@@ -202,7 +202,9 @@ func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 			_finish_combat_stroke(pos)
 
 func _finish_combat_stroke(end_pos: Vector2) -> void:
-	if _swipe_start.distance_to(end_pos) >= EBGestureDetector.DEFAULT_MIN_SWIPE_PX:
+	# Use the same tolerance as the actual slash, including diagonal touches
+	# whose single-precision length rounds just below the cutoff.
+	if EBGestureDetector.classify_swipe(_swipe_start, end_pos).valid:
 		combat_swipe.emit(_swipe_start, end_pos)
 	else:
 		combat_tap.emit(end_pos)

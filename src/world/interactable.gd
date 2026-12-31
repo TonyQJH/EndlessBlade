@@ -1,9 +1,8 @@
 class_name EBInteractable
 extends Node3D
 
-## World-space proximity-gated Infinity Blade pulsing circle interactable.
-## Far away: shows subtle guiding glint (not clickable).
-## Within interact_radius: pulses bright golden/crimson ring -> tap or press E!
+## Castle solids also occupy this layer, unlike the player and visual rigs.
+const WORLD_MASK := 1 << 1
 
 enum Kind { ENEMY, CHEST, GOLD_BAG, POTION, PORTAL, ALTAR }
 
@@ -29,12 +28,31 @@ func distance_to_player(player_pos: Vector3) -> float:
 	return a.distance_to(b) + dy * 0.65
 
 func is_in_range(player_pos: Vector3) -> bool:
-	return not consumed and not locked and distance_to_player(player_pos) <= interact_radius
+	return not consumed and not locked and absf(global_position.y - player_pos.y) <= 1.5 \
+		and distance_to_player(player_pos) <= interact_radius and _has_clear_path(player_pos)
 
 func is_in_guide_range(player_pos: Vector3) -> bool:
-	return not consumed and not locked and distance_to_player(player_pos) <= guide_radius
+	return not consumed and not locked and distance_to_player(player_pos) <= guide_radius \
+		and _has_clear_path(player_pos)
+
+func nearby_lock(player_pos: Vector3) -> String:
+	if locked and not consumed and distance_to_player(player_pos) <= interact_radius and _has_clear_path(player_pos):
+		return str(payload.get("locked_reason", ""))
+	return ""
+
+func _has_clear_path(player_pos: Vector3) -> bool:
+	# Cast at hand height, not at the marker (which may be above a parapet).
+	var hand := Vector3.UP * 1.15
+	var ray := PhysicsRayQueryParameters3D.create(player_pos + hand, global_position + hand, WORLD_MASK)
+	ray.hit_from_inside = true
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	# The well and altar have their own solid bases.
+	return hit.is_empty() or hit.collider.get_meta(&"interact_id", "") == interact_id
 
 func mark_consumed() -> void:
 	consumed = true
 	if visual_node != null and is_instance_valid(visual_node):
 		visual_node.visible = false
+		# Imported scenes can contain collision shapes independent of visibility.
+		for shape in visual_node.find_children("*", "CollisionShape3D", true, false):
+			(shape as CollisionShape3D).disabled = true

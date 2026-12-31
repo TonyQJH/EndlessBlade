@@ -1,7 +1,7 @@
 class_name EBIbIconButton
 extends Control
 
-## 1:1 Infinity Blade I Forged-Metallic Vector Icon Button (Zero Text Clutter).
+## Vector controls for duels and exploration.
 ## Crisp resolution-independent high-DPI canvas drawing for:
 ##  - Curved metallic Left/Right Dodge Arrows
 ##  - Forged Heater Shield with embossed durability integer & cracked-shield fissure state
@@ -47,6 +47,14 @@ func _ready() -> void:
 func cancel_press() -> void:
 	_active_touch_id = -1
 	_pressed = false
+
+func is_held() -> bool:
+	return _pressed and is_visible_in_tree()
+
+func _has_point(point: Vector2) -> bool:
+	if kind == IconKind.STAB_RETICLE:
+		return point.distance_to(size * 0.5) <= minf(size.x, size.y) * 0.45
+	return Rect2(Vector2.ZERO, size).has_point(point)
 
 func set_shield_held(held: bool) -> void:
 	_pressed = held
@@ -120,7 +128,6 @@ func _draw() -> void:
 			_draw_interact_ring(c, r, glow_wave)
 
 func _draw_dodge_arrow(c: Vector2, r: float, dir_x: float) -> void:
-	# Authentic IB1 translucent forged-steel curved directional dodge chevron!
 	var bg_col := Color(0.06, 0.09, 0.14, 0.58 if not _pressed else 0.85)
 	var rim_col := Color(0.56, 0.86, 1.0, 0.98) if _pressed else Color(0.68, 0.78, 0.90, 0.82)
 	var fill_col := Color(0.32, 0.74, 0.98, 0.92) if _pressed else Color(0.45, 0.56, 0.70, 0.76)
@@ -155,7 +162,6 @@ func _draw_dodge_arrow(c: Vector2, r: float, dir_x: float) -> void:
 	draw_colored_polygon(hi, Color(0.88, 0.96, 1.0, 0.62 if not _pressed else 0.95))
 
 func _draw_heater_shield(c: Vector2, r: float) -> void:
-	# Authentic IB1 Forged Heater Shield with centered numeric durability & crack overlay!
 	var w := r * 0.88
 	var h := r * 1.04
 	var pts := PackedVector2Array([
@@ -201,7 +207,7 @@ func _draw_heater_shield(c: Vector2, r: float) -> void:
 		draw_circle(c + Vector2(w * rx, -h * (0.76 if rx == 0.0 else 0.64)), 2.5, rim_col)
 
 	if is_cracked:
-		# Jagged shattered-shield cracks across center (1:1 IB1 broken shield!)
+		# Cracks stay visible behind the counter at zero durability.
 		var crack1 := PackedVector2Array([
 			c + Vector2(-w * 0.45, -h * 0.58),
 			c + Vector2(-w * 0.08, -h * 0.12),
@@ -292,7 +298,7 @@ func _draw_round_badge(c: Vector2, r: float, glyph: String, col: Color, glow_wav
 	draw_string(font, c + Vector2(-ts.x * 0.5, ts.y * 0.32), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
 
 func _draw_fast_forward(c: Vector2, r: float, glow_wave: float) -> void:
-	draw_circle(c, r * 0.92, Color(0.06, 0.08, 0.12, 0.82))
+	draw_circle(c, r * 0.92, Color("#775628") if _pressed else Color(0.06, 0.08, 0.12, 0.82))
 	var col := Color(0.95, 0.88, 0.68, 0.78 + glow_wave * 0.22)
 	draw_arc(c, r * 0.92, 0.0, TAU, 36, col, 2.5, true)
 	for ox in [-r * 0.22, r * 0.14]:
@@ -304,10 +310,10 @@ func _draw_fast_forward(c: Vector2, r: float, glow_wave: float) -> void:
 		draw_colored_polygon(tri, col)
 
 func _draw_stab_reticle(c: Vector2, r: float, glow_wave: float) -> void:
-	# Authentic IB1 glowing blue concentric Stab target circle!
 	var pulse_r := r * (0.86 + glow_wave * 0.16)
 	draw_circle(c, pulse_r, Color(0.20, 0.75, 1.0, 0.22))
-	draw_arc(c, pulse_r, 0.0, TAU, 48, Color(0.55, 0.92, 1.0, 0.98), 4.0, true)
+	draw_arc(c, pulse_r, 0.0, TAU, 48, Color("#0f334b"), 7.0, true)
+	draw_arc(c, pulse_r, -PI * 0.5, TAU * charge_ratio - PI * 0.5, 48, Color("#8deaff"), 4.5, true)
 	draw_arc(c, r * 0.55, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.92), 2.5, true)
 	draw_circle(c, r * 0.16, Color(0.85, 0.98, 1.0, 0.98))
 	for i in range(4):

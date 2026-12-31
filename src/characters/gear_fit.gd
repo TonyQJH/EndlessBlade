@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Crest := preload("res://src/characters/helm_crest.gd")
+
 ## Geometry shared by the live rig and the shop. In socket coordinates the
 ## handle runs along +Y, the centre of the closed hand is the origin.
 static func weapon(def: Dictionary, length: float, palm_radius := 0.0) -> Transform3D:
@@ -14,12 +16,16 @@ static func weapon(def: Dictionary, length: float, palm_radius := 0.0) -> Transf
 	# Preserve overall length and the blade silhouette. Very large hands get
 	# a wrapped grip instead of making the entire blade implausibly wide.
 	var across := along
-	if palm_radius > 0:
+	# Stretching a scythe across the grip would move its outboard cutting
+	# point. Keep that head rigid and use the leather wrap for large fists.
+	if palm_radius > 0 and not def.has("heel"):
 		across = clampf(palm_radius / float(def.radius), along * 0.65, along * 1.20)
 	var basis := Basis.from_scale(Vector3(across, along, across)) * rotation
 	return Transform3D(basis, -(basis * def.grip_pt))
 
-static func _shield_clearance(height: float, palm_width: float) -> float:
+static func _shield_clearance(def: Dictionary, height: float, palm_width: float) -> float:
+	if def.has("curvature"):
+		return 0.76 * palm_width # The domed buckler has no straps.
 	# Only the middle fifth of the back is clear of carrying straps.
 	# Stand the plate farther off the grip when the fist overlaps them.
 	return 0.76 * palm_width + maxf(0.0, palm_width - 0.20 * height)
@@ -27,19 +33,21 @@ static func _shield_clearance(height: float, palm_width: float) -> float:
 static func shield(def: Dictionary, height: float, palm_width: float) -> Transform3D:
 	var scale := height / float(def.raw_h)
 	var basis := Basis(Vector3.RIGHT, deg_to_rad(def.tilt_x)) * scale
-	var seat := Vector3.BACK * (_shield_clearance(height, palm_width) - float(def.back) * scale)
-	return Transform3D(basis, seat - basis * Vector3.UP * float(def.raw_h) * 0.5)
+	var seat := Vector3.BACK * (_shield_clearance(def, height, palm_width) - float(def.back) * scale)
+	var center: Vector3 = def.get("center", Vector3.UP * float(def.raw_h) * 0.5)
+	return Transform3D(basis, seat - basis * center)
 
-static func helmet(def: Dictionary, height: float) -> Node3D:
+static func helmet(def: Dictionary, height: float, trim := "") -> Node3D:
 	var shell: Dictionary = EBAssetRegistry.HELMETS[def.shell] if def.has("shell") else def
 	var inst := (load(shell.path) as PackedScene).instantiate() as Node3D
 	inst.scale = Vector3.ONE * (height / float(shell.raw_h))
 	if def.has("shell"):
-		# The horned source is a crest, not a second complete helmet.
+		# Fit the open nasal cap or cut-down horned crest over a closed shell.
 		var crest := (load(def.path) as PackedScene).instantiate() as Node3D
-		crest.scale = Vector3.ONE * 3.1
-		crest.position = Vector3(0, 0.315, -0.024)
+		crest.scale = Vector3.ONE * float(def.crest_scale)
+		crest.position = def.crest_position
 		inst.add_child(crest)
+	Crest.mount(inst, shell, trim)
 	return inst
 
 ## Only the unarmed armor inspector needs relaxed fingers. Patch a private
@@ -83,7 +91,11 @@ static var _bails: Dictionary[Vector2, ArrayMesh] = {}
 
 static func shield_grip(def: Dictionary, height: float, palm_width: float) -> MeshInstance3D:
 	var plane: Vector2 = def.mount
-	plane.x = (_shield_clearance(height, palm_width) + plane.x * height) / palm_width
+	# Larger gauntlets put the bail further down the dome, not just further
+	# apart. Use the actual return radius from _build_bail in shield heights.
+	var radius := 0.68 * palm_width / height
+	plane.x -= float(def.get("curvature", 0.0)) * radius * radius
+	plane.x = (_shield_clearance(def, height, palm_width) + plane.x * height) / palm_width
 	if not _bails.has(plane):
 		_bails[plane] = _build_bail(plane)
 	var handle := MeshInstance3D.new()

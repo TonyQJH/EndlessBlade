@@ -1,27 +1,34 @@
 class_name EBProgression
 extends RefCounted
 
-## Exact Infinity Blade I RPG progression, 1/5 equipment Mastery XP split,
-## XP+ vs XPGain+, stat allocation (+60 HP / +1 Atk / +1 Shield / +10 Magic),
-## exponential restat, Health Potions, Bloodlines, Negative Bloodlines (-1..-10),
-## and New Game+ (2x mastery XP per NG+).
+## Character progression, loadout snapshots and the reward ledger.
 
 const BASE_HP: int = 300
 const HP_PER_HEALTH_STAT: int = 60
 const BASE_ATTACK: int = 5
 const BASE_SHIELD: int = 5
 const BASE_MAGIC: int = 1
+const STARTING_STATS := {"health": 5, "attack": 5, "shield": 5, "magic": 2}
+const POINTS_PER_MASTERY := 1
+const POINTS_PER_LEVEL := 2
 const RESTAT_COSTS: Array[int] = [100000, 250000, 500000, 1000000, 2000000]
+const BONUS_RATES := {
+	EBTypes.BonusType.GOLD_DROP: 15,
+	EBTypes.BonusType.ITEM_DROP: 8,
+	EBTypes.BonusType.LIFE_DROP: 12,
+}
+const SETTINGS := {"muted": false, "invert_y": false, "large_dodge": false, "music": 100, "effects": 100}
 
 var slot_name: String = "Siris"
+var preferences: Dictionary = {}
 var level: int = 1
 var char_xp: int = 0
 var skill_points: int = 0
 
-var stat_health: int = 5
-var stat_attack: int = 5
-var stat_shield: int = 5
-var stat_magic: int = 2
+var stat_health: int
+var stat_attack: int
+var stat_shield: int
+var stat_magic: int
 
 var current_hp: int = 600
 var gold: int = 250
@@ -55,13 +62,11 @@ func _init() -> void:
 	reset_new_character()
 
 func reset_new_character() -> void:
+	preferences.clear()
 	level = 1
 	char_xp = 0
 	skill_points = 0
-	stat_health = 5
-	stat_attack = 5
-	stat_shield = 5
-	stat_magic = 2
+	_reset_stats()
 	gold = 250
 	potions = 2
 	bloodline = 1
@@ -79,7 +84,6 @@ func reset_new_character() -> void:
 	item_xp.clear()
 	mastered_items.clear()
 	unlocked_store_items.clear()
-	current_hp = get_max_hp()
 	reset_castle_run()
 
 func reset_castle_run() -> void:
@@ -110,18 +114,41 @@ func xp_for_next_level() -> int:
 	return 1000 + (level - 1) * 450
 
 func get_effective_stats() -> Dictionary:
-	var h: int = stat_health
-	var a: int = stat_attack
-	var s: int = stat_shield
-	var m: int = stat_magic
+	return _stats_for_loadout(equipped)
+
+## Character contribution, including committed points but no equipment.
+func get_unequipped_stats() -> Dictionary:
+	return _stats_for_loadout({})
+
+## Inspect any catalog item, including locked gear, without equipping it.
+func preview_stats(item_id: String) -> Dictionary:
+	var item := EBItemCatalog.get_item(item_id)
+	if item.is_empty():
+		return get_effective_stats()
+	var loadout := equipped.duplicate()
+	loadout[int(item["slot"])] = item_id
+	return _stats_for_loadout(loadout)
+
+## Invalid drafts preview the unchanged loadout, never a partially applied split.
+func preview_allocations(points: Dictionary) -> Dictionary:
+	if _allocation_cost(points) <= 0:
+		return get_effective_stats()
+	return _stats_for_loadout(equipped, points)
+
+func _stats_for_loadout(loadout: Dictionary, points: Dictionary = {}) -> Dictionary:
+	var extra_health := int(points.get("health", 0))
+	var h := stat_health + extra_health
+	var a := stat_attack + int(points.get("attack", 0))
+	var s := stat_shield + int(points.get("shield", 0))
+	var m := stat_magic + int(points.get("magic", 0))
 	var el: int = EBTypes.Element.NONE
 	var el_pow: int = 0
 	var resists: Array = []
 	var spells: Array = []
 	var bonuses: Dictionary = {}
 
-	for slot in equipped.keys():
-		var item: Dictionary = EBItemCatalog.get_item(String(equipped[slot]))
+	for slot in loadout:
+		var item: Dictionary = EBItemCatalog.get_item(String(loadout[slot]))
 		if item.is_empty():
 			continue
 		h += int(item["health"])
@@ -135,15 +162,16 @@ func get_effective_stats() -> Dictionary:
 			if not resists.has(r):
 				resists.append(r)
 		for sp in item["spells"]:
-			spells.append(sp)
+			spells.append(sp.duplicate(true))
 		var item_bonuses: Dictionary = item["bonuses"]
 		for btype in item_bonuses.keys():
 			bonuses[btype] = int(bonuses.get(btype, 0)) + int(item_bonuses[btype])
 
+	var max_hp := BASE_HP + h * HP_PER_HEALTH_STAT
 	return {
 		"level": level,
-		"max_hp": BASE_HP + h * HP_PER_HEALTH_STAT,
-		"hp": clampi(current_hp, 1, BASE_HP + h * HP_PER_HEALTH_STAT),
+		"max_hp": max_hp,
+		"hp": clampi(current_hp + extra_health * HP_PER_HEALTH_STAT, 1, max_hp),
 		"attack": BASE_ATTACK + a,
 		"shield": BASE_SHIELD + s,
 		"magic": BASE_MAGIC + m,
@@ -160,15 +188,53 @@ func get_max_hp() -> int:
 func get_bonus_tier(bonus_type: int) -> int:
 	return int(get_effective_stats()["bonuses"].get(bonus_type, 0))
 
-## Exact IB1 post-battle reward settlement:
+static func loot_percent(bonus_type: int, tier: int) -> int:
+	return clampi(tier * int(BONUS_RATES.get(bonus_type, 0)), 0, 75)
+
+## One roll per opened chest / defeated encounter, independent of frame rate,
+## attack RNG and visual effects. Reloading the same encounter cannot reroll it.
+func apply_loot(base_gold: int, source_id: String, guaranteed := "") -> Dictionary:
+	var bonuses: Dictionary = get_effective_stats().bonuses
+	var earned := roundi(base_gold * (1.0 + int(bonuses.get(EBTypes.BonusType.GOLD, 0)) * 0.25))
+	var bag := 0
+	var vials := 0
+	var drop := guaranteed if not EBItemCatalog.get_item(guaranteed).is_empty() else ""
+	if not source_id.is_empty():
+		var rolls := RandomNumberGenerator.new()
+		rolls.seed = hash([source_id, bloodline, god_king_kills, ng_plus_level])
+		var b := EBTypes.BonusType
+		if rolls.randi_range(0, 99) < loot_percent(b.GOLD_DROP, int(bonuses.get(b.GOLD_DROP, 0))):
+			bag = roundi(base_gold * 0.5)
+		if rolls.randi_range(0, 99) < loot_percent(b.LIFE_DROP, int(bonuses.get(b.LIFE_DROP, 0))):
+			vials = 1
+		if drop.is_empty() and rolls.randi_range(0, 99) < loot_percent(b.ITEM_DROP, int(bonuses.get(b.ITEM_DROP, 0))):
+			var pool: Array[String] = []
+			for item in EBItemCatalog.all_items().values():
+				# Never mint gated, unique or unaffordable endgame items from
+				# an early chest. A fixed encounter drop always takes priority.
+				if item.unlock == "store" and item.cost <= maxi(500, 4 * base_gold) and not owned_items.has(item.id):
+					pool.append(item.id)
+			if not pool.is_empty():
+				drop = pool[rolls.randi_range(0, pool.size() - 1)]
+	gold += earned + bag
+	potions += vials
+	if not drop.is_empty():
+		unlocked_store_items[drop] = true
+		if not owned_items.has(drop):
+			owned_items.append(drop)
+		else:
+			drop = ""
+	return {"gold_gained": earned + bag, "bonus_bag": bag, "potions_gained": vials, "dropped_item": drop}
+
+## Post-battle reward settlement:
 ## - XP+ multiplies fixed base monster XP
 ## - XPGain+ multiplies combat bonus XP
 ## - Total XP splits evenly (1/5) across the 5 equipped slots
 ## - ONLY XP actually absorbed into unmastered items advances character XP!
-func apply_battle_rewards(rewards: Dictionary) -> Dictionary:
-	var xp_plus: int = get_bonus_tier(EBTypes.BonusType.XP)
-	var xp_gain: int = get_bonus_tier(EBTypes.BonusType.XP_GAIN)
-	var gold_plus: int = get_bonus_tier(EBTypes.BonusType.GOLD)
+func apply_battle_rewards(rewards: Dictionary, encounter_id := "") -> Dictionary:
+	var bonuses: Dictionary = get_effective_stats()["bonuses"]
+	var xp_plus := int(bonuses.get(EBTypes.BonusType.XP, 0))
+	var xp_gain := int(bonuses.get(EBTypes.BonusType.XP_GAIN, 0))
 
 	var base_xp: int = int(round(float(rewards["base_xp"]) * (1.0 + float(xp_plus) * 0.20)))
 	var bonus_xp: int = int(round(float(rewards["bonus_xp_total"]) * (1.0 + float(xp_gain) * 0.50)))
@@ -177,43 +243,49 @@ func apply_battle_rewards(rewards: Dictionary) -> Dictionary:
 
 	var gained_char_xp: int = 0
 	var newly_mastered: Array[String] = []
+	var xp_by_item := {}
 
 	for slot in [
 		EBTypes.EquipSlot.WEAPON, EBTypes.EquipSlot.SHIELD,
 		EBTypes.EquipSlot.HELM, EBTypes.EquipSlot.ARMOR, EBTypes.EquipSlot.RING,
 	]:
 		var id: String = String(equipped.get(slot, ""))
-		if id.is_empty() or is_mastered(id):
-			continue
-		var need: int = required_mastery_xp(id)
-		var cur: int = int(item_xp.get(id, 0))
-		var absorbed: int = mini(share_per_slot, maxi(0, need - cur))
-		item_xp[id] = cur + absorbed
+		var absorbed := _absorb_mastery_xp(id, share_per_slot)
+		xp_by_item[id] = absorbed
 		gained_char_xp += absorbed
-		if int(item_xp[id]) >= need:
-			mastered_items[id] = true
-			skill_points += 1
+		if absorbed > 0 and is_mastered(id):
 			newly_mastered.append(id)
 
 	var levels_gained: int = _add_character_xp(gained_char_xp)
-
-	var earned_gold: int = int(round(float(rewards["base_gold"]) * (1.0 + float(gold_plus) * 0.25)))
-	gold += earned_gold
-
-	var dropped: String = String(rewards.get("drop_item", ""))
-	if not dropped.is_empty():
-		unlocked_store_items[dropped] = true
-		if not owned_items.has(dropped):
-			owned_items.append(dropped)
-
-	return {
+	var receipt := apply_loot(int(rewards["base_gold"]), encounter_id, str(rewards.get("drop_item", "")))
+	receipt.merge({
 		"total_xp_pool": total_xp,
+		"share_per_slot": share_per_slot,
+		"base_xp_earned": base_xp,
+		"bonus_xp_earned": bonus_xp,
+		"xp_by_item": xp_by_item,
 		"char_xp_gained": gained_char_xp,
 		"levels_gained": levels_gained,
 		"newly_mastered": newly_mastered,
-		"gold_gained": earned_gold,
-		"dropped_item": dropped,
-	}
+		"mastery_points_gained": newly_mastered.size() * POINTS_PER_MASTERY,
+		"level_points_gained": levels_gained * POINTS_PER_LEVEL,
+	})
+	return receipt
+
+## Battles and paid mastery share one cap and one first-completion award.
+func _absorb_mastery_xp(id: String, offered: int) -> int:
+	if offered <= 0 or is_mastered(id) or EBItemCatalog.get_item(id).is_empty():
+		return 0
+	var cap := required_mastery_xp(id)
+	var previous := clampi(int(item_xp.get(id, 0)), 0, cap)
+	var absorbed := mini(offered, cap - previous)
+	if absorbed <= 0:
+		return 0
+	item_xp[id] = previous + absorbed
+	if item_xp[id] == cap:
+		mastered_items[id] = true
+		skill_points += POINTS_PER_MASTERY
+	return absorbed
 
 func _add_character_xp(amount: int) -> int:
 	if amount <= 0:
@@ -223,47 +295,69 @@ func _add_character_xp(amount: int) -> int:
 	while char_xp >= xp_for_next_level():
 		char_xp -= xp_for_next_level()
 		level += 1
-		skill_points += 2
-		current_hp = get_max_hp()
 		gained += 1
+	if gained > 0:
+		skill_points += gained * POINTS_PER_LEVEL
+		current_hp = get_max_hp()
 	return gained
 
 func allocate_stat(stat_key: String) -> bool:
-	if skill_points <= 0:
+	return allocate_stats({stat_key: 1})
+
+## Validate every entry against the remaining budget before adding it. Summing
+## unchecked input first could wrap an oversized request back into the budget.
+func _allocation_cost(points: Dictionary) -> int:
+	var spent := 0
+	for key in points:
+		if not key is String or not STARTING_STATS.has(key) or not points[key] is int:
+			return -1
+		var amount: int = points[key]
+		if amount < 0 or amount > skill_points - spent:
+			return -1
+		spent += amount
+	return spent
+
+func allocate_stats(points: Dictionary) -> bool:
+	var spent := _allocation_cost(points)
+	if spent <= 0:
 		return false
-	match stat_key:
-		"health":
-			stat_health += 1
-			current_hp = mini(get_max_hp(), current_hp + HP_PER_HEALTH_STAT)
-		"attack": stat_attack += 1
-		"shield": stat_shield += 1
-		"magic": stat_magic += 1
-		_: return false
-	skill_points -= 1
+	var after := _stats_for_loadout(equipped, points)
+	stat_health += int(points.get("health", 0))
+	stat_attack += int(points.get("attack", 0))
+	stat_shield += int(points.get("shield", 0))
+	stat_magic += int(points.get("magic", 0))
+	current_hp = after.hp
+	skill_points -= spent
 	return true
+
+func _reset_stats() -> void:
+	stat_health = STARTING_STATS.health
+	stat_attack = STARTING_STATS.attack
+	stat_shield = STARTING_STATS.shield
+	stat_magic = STARTING_STATS.magic
 
 func restat_cost() -> int:
 	if restat_count < RESTAT_COSTS.size():
 		return RESTAT_COSTS[restat_count]
 	return RESTAT_COSTS[RESTAT_COSTS.size() - 1] * int(pow(2.0, float(restat_count - RESTAT_COSTS.size() + 1)))
 
-## Official IB1 Redistribute Stat Points (100k -> 250k -> 500k -> 1M -> 2M -> x2...).
+func refundable_points() -> int:
+	return (stat_health - STARTING_STATS.health) + (stat_attack - STARTING_STATS.attack) \
+		+ (stat_shield - STARTING_STATS.shield) + (stat_magic - STARTING_STATS.magic)
+
 func redistribute_stats() -> bool:
 	var cost: int = restat_cost()
-	if gold < cost:
+	var refund := refundable_points()
+	if cost <= 0 or gold < cost or refund <= 0:
 		return false
 	gold -= cost
 	restat_count += 1
-	var refund: int = (stat_health - 5) + (stat_attack - 5) + (stat_shield - 5) + (stat_magic - 2)
-	stat_health = 5
-	stat_attack = 5
-	stat_shield = 5
-	stat_magic = 2
-	skill_points += maxi(0, refund)
+	_reset_stats()
+	skill_points += refund
 	current_hp = mini(current_hp, get_max_hp())
 	return true
 
-## Non-combat Health Potion usage (cannot be drunk mid-battle in IB1!).
+## Health potions are only available in exploration.
 func use_health_potion(in_combat: bool) -> bool:
 	if in_combat or potions <= 0 or current_hp >= get_max_hp():
 		return false
@@ -295,22 +389,22 @@ func buy_item(item_id: String) -> bool:
 	owned_items.append(item_id)
 	return true
 
-## Mastered items double in sell value (official IB1 manual!).
+## Sale value is retained on repurchase and doubled after mastery.
 func sell_value(item_id: String) -> int:
 	var item: Dictionary = EBItemCatalog.get_item(item_id)
 	if item.is_empty():
 		return 0
-	var base: int = int(round(float(item["cost"]) * 0.35))
+	# Multiplying by 0.35 turns some exact halves (1350 -> 472.5) into 472.499...
+	var base := roundi(float(item["cost"]) * 35.0 / 100.0)
 	return base * 2 if is_mastered(item_id) else base
 
 func sell_item(item_id: String) -> bool:
-	if not owned_items.has(item_id):
+	if not owned_items.has(item_id) or equipped.values().has(item_id):
 		return false
-	# Cannot sell currently equipped item
-	for eq in equipped.values():
-		if String(eq) == item_id:
-			return false
-	gold += sell_value(item_id)
+	var value := sell_value(item_id)
+	if value <= 0:
+		return false
+	gold += value
 	owned_items.erase(item_id)
 	return true
 
@@ -341,7 +435,7 @@ func compare_item(item_id: String) -> Dictionary:
 		"magic_delta": int(cand["magic"]) - int(cur.get("magic", 0)),
 	}
 
-## Official IB1 '^' button: instantly master an owned item using gold!
+## Only the remaining mastery XP is priced.
 func instant_master_cost(item_id: String) -> int:
 	if is_mastered(item_id):
 		return 0
@@ -353,15 +447,13 @@ func instant_master_item(item_id: String) -> bool:
 	if not owned_items.has(item_id) or is_mastered(item_id):
 		return false
 	var cost: int = instant_master_cost(item_id)
-	if gold < cost:
+	if cost <= 0 or gold < cost:
+		return false
+	var absorbed := _absorb_mastery_xp(item_id, required_mastery_xp(item_id))
+	if absorbed <= 0:
 		return false
 	gold -= cost
-	var need: int = required_mastery_xp(item_id)
-	var rem: int = maxi(0, need - int(item_xp.get(item_id, 0)))
-	item_xp[item_id] = need
-	mastered_items[item_id] = true
-	skill_points += 1
-	_add_character_xp(rem)
+	_add_character_xp(absorbed)
 	return true
 
 ## Advance to next Bloodline (positive increments +1; negative decrements -1 down to -10!).
@@ -377,7 +469,7 @@ func advance_bloodline(defeated_god_king: bool) -> void:
 		bloodline += 1
 	reset_castle_run()
 
-## Official IB1 "Restart Bloodline 1": keep ALL XP, level, gear & gold; reset castle to BL 1.
+## Restart the castle without resetting the character.
 func restart_bloodline_1() -> void:
 	var was_neg: bool = is_negative_bloodline()
 	bloodline = 1
@@ -398,8 +490,7 @@ func enter_negative_bloodline() -> void:
 	equipped = EBItemCatalog.dark_gear_loadout()
 	reset_castle_run()
 
-## Official IB1 New Game+: retain level & ALL skill points, wipe gold & gear,
-## reset all item mastery XP (and double required XP!), unlock NG+ exclusive tech gear!
+## Start a new cycle with permanent stats but a fresh inventory and mastery ledger.
 func start_new_game_plus() -> void:
 	ng_plus_level += 1
 	ng_plus_gear_unlocked = true
@@ -432,6 +523,7 @@ func to_dict() -> Dictionary:
 		eq_str[str(k)] = equipped[k]
 	return {
 		"schema": 1,
+		"preferences": preferences.duplicate(),
 		"slot_name": slot_name,
 		"level": level,
 		"char_xp": char_xp,
@@ -460,33 +552,69 @@ func to_dict() -> Dictionary:
 	}
 
 func from_dict(d: Dictionary) -> void:
+	# Use fresh defaults for fields absent in older or partial saves.
+	reset_new_character()
+	var options := _saved_dict(d, "preferences")
+	for key in SETTINGS:
+		if options.get(key) is bool and SETTINGS[key] is bool:
+			preferences[key] = options[key]
+		elif SETTINGS[key] is int and (options.get(key) is float or options.get(key) is int):
+			preferences[key] = clampi(int(options[key]), 0, 100)
 	slot_name = String(d.get("slot_name", "Siris"))
-	level = int(d.get("level", 1))
-	char_xp = int(d.get("char_xp", 0))
-	skill_points = int(d.get("skill_points", 0))
-	stat_health = int(d.get("stat_health", 5))
-	stat_attack = int(d.get("stat_attack", 5))
-	stat_shield = int(d.get("stat_shield", 5))
-	stat_magic = int(d.get("stat_magic", 2))
-	current_hp = int(d.get("current_hp", get_max_hp()))
-	gold = int(d.get("gold", 0))
-	potions = int(d.get("potions", 0))
-	bloodline = int(d.get("bloodline", 1))
-	ng_plus_level = int(d.get("ng_plus_level", 0))
-	god_king_kills = int(d.get("god_king_kills", 0))
-	restat_count = int(d.get("restat_count", 0))
-	dark_gear_unlocked = bool(d.get("dark_gear_unlocked", false))
-	ng_plus_gear_unlocked = bool(d.get("ng_plus_gear_unlocked", false))
-	deathless_killed = d.get("deathless_killed", {"kuero": false, "gortoel": false, "ealoseum": false}).duplicate(true)
-	prologue_completed = bool(d.get("prologue_completed", false))
-	owned_items.clear()
-	for id in d.get("owned_items", []):
-		owned_items.append(String(id))
-	equipped.clear()
-	var eq_raw: Dictionary = d.get("equipped", {})
-	for k in eq_raw.keys():
-		equipped[int(k)] = String(eq_raw[k])
-	item_xp = d.get("item_xp", {}).duplicate(true)
-	mastered_items = d.get("mastered_items", {}).duplicate(true)
-	unlocked_store_items = d.get("unlocked_store_items", {}).duplicate(true)
-	castle_state = d.get("castle_state", {}).duplicate(true)
+	level = int(d.get("level", level))
+	char_xp = int(d.get("char_xp", char_xp))
+	skill_points = maxi(0, int(d.get("skill_points", 0)))
+	stat_health = maxi(stat_health, int(d.get("stat_health", stat_health)))
+	stat_attack = maxi(stat_attack, int(d.get("stat_attack", stat_attack)))
+	stat_shield = maxi(stat_shield, int(d.get("stat_shield", stat_shield)))
+	stat_magic = maxi(stat_magic, int(d.get("stat_magic", stat_magic)))
+	gold = int(d.get("gold", gold))
+	potions = int(d.get("potions", potions))
+	bloodline = int(d.get("bloodline", bloodline))
+	ng_plus_level = int(d.get("ng_plus_level", ng_plus_level))
+	god_king_kills = int(d.get("god_king_kills", god_king_kills))
+	restat_count = maxi(0, int(d.get("restat_count", restat_count)))
+	dark_gear_unlocked = bool(d.get("dark_gear_unlocked", dark_gear_unlocked))
+	ng_plus_gear_unlocked = bool(d.get("ng_plus_gear_unlocked", ng_plus_gear_unlocked))
+	prologue_completed = bool(d.get("prologue_completed", prologue_completed))
+	deathless_killed.merge(_saved_dict(d, "deathless_killed"), true)
+	castle_state.merge(_saved_dict(d, "castle_state"), true)
+	for key in ["defeated_rooms", "opened_chests", "picked_loot"]:
+		if not castle_state[key] is Array:
+			castle_state[key] = []
+
+	if d.get("owned_items") is Array:
+		owned_items.clear()
+		for id in d["owned_items"]:
+			if id is String and not EBItemCatalog.get_item(id).is_empty() and not owned_items.has(id):
+				owned_items.append(id)
+	if is_negative_bloodline():
+		equipped = EBItemCatalog.dark_gear_loadout()
+	var eq_raw := _saved_dict(d, "equipped")
+	for slot in equipped:
+		var id := str(eq_raw.get(str(slot), eq_raw.get(slot, "")))
+		if int(EBItemCatalog.get_item(id).get("slot", -1)) == slot:
+			equipped[slot] = id
+		if not is_negative_bloodline() and not owned_items.has(equipped[slot]):
+			owned_items.append(equipped[slot])
+	var max_hp := get_max_hp()
+	current_hp = clampi(int(d.get("current_hp", max_hp)), 1, max_hp)
+
+	# A sold item keeps its ledger. Reconcile older saves with just a full
+	# bar or just the flag, without crediting the same mastery on the next hit.
+	var xp := _saved_dict(d, "item_xp")
+	var flags := _saved_dict(d, "mastered_items")
+	for id in EBItemCatalog.all_items():
+		var complete := is_same(flags.get(id), true)
+		var value: Variant = xp.get(id)
+		if not complete and not (value is float or value is int):
+			continue
+		var cap := required_mastery_xp(id)
+		item_xp[id] = cap if complete else clampi(int(value), 0, cap)
+		if item_xp[id] == cap:
+			mastered_items[id] = true
+	unlocked_store_items = _saved_dict(d, "unlocked_store_items")
+
+static func _saved_dict(data: Dictionary, key: String) -> Dictionary:
+	var value: Variant = data.get(key)
+	return value.duplicate(true) if value is Dictionary else {}

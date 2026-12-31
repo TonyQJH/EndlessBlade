@@ -1,35 +1,17 @@
 class_name EBItemPreview3D
-extends SubViewportContainer
+extends "res://src/ui/preview_orbit.gd"
 
 ## Isolated equipment inspector. Every selection resets the camera and uses
 ## the same imported mesh, shaft frame and material finish as the live rig.
 const Fit = preload("res://src/characters/gear_fit.gd")
+const Glyph = preload("res://src/ui/effect_glyph.gd")
 
-var _viewport: SubViewport
-var _stage: Node3D
-var _turntable: Node3D
-var _cam: Camera3D
 var _id := ""
 var _span := Vector2.ONE
 
 func _ready() -> void:
-	stretch = true
+	super()
 	custom_minimum_size = custom_minimum_size.max(Vector2(260, 260))
-
-	_viewport = SubViewport.new()
-	_viewport.transparent_bg = true
-	_viewport.own_world_3d = true
-	_viewport.msaa_3d = Viewport.MSAA_4X
-	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
-	add_child(_viewport)
-
-	_stage = Node3D.new()
-	_viewport.add_child(_stage)
-
-	var env := WorldEnvironment.new()
-	env.environment = EBMaterialsLib.build_dark_citadel_environment()
-	env.environment.fog_enabled = false
-	_stage.add_child(env)
 
 	var key_light := DirectionalLight3D.new()
 	key_light.light_color = Color(0.95, 0.92, 0.88)
@@ -48,19 +30,9 @@ func _ready() -> void:
 	fill.light_energy = 1.4
 	_stage.add_child(fill)
 
-	_turntable = Node3D.new()
-	_stage.add_child(_turntable)
-
-	_cam = Camera3D.new()
-	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_cam.position = Vector3(0, 0, 4)
-	_stage.add_child(_cam)
 	resized.connect(_fit)
 	_fit()
-
-func _process(delta: float) -> void:
-	if _turntable and is_visible_in_tree():
-		_turntable.rotation.y += delta * 0.52
 
 func _fit() -> void:
 	var aspect := size.x / maxf(1.0, size.y)
@@ -72,7 +44,7 @@ func show_item(item_id: String) -> void:
 	_id = item_id
 	for c in _turntable.get_children():
 		c.free()
-	_turntable.rotation = Vector3(0.0, -0.30, 0.0)
+	reset_view(-0.24)
 	var item: Dictionary = EBItemCatalog.get_item(item_id)
 	if item.is_empty():
 		return
@@ -87,44 +59,32 @@ func show_item(item_id: String) -> void:
 			var inst := (load(def.path) as PackedScene).instantiate() as Node3D
 			inst.transform = Fit.weapon(def, 1.0)
 			inst.position.y -= ((inst.transform * def.pommel).y + (inst.transform * def.tip).y) * 0.5
+			if def.has("heel"):
+				inst.position.x -= ((inst.transform * def.pommel).x + (inst.transform * def.tip).x) * 0.5
 			# Tilt the entire object around its centre, not around the grip.
 			inst.transform = inst.transform.rotated(Vector3.BACK, -0.36)
 			Fit.finish(inst, tint, glow)
 			_turntable.add_child(inst)
-			_span = Vector2(0.80, 1.02)
+			_span = Vector2(1.14, 1.12) if def.has("heel") else Vector2(0.80, 1.02)
 		EBTypes.EquipSlot.SHIELD:
 			var def: Dictionary = EBAssetRegistry.SHIELDS[mkey]
 			var inst := (load(def.path) as PackedScene).instantiate() as Node3D
 			inst.transform = Fit.shield(def, 1.0, 0.16)
-			Fit.finish(inst, tint, Color.TRANSPARENT)
+			Fit.finish(inst, tint, glow)
 			_turntable.add_child(inst)
 			_turntable.add_child(Fit.shield_grip(def, 1.0, 0.16))
 			_span = Vector2(1.12, 1.10)
 		EBTypes.EquipSlot.HELM:
 			var def: Dictionary = EBAssetRegistry.HELMETS[mkey]
-			var inst := Fit.helmet(def, 1.0)
-			inst.position.y = -0.58 if def.has("shell") else -0.5
+			var decorated := def.has("shell") or not str(item.crest).is_empty()
+			var inst := Fit.helmet(def, 1.0, item.crest)
+			inst.position.y = -0.63 if decorated else -0.5
 			Fit.finish(inst, tint, glow)
 			_turntable.add_child(inst)
-			_span = Vector2(1.38, 1.27) if def.has("shell") else Vector2(1.16, 1.04)
+			_span = Vector2(1.44, 1.37) if decorated else Vector2(1.16, 1.04)
 		EBTypes.EquipSlot.RING:
-			var ring := MeshInstance3D.new()
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.28
-			tm.outer_radius = 0.40
-			ring.mesh = tm
-			ring.rotation_degrees = Vector3(62, 0, 0)
-			ring.material_override = EBMaterialsLib.armor_metal(tint)
-			_turntable.add_child(ring)
-			var gem := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.105
-			sm.height = 0.185
-			gem.mesh = sm
-			gem.position = ring.basis * Vector3(0, 0, -0.38)
-			gem.material_override = EBMaterialsLib.emissive_mat(glow if glow.a > 0.1 else tint, 0.6)
-			_turntable.add_child(gem)
-			_span = Vector2(0.98, 0.98)
+			_build_ring(item, tint)
+			_span = Vector2(1.05, 1.10)
 		EBTypes.EquipSlot.ARMOR:
 			var rig := EBSkinnedRig.new()
 			_turntable.add_child(rig)
@@ -132,3 +92,51 @@ func show_item(item_id: String) -> void:
 			rig.position.y = -rig.rig_height * 0.50
 			_span = Vector2(1.48, rig.rig_height)
 	_fit()
+
+# Each spell is a stone. Its cut and setting vary with spell level; a ring
+# with two spells should be recognisable before the player reads its name.
+func _build_ring(item: Dictionary, tint: Color) -> void:
+	var mount := Node3D.new()
+	_turntable.add_child(mount)
+	mount.rotation_degrees = Vector3(124, 0, -18)
+	mount.position.y = -0.07
+	var metal := EBMaterialsLib.armor_metal(tint)
+	var trim := EBMaterialsLib.armor_metal(Color("#e3b977"))
+	for edge in [-1, 0, 1]:
+		var band := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.27 if edge == 0 else 0.324
+		torus.outer_radius = 0.41 if edge == 0 else 0.371
+		band.mesh = torus
+		band.material_override = metal if edge == 0 else trim
+		band.position.y = edge * 0.063
+		mount.add_child(band)
+	var spells: Array = item.spells
+	for i in spells.size():
+		var spell: Dictionary = spells[i]
+		var normal := Vector3.FORWARD.rotated(Vector3.UP, (i - (spells.size() - 1) * 0.5) * 0.63)
+		var stone := Node3D.new()
+		mount.add_child(stone)
+		stone.transform = Transform3D(Basis(Quaternion(Vector3.UP, normal)), normal * 0.39)
+		var facets := 4 + int(spell.level)
+		var radius := 0.115 + 0.006 * int(spell.level)
+		var color: Color = Glyph.COLORS[EBTypes.spell_to_element(spell.id)]
+		if spell.id == EBTypes.SpellId.HEAL:
+			color = Color("#5bdfa0")
+		elif spell.id == EBTypes.SpellId.SHIELD:
+			color = Glyph.BLUE
+		var crystal := EBMaterialsLib.armor_metal(color, color, 0.36)
+		_setting(stone, facets, radius * 0.78, radius, 0.08, 0.012, trim)
+		_setting(stone, facets, radius * 0.92, radius * 0.51, 0.085, 0.092, crystal)
+
+func _setting(parent: Node3D, facets: int, base: float, top: float, height: float, y: float, mat: Material) -> void:
+	var cut := CylinderMesh.new()
+	cut.bottom_radius = base
+	cut.top_radius = top
+	cut.radial_segments = facets
+	cut.height = height
+	var part := MeshInstance3D.new()
+	part.mesh = cut
+	part.material_override = mat
+	part.position.y = y
+	parent.add_child(part)

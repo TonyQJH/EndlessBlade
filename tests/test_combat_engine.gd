@@ -44,10 +44,192 @@ static func _dummy_enemy(chains: Array, extra: Dictionary = {}) -> Dictionary:
 
 static func _tick(eng: EBCombatEngine, seconds: float, step_dt: float = 0.02) -> void:
 	var rem: float = seconds
-	while rem > 0.0001:
+	while rem > 1e-9:
 		var dt: float = minf(step_dt, rem)
 		eng.step(dt)
 		rem -= dt
+
+static func _battle(chains: Array, player: Dictionary = {}, enemy: Dictionary = {}) -> EBCombatEngine:
+	var eng := EBCombatEngine.new(42)
+	eng.start_battle(_base_player(player), _dummy_enemy(chains, enemy))
+	return eng
+
+static func _events(eng: EBCombatEngine, kind: String) -> Array[Dictionary]:
+	return eng.events.filter(func(ev: Dictionary) -> bool: return ev.type == kind)
+
+static func _test_spell_scaling(t: RefCounted) -> void:
+	# Formula coverage is distinct from which ranks are present on a ring.
+	var recognizer := EBRuneRecognizer.new()
+	for spell in range(EBTypes.SpellId.FIRE, EBTypes.SpellId.DARK + 1):
+		var previous := 0
+		for rank in range(1, 7):
+			var duel := _battle([], {"hp": 1, "max_hp": 100000, "shield": 200,
+				"spells": [{"id": spell, "level": rank}]}, {"max_hp": 100000})
+			duel.player_shield_hp = 0
+			duel.begin_magic_draw()
+			var result := duel.submit_magic_stroke(recognizer.guide_stroke(spell), recognizer)
+			var value := int(result.get("damage", result.get("healed", result.get("shield_restored", 0))))
+			t.expect(result.cast and value > previous and duel.magic_charge == 0.0 and
+				duel.stats.spells_cast == 1 and _events(duel, "spell_cast").size() == 1,
+				"Spell %d rank %d increases its own effect once per stroke" % [spell, rank])
+			previous = value
+
+static func _test_timing(t: RefCounted, move: Dictionary) -> void:
+	# 0.85 neutral + 0.60 windup + 55% of 0.22 active. Recovery ends at 1.91.
+	for dt in [1.0 / 120.0, 1.0 / 30.0, 0.117, 2.0]:
+		var hit := _battle([[move]])
+		_tick(hit, 2.0, dt)
+		var hits := _events(hit, "player_damaged")
+		t.expect(hits.size() == 1 and is_equal_approx(hits[0].time, 1.571)
+			and hit.phase == EBTypes.CombatPhase.NEUTRAL and is_equal_approx(hit.phase_timer, 0.63),
+			"Impact timestamp and recovery carry-over at dt=%s" % dt)
+
+		var dodge := _battle([[move]])
+		_tick(dodge, 1.2, dt)
+		dodge.press_dodge(EBTypes.DodgeSide.RIGHT)
+		dodge.release_dodge()
+		_tick(dodge, 0.8, dt) # Expires at 1.58, after impact but before frame end.
+		t.expect(dodge.stats.dodges == 1 and dodge.player_hp == 1200 and dodge.break_kind == EBTypes.BreakKind.DODGE
+			and is_equal_approx(dodge.phase_timer, 1.91), "Dodge evaluated at impact, dt=%s" % dt)
+
+		var dot := _battle([], {"magic": 10, "spells": [{"id": EBTypes.SpellId.SHOCK, "level": 1}]})
+		dot.cast_spell(EBTypes.SpellId.SHOCK)
+		_tick(dot, 10.0 / 3.0, dt)
+		t.expect(dot.enemy_hp == 1850 and dot.active_dots.is_empty() and _events(dot, "enemy_damaged").size() == 11,
+			"One direct hit plus ten ticks at dt=%s" % dt)
+
+	var edge := _battle([[move]])
+	edge.step(1.2899)
+	var early := edge.submit_slash(EBTypes.Dir8.LEFT, PI)
+	edge.step(0.0001)
+	var on_time := edge.submit_slash(EBTypes.Dir8.LEFT, PI)
+	t.expect(early.hit == EBTypes.HitQuality.SCRATCH and on_time.get("parry", false), "Parry opens exactly 160ms before active")
+	var expired := _battle([[move]])
+	expired.step(1.191)
+	expired.press_dodge(EBTypes.DodgeSide.RIGHT)
+	expired.step(0.38)
+	t.expect(expired.stats.dodges == 0 and expired.player_hp < 1200
+		and not expired.submit_slash(EBTypes.Dir8.RIGHT, 0.0).get("parry", false), "Dodge and parry expire at impact")
+	var held := _battle([[move]])
+	held.step(1.0)
+	held.press_dodge(EBTypes.DodgeSide.RIGHT)
+	var extension := held.hold_dodge_extend(0.6)
+	held.step(0.6)
+	t.expect(is_equal_approx(extension, 0.2) and held.stats.dodges == 1 and held.dodge_timer == 0.0, "Held dodge caps at 580ms")
+
+static func _test_interrupts(t: RefCounted, move: Dictionary, clash_move: Dictionary) -> void:
+	var mixed := _battle([[move, move, move, move]])
+	_tick(mixed, 1.4, 0.01)
+	mixed.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	_tick(mixed, 1.81, 0.01) # Take the second hit, parry the third.
+	mixed.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	t.expect(mixed.stats.parries == 2 and mixed.consecutive_parries == 1
+		and mixed.phase == EBTypes.CombatPhase.ENEMY_RECOVERY, "An intervening hit breaks a parry streak")
+
+	var guard := _battle([[move]], {"shield": 1, "spells": [{"id": EBTypes.SpellId.SHIELD, "level": 1}]})
+	guard.set_block(true)
+	_tick(guard, 1.65)
+	var repair := guard.cast_spell(EBTypes.SpellId.SHIELD)
+	t.expect(guard.stats.shield_broken and not guard.is_blocking and repair.get("shield_restored") == 1,
+		"Broken guard drops immediately and a repair reports only restored durability")
+	var caster := _battle([[move]], {"hp": 1197})
+	_tick(caster, 1.5)
+	caster.begin_magic_draw()
+	var heal := caster.cast_spell(EBTypes.SpellId.HEAL)
+	caster.step(0.3)
+	t.expect(heal.get("healed") == 3 and caster.player_hp == 1200 and caster.stats.damage_taken == 0,
+		"Heal reports actual HP and interrupts an unresolved strike")
+
+	var clash := _battle([[clash_move]], {"hp": 1})
+	_tick(clash, 1.30)
+	clash.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	clash.step(EBCombatEngine.CLASH_DURATION)
+	var late_heal := clash.cast_spell(EBTypes.SpellId.HEAL)
+	clash.set_block(true)
+	t.expect(clash.phase == EBTypes.CombatPhase.DEFEAT and clash.player_hp == 0 and clash.stats.damage_taken == 1
+		and not clash.tap_clash() and not late_heal.cast and not clash.is_blocking, "Lethal clash loss cannot be healed or acted on")
+
+	var stab := _battle([[clash_move]], {}, {"max_hp": 150})
+	_tick(stab, 1.30)
+	stab.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	for _i in EBCombatEngine.CLASH_TAPS_NEEDED:
+		stab.tap_clash()
+	t.expect(stab.tap_stab() == 150 and stab.phase == EBTypes.CombatPhase.VICTORY
+		and stab.stab_targets_left == 0 and stab.tap_stab() == 0 and stab.stats.stabs == 1
+		and not stab.cast_spell(EBTypes.SpellId.FIRE).cast, "Lethal first stab cancels remaining targets and locks charged spells")
+
+	var paused := _battle([[move]], {"attack": 2000, "super_charge": 100.0}, {"max_hp": 1200, "has_three_phases": true})
+	_tick(paused, 0.95)
+	paused.submit_slash(EBTypes.Dir8.UP, -PI / 2.0)
+	for locked in [EBTypes.CombatPhase.GOD_KING_CHOICE, EBTypes.CombatPhase.PHASE_TRANSITION]:
+		paused.set_block(true)
+		t.expect(paused.phase == locked and not paused.is_blocking and not paused.press_dodge(EBTypes.DodgeSide.LEFT)
+			and not paused.begin_magic_draw() and not paused.activate_super() and not paused.cast_spell(EBTypes.SpellId.FIRE).cast,
+			"Modal phase %s cannot be bypassed with combat input" % locked)
+		paused.choose_god_king_offer(false)
+
+static func _test_damage_order(t: RefCounted) -> void:
+	# The fifth tick is lethal at 5/3s. Schedule a lethal strike either side of it or exactly on it.
+	for offset in [-0.01, 0.0, 0.01]:
+		# After the first tick: 0.55 neutral, stage-three windup (x0.85), then 0.11 to impact.
+		var move := EBEnemyCatalog.make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH,
+			(4.0 / 3.0 - 0.55 - 0.11 + offset) / 0.85, 0.20)
+		var duel := _battle([[move]], {"hp": 1, "magic": 10, "spells": [{"id": EBTypes.SpellId.SHOCK, "level": 1}]}, {"max_hp": 125})
+		duel.cast_spell(EBTypes.SpellId.SHOCK)
+		duel.fast_forward_cutscene(0.5)
+		duel.step(EBCombatEngine.DOT_INTERVAL)
+		duel.fast_forward_cutscene(0.5)
+		duel.step(2.0)
+		var won: bool = offset >= 0.0 # Sustained damage resolves first on an exact tie.
+		t.expect(duel.phase == (EBTypes.CombatPhase.VICTORY if won else EBTypes.CombatPhase.DEFEAT)
+			and is_equal_approx(duel.battle_time, 5.0 / 3.0 + minf(0.0, offset)) and duel.active_dots.is_empty()
+			and _events(duel, "battle_victory").size() + _events(duel, "battle_defeat").size() == 1,
+			"First lethal event stops simulation, strike offset=%s" % offset)
+
+	var both := _battle([], {"attack": 1, "element": EBTypes.Element.SHOCK, "element_power": 300,
+		"super_charge": 100.0, "magic": 1, "spells": [{"id": EBTypes.SpellId.POISON, "level": 1}]},
+		{"max_hp": 34, "has_three_phases": true})
+	both.activate_super()
+	both.submit_slash(EBTypes.Dir8.LEFT, PI)
+	both.cast_spell(EBTypes.SpellId.POISON)
+	both.step(1.0)
+	t.expect(both.phase == EBTypes.CombatPhase.VICTORY and _events(both, "god_king_offer").is_empty()
+		and both.stats.damage_dealt == 34, "Simultaneous ticks resolve death before stage prompts")
+
+	var stages := _battle([], {"attack": 999, "element": EBTypes.Element.NONE, "magic": 1, "super_charge": 100.0},
+		{"max_hp": 3000, "resistances": [EBTypes.Element.FIRE]})
+	stages.activate_super()
+	stages.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	t.expect(stages.enemy_stage == 1, "2001/3000 HP is still above two thirds")
+	stages.submit_slash(EBTypes.Dir8.LEFT, PI)
+	stages.step(1.45)
+	stages.cast_spell(EBTypes.SpellId.FIRE)
+	t.expect(stages.enemy_hp == 1001 and stages.enemy_stage == 2 and stages.break_kind == EBTypes.BreakKind.NONE,
+		"1001/3000 HP is still above one third and transition cancelled the old break")
+
+static func _test_rewards(t: RefCounted, move: Dictionary) -> void:
+	var eng := _battle([[move]], {"shield": 2, "super_charge": 100.0, "magic": 100}, {"max_hp": 1200})
+	eng.set_block(true)
+	_tick(eng, 1.65)
+	eng.activate_super()
+	for dir in [EBTypes.Dir8.RIGHT, EBTypes.Dir8.LEFT, EBTypes.Dir8.RIGHT]:
+		eng.submit_slash(dir, EBTypes.dir_to_angle(dir))
+	var kill := eng.cast_spell(EBTypes.SpellId.FIRE)
+	var victories := _events(eng, "battle_victory")
+	eng.step(60.0)
+	t.expect(kill.get("damage") == 880 and eng.stats.damage_dealt == 1200 and eng.stats.combos == 1,
+		"No overkill in spell feedback or damage totals")
+	var rewards := eng.compute_battle_rewards()
+	t.expect(victories.size() == 1 and victories[0].rewards == rewards and rewards.no_damage
+		and rewards.shield_bonus_xp == 60 and rewards.speed_bonus_xp == 180 and rewards.magic_bonus_xp == 80
+		and rewards.combo_bonus_xp == 120 and rewards.bonus_xp_total == 440, "Victory snapshot includes final spell, shield, speed and combo bonuses")
+	var clock := _battle([])
+	_tick(clock, 45.0, 0.1)
+	t.expect(clock.compute_battle_rewards().speed_bonus_xp == 180, "45s speed bonus is inclusive")
+	_tick(clock, 30.0, 0.1)
+	t.expect(clock.compute_battle_rewards().speed_bonus_xp == 100, "75s speed bonus is inclusive")
+	clock.step(0.0001)
+	t.expect(clock.compute_battle_rewards().speed_bonus_xp == 30, "After 75s the slowest bonus applies")
 
 static func run(t: RefCounted) -> void:
 	# 1. Blocked (0%) in neutral, Scratch (20% physical only, no elemental) during windup
@@ -196,4 +378,9 @@ static func run(t: RefCounted) -> void:
 	eng_p.submit_slash(EBTypes.Dir8.LEFT, PI) # 800 -> 400 (33.33%) -> triggers Stage 3 fury_roar cutscene!
 	t.expect(eng_p.phase == EBTypes.CombatPhase.PHASE_TRANSITION and eng_p.enemy_stage == 3 and eng_p.active_cutscene_style == "fury_roar", "Giant enemy triggers 1/3 HP fury_roar cutscene")
 
-	print("PASS: TestCombatEngine (4 hit states, parry/dodge/block, clash/stab, super, 10-tick DoT, 2/3 & 1/3 HP cutscenes, God King 3-phase, Zero Mech -> Archarin, restart)")
+	_test_timing(t, slash_move)
+	_test_interrupts(t, slash_move, clash_move)
+	_test_damage_order(t)
+	_test_rewards(t, slash_move)
+	_test_spell_scaling(t)
+	print("PASS: TestCombatEngine (combat, frame timing, interrupts, damage ordering and rewards)")

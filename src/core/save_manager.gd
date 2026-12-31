@@ -11,11 +11,15 @@ func _init(custom_dir: String = "") -> void:
 		save_dir = custom_dir
 
 func slot_path(slot_index: int) -> String:
-	return "%s/slot_%d.json" % [save_dir, clampi(slot_index, 0, MAX_SLOTS - 1)]
+	# Never redirect an invalid request to a different character.
+	if slot_index < 0 or slot_index >= MAX_SLOTS:
+		return ""
+	return "%s/slot_%d.json" % [save_dir, slot_index]
 
 func save_slot(slot_index: int, prog: EBProgression) -> bool:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(save_dir))
 	var path: String = slot_path(slot_index)
+	if path.is_empty() or DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(save_dir)) != OK:
+		return false
 	var tmp: String = path + ".tmp"
 	var f: FileAccess = FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
@@ -30,7 +34,7 @@ func save_slot(slot_index: int, prog: EBProgression) -> bool:
 func load_slot(slot_index: int) -> EBProgression:
 	var prog: EBProgression = EBProgression.new()
 	var path: String = slot_path(slot_index)
-	if not FileAccess.file_exists(path):
+	if path.is_empty() or not FileAccess.file_exists(path):
 		return prog
 	var f: FileAccess = FileAccess.open(path, FileAccess.READ)
 	if f == null:
@@ -42,10 +46,13 @@ func load_slot(slot_index: int) -> EBProgression:
 	return prog
 
 func has_slot(slot_index: int) -> bool:
-	return FileAccess.file_exists(slot_path(slot_index))
+	var path := slot_path(slot_index)
+	return not path.is_empty() and FileAccess.file_exists(path)
 
 func delete_slot(slot_index: int) -> bool:
 	var path: String = slot_path(slot_index)
+	if path.is_empty():
+		return false
 	if not FileAccess.file_exists(path):
 		return true
 	return DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK

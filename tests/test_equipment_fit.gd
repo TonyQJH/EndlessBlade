@@ -4,7 +4,8 @@ extends RefCounted
 ## below are relative to the *visible* weapon or hand in the instantiated rig.
 const POSES := ["idle", "walk", "run", "block", "block_hit", "parry", "dodge_l",
 	"dodge_r", "hit_react", "staggered", "clash", "stepback", "phase_retreat",
-	"phase_roar", "phase_kneel", "super_cast", "jump_finisher", "exec_stab", "death"]
+	"phase_roar", "phase_kneel", "super_cast", "jump_finisher", "exec_stab", "death",
+	"bash", "kick", "thrust", "smash", "charge"]
 
 static func run(t: RefCounted, stage: Node) -> bool:
 	var failures: int = t.failed
@@ -15,6 +16,9 @@ static func run(t: RefCounted, stage: Node) -> bool:
 	var rig := EBSkinnedRig.new()
 	rig.apply_player_loadout(EBItemCatalog.starter_loadout())
 	stage.add_child(rig)
+	_check_player_cuts(t, rig, stage)
+	_check_melee_spacing(t, rig, stage)
+	_check_clash(t, rig, stage)
 	for id: String in EBAssetRegistry.WEAPONS:
 		rig._mount_weapon(id)
 		var inst := rig._weapon_holder_r.get_child(0) as Node3D
@@ -46,6 +50,7 @@ static func run(t: RefCounted, stage: Node) -> bool:
 			for key: String in EBAssetRegistry.WEAPONS:
 				rig._mount_weapon(key)
 				_check_contact(t, rig, item.mesh_key + " / " + key, rig._weapon_holder_r, rig.socket_weapon_r)
+	var helmets := {}
 	for item in EBItemCatalog.items_by_slot(EBTypes.EquipSlot.HELM):
 		rig.apply_player_loadout({EBTypes.EquipSlot.HELM: item.id})
 		var inst := rig._helm_holder.get_child(0) as Node3D
@@ -53,6 +58,11 @@ static func run(t: RefCounted, stage: Node) -> bool:
 		var height := (_relative(mi, rig.socket_helmet) * mi.get_aabb()).size.y
 		t.expect(rig._helm_holder.get_child_count() == 1 and height > 0.23 and height < 0.46,
 			"%s: helmet is head-sized (%.3f m)" % [item.id, height])
+		var crest := inst.get_node_or_null("HelmCrest") as MeshInstance3D
+		var shape := "%s/%s" % [item.mesh_key, item.crest]
+		var mounted := crest != null and crest.mesh != null and crest.get_aabb().has_volume()
+		t.expect(not helmets.has(shape) and mounted == (item.crest != ""), item.id + ": distinct shell/ornament with visible geometry")
+		helmets[shape] = true
 	rig.free()
 
 	var seen := {}
@@ -67,6 +77,7 @@ static func run(t: RefCounted, stage: Node) -> bool:
 			actor._shield_key == style.shield and actor._helm_key == style.get("helmet", ""),
 			id + ": no silent fallback or duplicate default equipment")
 		_check_rig(t, actor, id, seen)
+		_check_enemy_attacks(t, actor, id)
 		if id == "iron_warden":
 			# Stress every shield with the widest pair of hands.
 			for key: String in EBAssetRegistry.SHIELDS:
@@ -78,6 +89,211 @@ static func run(t: RefCounted, stage: Node) -> bool:
 		print("PASS: Equipment geometry (%d skins, %d player bodies x %d weapons, %d enemy loadouts, %d pose/direction cases each)" % [
 			seen.size(), bodies.size(), EBAssetRegistry.WEAPONS.size(), ids.size(), POSES.size() + 16])
 	return true
+
+static func _advance(rig: EBSkinnedRig, seconds: float) -> void:
+	while seconds > 0.000001:
+		var dt := minf(seconds, 1.0 / 60.0)
+		rig._process(dt)
+		seconds -= dt
+
+static func _check_player_cuts(t: RefCounted, rig: EBSkinnedRig, stage: Node) -> void:
+	# Use the actual shoulder camera, off the world axes. A correct local
+	# direction alone would not detect a mirrored or foreshortened stroke.
+	var director := EBCameraDirector.new()
+	stage.add_child(director)
+	var away := Vector3(0.6, 0, 0.8)
+	rig.position = away * EBCameraDirector.DUEL_DISTANCE
+	rig.rotation.y = atan2(-away.x, -away.z)
+	director.attach_player(rig)
+	var camera := director.camera
+	var view := camera.get_viewport().get_visible_rect()
+	for pose: String in ["swing", "jump_finisher"]:
+		var duration := 0.28 if pose == "swing" else 0.46
+		rig.duel_opponent_height = 2.0 if pose == "swing" else 3.45
+		director.enter_duel(rig.position, Vector3.ZERO, rig.duel_opponent_height)
+		director._process(0.25)
+		for dir in range(EBTypes.Dir8.RIGHT, EBTypes.Dir8.UP_RIGHT + 1):
+			rig.play_pose("idle")
+			rig._process(0.30)
+			var planted := rig._bone_local_xform("RightFoot").origin
+			rig.play_pose(pose, duration, dir)
+			_advance(rig, duration * 0.24)
+			var start := camera.unproject_position(rig.blade_tip.global_position)
+			var hand := camera.unproject_position(rig.socket_weapon_r.global_position)
+			_advance(rig, duration * 0.50)
+			var path := camera.unproject_position(rig.blade_tip.global_position) - start
+			var grip_path := camera.unproject_position(rig.socket_weapon_r.global_position) - hand
+			t.expect(EBTypes.angle_to_dir8(path.angle()) == dir and path.length() > 0.18 * view.size.y and
+				view.has_point(start + path * 0.5) and grip_path.dot(path.normalized()) > 0.05 * view.size.y,
+				"%s %d: projected tip %s, hand %s" % [pose, dir, path, grip_path])
+			if pose == "swing":
+				t.expect(planted.distance_to(rig._bone_local_xform("RightFoot").origin) < 0.01,
+					"Ordinary cut keeps the supporting foot planted: %d" % dir)
+	director.free()
+	rig.transform = Transform3D.IDENTITY
+	rig.duel_opponent_height = 0.0
+	rig.play_pose("idle")
+	rig._process(0.30)
+
+static func _check_melee_spacing(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void:
+	# Test reach separately from grip. A perfect hand attachment can still
+	# leave a short blade a metre short of the other fighter.
+	for id in ["iron_guard", "assassin", "horned_guardian", "iron_golem", "iron_warden"]:
+		var foe := EBSkinnedRig.new()
+		foe.apply_enemy_style(EBEnemyCatalog.build_enemy(id))
+		stage.add_child(foe)
+		hero.duel_opponent_height = foe.rig_height
+		foe.duel_opponent_height = hero.rig_height
+		hero.apply_player_loadout(EBItemCatalog.starter_loadout())
+		foe.duel_spacing = EBCameraDirector.measure_spacing(hero, foe)
+		var kind: int = {"iron_guard": EBTypes.AttackKind.BASH, "iron_warden": EBTypes.AttackKind.BASH, "assassin": EBTypes.AttackKind.KICK,
+			"horned_guardian": EBTypes.AttackKind.THRUST, "iron_golem": EBTypes.AttackKind.TITAN_SMASH}[id]
+		_windup(foe, kind)
+		_impact(foe, EBSkinnedRig.ATTACK_POSES[kind], 0.24)
+		var point := foe.blade_tip.global_position
+		if id == "assassin":
+			point = foe._bone_local_xform("LeftFoot").origin
+		elif kind == EBTypes.AttackKind.BASH:
+			point = foe.socket_shield_l.position
+		var gap := foe.duel_spacing - point.z
+		# This is the boot/handle bone, not the outer plate or toe.
+		t.expect(gap <= 0.52 and gap >= -0.30 and absf(point.x) < 0.60,
+			"%s impact reaches the guard plane: gap %.2f, point %s" % [id, gap, point])
+		if id in ["iron_guard", "iron_golem"]:
+			for weapon in EBAssetRegistry.WEAPONS:
+				hero._mount_weapon(weapon)
+				hero.duel_spacing = EBCameraDirector.measure_spacing(hero, foe)
+				hero.play_pose("idle")
+				hero._process(0.3)
+				hero.play_pose("swing", 0.28, EBTypes.Dir8.RIGHT)
+				var closest := INF
+				for frame in 13:
+					hero._process(1.0 / 60.0)
+					if frame < 5:
+						continue
+					var tip := hero.blade_tip.global_position
+					var hand := hero.socket_weapon_r.global_position
+					var contact := Geometry2D.get_closest_point_to_segment(Vector2(0, hero.duel_spacing),
+						Vector2(hand.x, hand.z), Vector2(tip.x, tip.z))
+					closest = minf(closest, contact.distance_to(Vector2(0, hero.duel_spacing)))
+				t.expect(closest <= foe.rig_height * 0.21,
+					"%s vs %s: horizontal blade sweep approaches torso axis to %.2f m" % [weapon, id, closest])
+		foe.free()
+	hero.duel_opponent_height = 0.0
+	hero.duel_spacing = 0.0
+	hero.play_pose("idle")
+	hero._process(0.30)
+
+static func _bind_start(rig: EBSkinnedRig) -> Vector3:
+	# Spears bind on the wooden haft between the palm and metal tip.
+	if rig.blade_base.position.y > 0.65:
+		return rig.socket_weapon_r.global_position
+	return rig.blade_base.global_position
+
+static func _bind_end(rig: EBSkinnedRig) -> Vector3:
+	# A scythe binds on the actual haft up to its heel, not an imaginary
+	# diagonal from the grip to the crescent's far tip.
+	return rig.blade_base.global_position if rig._weapon_key == "scythe" else rig.blade_tip.global_position
+
+static func _check_clash(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void:
+	for id in ["iron_guard", "assassin", "horned_guardian", "skeleton_knight", "inferno_paladin", "iron_warden", "the_dark_knight", "the_god_king"]:
+		var foe := EBSkinnedRig.new()
+		foe.apply_enemy_style(EBEnemyCatalog.build_enemy(id))
+		stage.add_child(foe)
+		for weapon in ["wpn_oathborn", "wpn_ember", "wpn_broad_mace", "wpn_winged_lance", "wpn_poison_scythe"]:
+			var items := EBItemCatalog.starter_loadout()
+			items[EBTypes.EquipSlot.WEAPON] = weapon
+			hero.apply_player_loadout(items)
+			var gap := EBCameraDirector.measure_spacing(hero, foe)
+			hero.position.z = gap
+			hero.rotation.y = PI
+			hero.duel_opponent_height = foe.rig_height
+			foe.duel_opponent_height = hero.rig_height
+			for actor: EBSkinnedRig in [hero, foe]:
+				actor.duel_spacing = gap
+				actor.play_pose("idle")
+				actor._process(0.30)
+				actor.play_pose("clash", EBCombatEngine.CLASH_DURATION)
+			var worst := 0.0
+			for i in 45:
+				hero._process(1.0 / 60.0)
+				foe._process(1.0 / 60.0)
+				if i >= 15:
+					var contact := Geometry3D.get_closest_points_between_segments(
+						_bind_start(hero), _bind_end(hero), _bind_start(foe), _bind_end(foe))
+					worst = maxf(worst, contact[0].distance_to(contact[1]))
+			t.expect(worst < 0.025, "%s / %s: settled clash centre lines separated by %.3f m" % [id, weapon, worst])
+		foe.free()
+	hero.transform = Transform3D.IDENTITY
+	hero.duel_spacing = 0.0
+	hero.duel_opponent_height = 0.0
+	hero.play_pose("idle")
+	hero._process(0.30)
+
+static func _windup(rig: EBSkinnedRig, kind: int, dir := EBTypes.Dir8.DOWN) -> void:
+	rig.incoming_kind = kind
+	rig.play_pose("stepback" if kind == EBTypes.AttackKind.STEPBACK_CHARGE else "windup", 0.45, dir)
+	_advance(rig, 0.45)
+
+static func _impact(rig: EBSkinnedRig, pose: String, active: float, dir := EBTypes.Dir8.DOWN) -> void:
+	rig.play_pose(pose, active + 0.15, dir)
+	_advance(rig, active * 0.55)
+
+static func _check_enemy_attacks(t: RefCounted, rig: EBSkinnedRig, id: String) -> void:
+	var height := rig.rig_height
+	if id == "iron_guard":
+		for dir in range(EBTypes.Dir8.RIGHT, EBTypes.Dir8.UP_RIGHT + 1):
+			_windup(rig, EBTypes.AttackKind.SLASH, dir)
+			var loaded := rig.blade_tip.global_position
+			_impact(rig, "swing", 0.22, dir)
+			var path := rig.blade_tip.global_position - loaded
+			var swipe := Vector2(path.x, -path.y)
+			t.expect(EBTypes.angle_to_dir8(swipe.angle()) == dir and swipe.length() > 0.4 * height,
+				"Enemy slash %d: windup to contact %s" % [dir, swipe])
+		_windup(rig, EBTypes.AttackKind.BASH)
+		var shield := rig.socket_shield_l
+		var drawn := shield.position.z
+		_impact(rig, "bash", 0.24)
+		t.expect(shield.position.z > drawn + 0.3 and shield.position.z > rig.socket_weapon_r.position.z + 0.3 and
+			shield.basis.z.z > 0.95, "Bash drives the shield face ahead of the sword")
+	if id == "assassin":
+		_windup(rig, EBTypes.AttackKind.BASH)
+		var elbow := rig._bone_local_xform("LeftForeArm").origin
+		_impact(rig, "bash", 0.22)
+		var strike := rig._bone_local_xform("LeftForeArm").origin
+		t.expect(strike.z > elbow.z + 0.25 and strike.z > rig.socket_shield_l.position.z, "Unshielded bash leads with elbow")
+		var planted := rig._bone_local_xform("RightFoot").origin
+		_windup(rig, EBTypes.AttackKind.KICK)
+		var tucked := rig._bone_local_xform("LeftFoot").origin
+		_impact(rig, "kick", 0.22)
+		var foot := rig._bone_local_xform("LeftFoot").origin
+		t.expect(tucked.y > planted.y + 0.12 * height and foot.y > planted.y + 0.28 * height and
+			foot.z > tucked.z + 0.22 * height and planted.distance_to(rig._bone_local_xform("RightFoot").origin) < 0.01,
+			"Kick chambers, extends and keeps support: %s -> %s" % [tucked, foot])
+	if rig.archetype == EBTypes.EnemyArchetype.POLEARM and not rig._has_shield:
+		_windup(rig, EBTypes.AttackKind.THRUST)
+		var drawn := rig.blade_tip.global_position
+		_impact(rig, "thrust", 0.20)
+		var grip := rig.socket_weapon_r.to_local(rig.socket_shield_l.global_position)
+		var advance := rig.blade_tip.global_position.z - drawn.z
+		t.expect(advance > 0.20 and rig.socket_weapon_r.basis.y.z > 0.94 and Vector2(grip.x, grip.z).length() < 0.004 and
+			absf(grip.y - 0.174 * rig._weapon_length) < 0.004, "%s thrust: advance %.3f, second palm %s" % [id, advance, grip])
+	if id == "stone_titan":
+		for dir in [EBTypes.Dir8.RIGHT, EBTypes.Dir8.LEFT, EBTypes.Dir8.DOWN]:
+			_windup(rig, EBTypes.AttackKind.TITAN_SMASH, dir)
+			var raised := rig.blade_tip.global_position
+			_impact(rig, "smash", 0.26 if dir == EBTypes.Dir8.DOWN else 0.24, dir)
+			var strike := (rig.blade_tip.global_position - raised) / height
+			var lateral := strike.x if dir == EBTypes.Dir8.RIGHT else -strike.x
+			t.expect(strike.y < -0.3 and (lateral > 0.4 if dir != EBTypes.Dir8.DOWN else absf(lateral) < 0.15),
+				"Smash %d: falls with direction %s" % [dir, strike])
+	if id == "zero_mech":
+		_windup(rig, EBTypes.AttackKind.STEPBACK_CHARGE)
+		var back := rig._bone_local_xform("RightFoot").origin.z
+		_impact(rig, "charge", 0.26)
+		var front := rig._bone_local_xform("RightFoot").origin.z
+		t.expect(back < -0.8 and front - back > 1.4 and rig._bone_local_xform("Head").origin.z > front + 0.3,
+			"Charge drives the entire body from the retreat: %.2f -> %.2f" % [back, front])
 
 static func _relative(n: Node, root: Node) -> Transform3D:
 	var xf := Transform3D.IDENTITY
@@ -196,7 +412,7 @@ static func _check_rig(t: RefCounted, rig: EBSkinnedRig, id: String, seen: Dicti
 				posed.basis.y.normalized().dot(rest.basis.y.normalized()) > 0.999, id + ": planted " + foot)
 		# Recovering from a thrust used to reverse the entire fist in one frame.
 		var worst_turn := 0.0
-		for pose: String in ["exec_stab", "idle", "windup", "swing", "staggered", "clash", "idle"]:
+		for pose: String in ["exec_stab", "idle", "windup", "swing", "bash", "kick", "thrust", "smash", "charge", "staggered", "clash", "idle"]:
 			rig.play_pose(pose, 0.4)
 			for frame in 22:
 				var last := rig.socket_weapon_r.quaternion

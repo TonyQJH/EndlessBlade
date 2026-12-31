@@ -1,7 +1,7 @@
 class_name EBRuneRecognizer
 extends RefCounted
 
-## Orientation-preserving $1 Unistroke Recognizer for all 8 official Infinity Blade I magic symbols:
+## Orientation-preserving $1 Unistroke Recognizer for the eight spell guides:
 ##   Fire:   O  (circle)
 ##   Ice:    ┐  (horizontal right, then vertical down)
 ##   Shock:  ⚡  (lightning bolt: down-left, right, down-left)
@@ -30,7 +30,7 @@ func _init() -> void:
 func _build_templates() -> void:
 	_templates.clear()
 
-	# 1. FIRE: O (circle CW and CCW from top or bottom)
+	# 1. FIRE: O (both directions; the starting point is aligned at recognition)
 	var circle_cw: PackedVector2Array = PackedVector2Array()
 	var circle_ccw: PackedVector2Array = PackedVector2Array()
 	for i in range(33):
@@ -119,23 +119,27 @@ func guide_stroke(spell_id: int) -> PackedVector2Array:
 ## Recognize a hand-drawn stroke. If allowed_spells is non-empty, only match
 ## spells unlocked by the player's currently equipped ring.
 func recognize(raw_points: PackedVector2Array, allowed_spells: Array[int] = []) -> Dictionary:
-	if raw_points.size() < 4 or _path_length(raw_points) < 36.0:
+	var length := _path_length(raw_points)
+	# Every rune turns a corner or curves. A nearly straight slash is neither.
+	if raw_points.size() < 4 or not is_finite(length) or length < 36.0 or raw_points[0].distance_to(raw_points[-1]) >= length * 0.95:
 		return {"matched": false, "spell": EBTypes.SpellId.NONE, "score": 0.0}
 
 	var candidate: PackedVector2Array = _normalize(raw_points)
+	# Only a circle has no preferred starting angle. Keep all open glyphs upright.
+	var circle := _rotate_by(candidate, -PI * 0.5 - candidate[0].angle())
 	var best_dist: float = INF
 	var best_spell: int = EBTypes.SpellId.NONE
 
+	# Identify the stroke before checking equipment. Otherwise a clear but
+	# unequipped rune can spend the charge on its nearest available neighbour.
 	for tpl in _templates:
 		var spell: int = tpl["spell"]
-		if not allowed_spells.is_empty() and not allowed_spells.has(spell):
-			continue
-		var d: float = _distance_at_best_angle(candidate, tpl["points"])
+		var d: float = _distance_at_best_angle(circle if spell == EBTypes.SpellId.FIRE else candidate, tpl["points"])
 		if d < best_dist:
 			best_dist = d
 			best_spell = spell
 
-	if best_spell == EBTypes.SpellId.NONE:
+	if best_spell == EBTypes.SpellId.NONE or (not allowed_spells.is_empty() and not allowed_spells.has(best_spell)):
 		return {"matched": false, "spell": EBTypes.SpellId.NONE, "score": 0.0}
 
 	var score: float = clampf(1.0 - best_dist / HALF_DIAG, 0.0, 1.0)
@@ -169,7 +173,7 @@ static func _resample(raw: PackedVector2Array, n: int) -> PackedVector2Array:
 	var d_acc: float = 0.0
 	var out: PackedVector2Array = PackedVector2Array([pts[0]])
 	var i: int = 1
-	while i < pts.size():
+	while i < pts.size() and out.size() < n:
 		var seg: float = pts[i - 1].distance_to(pts[i])
 		if d_acc + seg >= interval:
 			var t: float = (interval - d_acc) / maxf(seg, 0.00001)

@@ -1,8 +1,7 @@
 class_name EBGestureDetector
 extends RefCounted
 
-## 8-direction swipe recognizer, coaxial bidirectional parry check (±35 deg),
-## and generalized Infinity Blade I Huge (200%) / Mega (250%) / Ultra (300%) combo tracker.
+## Eight-direction swipe classification, axis-based parry and combo tracking.
 
 const DEFAULT_MIN_SWIPE_PX: float = 48.0
 const PARRY_ANGLE_TOLERANCE_DEG: float = 35.0
@@ -10,7 +9,8 @@ const PARRY_ANGLE_TOLERANCE_DEG: float = 35.0
 static func classify_swipe(start_pos: Vector2, end_pos: Vector2, min_len: float = DEFAULT_MIN_SWIPE_PX) -> Dictionary:
 	var delta: Vector2 = end_pos - start_pos
 	var length: float = delta.length()
-	if length < min_len:
+	# Vector2 is single precision: diagonal swipes can round just below the limit.
+	if not is_finite(length) or length <= 0.0 or (length < min_len and not is_equal_approx(length, min_len)):
 		return {
 			"valid": false,
 			"dir": EBTypes.Dir8.NONE,
@@ -26,11 +26,14 @@ static func classify_swipe(start_pos: Vector2, end_pos: Vector2, min_len: float 
 	}
 
 ## Coaxial bidirectional parry matching: swiping along OR against the blade axis
-## within ±tolerance_deg succeeds (authentic IB1 feel).
+## within ±tolerance_deg succeeds.
 static func is_parry_aligned(swipe_angle: float, attack_angle: float, tolerance_deg: float = PARRY_ANGLE_TOLERANCE_DEG) -> bool:
+	if not is_finite(swipe_angle) or not is_finite(attack_angle):
+		return false
 	var diff: float = absf(wrapf(swipe_angle - attack_angle, -PI, PI))
 	var axial_diff: float = minf(diff, absf(PI - diff))
-	return axial_diff <= deg_to_rad(tolerance_deg)
+	var limit := deg_to_rad(tolerance_deg)
+	return axial_diff <= limit or is_equal_approx(axial_diff, limit)
 
 ## Stateful combo chain detector for a single break window.
 ## Works starting from ANY direction (left, right, up, down, diagonals).
@@ -45,7 +48,7 @@ class ComboTracker:
 	## Push a valid Dir8 slash during a Break window.
 	## Returns {combo: EBTypes.ComboKind, multiplier: float, label: String}.
 	func push_slash(dir: int) -> Dictionary:
-		if dir == EBTypes.Dir8.NONE:
+		if dir < EBTypes.Dir8.RIGHT or dir > EBTypes.Dir8.UP_RIGHT:
 			return {"combo": EBTypes.ComboKind.NONE, "multiplier": 1.0, "label": ""}
 		history.append(dir)
 		if history.size() > 8:

@@ -10,6 +10,8 @@ var _bgm_player: AudioStreamPlayer
 var _bgm_mode: String = ""
 var _next_player := 0
 var _alternate_step := false
+var _music_db := 0.0
+var _effects_db := 0.0
 var muted: bool = false:
 	set(value):
 		muted = value
@@ -112,6 +114,12 @@ func _load_cc0_and_synth() -> void:
 	_streams["super"] = _make_chord(0.52, [220.0, 330.0, 440.0, 660.0])
 	_streams["phase_horn"] = _make_chord(0.70, [110.0, 164.81, 220.0])
 
+func set_levels(music: int, effects: int) -> void:
+	_music_db = linear_to_db(clampf(music / 100.0, 0.0001, 1.0))
+	_effects_db = linear_to_db(clampf(effects / 100.0, 0.0001, 1.0))
+	if _bgm_player:
+		_bgm_player.volume_db = _music_db + (-15.0 if _bgm_mode == "explore" else -12.0)
+
 func play_bgm(mode: String) -> void:
 	if muted or _bgm_mode == mode or not CC0_BGM_PATHS.has(mode):
 		return
@@ -124,7 +132,7 @@ func play_bgm(mode: String) -> void:
 				st = st.duplicate() as AudioStreamMP3
 				(st as AudioStreamMP3).loop = true
 			_bgm_player.stream = st
-			_bgm_player.volume_db = -15.0 if mode == "explore" else -12.0
+			_bgm_player.volume_db = _music_db + (-15.0 if mode == "explore" else -12.0)
 			_bgm_player.play()
 
 func stop_bgm() -> void:
@@ -142,12 +150,12 @@ func play_step() -> void:
 	_alternate_step = not _alternate_step
 
 func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06) -> void:
-	if muted or not _streams.has(sfx_name):
+	if muted or _effects_db <= -79.9 or not _streams.has(sfx_name):
 		return
 	var p: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
 	p.stream = _streams[sfx_name]
-	p.volume_db = volume_db
+	p.volume_db = volume_db + _effects_db
 	p.pitch_scale = 1.0 + randf_range(-pitch_jitter, pitch_jitter)
 	p.play()
 

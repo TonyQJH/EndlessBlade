@@ -4,7 +4,7 @@ extends MeshInstance3D
 ## High-definition 3D glowing sword ribbon trail rendered via ImmediateMesh.
 
 const MAX_SAMPLES: int = 16
-const SAMPLE_LIFE: float = 0.16
+const SAMPLE_LIFE: float = 0.115
 
 var _samples: Array[Dictionary] = [] # [{base: Vector3, tip: Vector3, age: float}]
 var _mesh: ImmediateMesh
@@ -47,13 +47,17 @@ func _process(dt: float) -> void:
 	if _samples.size() < 2:
 		return
 
-	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	for s in _samples:
-		var life_t: float = 1.0 - clampf(float(s["age"]) / SAMPLE_LIFE, 0.0, 1.0)
-		var c_tip := Color(trail_color.r, trail_color.g, trail_color.b, life_t * 0.92)
-		var c_base := Color(trail_color.r, trail_color.g, trail_color.b, life_t * 0.16)
-		_mesh.surface_set_color(c_base)
-		_mesh.surface_add_vertex(s["base"])
-		_mesh.surface_set_color(c_tip)
-		_mesh.surface_add_vertex(s["tip"])
-	_mesh.surface_end()
+	# A narrow hot edge and a soft skirt. Using the full socket-to-tip span
+	# made a giant's hammer draw a solid sheet across both fighters.
+	for width: float in [0.22, 0.035]:
+		_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for s in _samples:
+			var life := 1.0 - clampf(float(s.age) / SAMPLE_LIFE, 0.0, 1.0)
+			var tip: Vector3 = s.tip
+			var edge := tip.direction_to(s.base) * minf(width, 0.40 * tip.distance_to(s.base))
+			var intensity := (0.30 if width > 0.1 else 0.67) * life * life
+			_mesh.surface_set_color(Color(trail_color, 0.0))
+			_mesh.surface_add_vertex(tip + edge * sqrt(life))
+			_mesh.surface_set_color(Color(trail_color, trail_color.a * intensity))
+			_mesh.surface_add_vertex(tip)
+		_mesh.surface_end()

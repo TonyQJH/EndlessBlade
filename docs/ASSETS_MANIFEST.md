@@ -1,8 +1,10 @@
 # EndlessBlade（永劫之刃）— M3.5 资产与适配清单
 
-> **统计口径**：146 件是装备条目数，不是独立模型数。54 件武器、29 面盾、31 顶盔分别复用 21、5、4 种造型；9 件盔甲复用 4 套玩家身体，23 枚戒指采用程序化戒圈与宝石。具体外观与数值见 `src/core/item_catalog.gd`，模型尺寸与敌方装配见 `src/core/asset_registry.gd`。
+> **统计口径**：146 件是装备条目数，不是独立模型数。54 件武器、29 面盾、31 顶盔分别使用 31、9、8 个 GLB；头盔另有 6 种程序化附件。9 件盔甲复用 4 套玩家身体，23 枚戒指采用程序化戒圈与宝石。具体外观与数值见 `src/core/item_catalog.gd`，模型尺寸与敌方装配见 `src/core/asset_registry.gd`。各条目所列角色为档案示例，不代表已经在地图出场。
 >
-> **来源与范围**：第三方资产及 CC0 来源见 [ASSETS_CREDITS.md](../assets/ASSETS_CREDITS.md)。握姿、盾把、动作、夜空和部分音效由本项目生成。未使用商业游戏的提取资产。入库或有战斗档案不代表剧情已开放；安卓帧率和包体需在真机导出后测量。
+> **来源与范围**：模型、音频和纹理的 CC0 来源及界面字体的 OFL 许可见 [ASSETS_CREDITS.md](../assets/ASSETS_CREDITS.md)。握姿、盾把、动作、夜空、火焰及部分音效由本项目生成。未使用商业游戏的提取资产。入库或有战斗档案不代表剧情已开放；安卓帧率和包体需在真机导出后测量。
+
+运行覆盖见 [M3.5 复查](M35_REVIEW.md)。目前地图 10 个固定对手覆盖五类招式；11 套身体中，9 套可在地图或玩家穿戴中看到，翼魔和机甲仅验证装配。两份独立走跑动画是备用文件；现役骨骼由 `EBSkinnedRig` 程序驱动。
 
 ---
 
@@ -21,11 +23,11 @@
 | 9 | `dragonkin_rigged.glb` | **角盔巨兽 Horned Guardian / Blood Sentinel / Kuero**（龙裔兽人双刃/巨刃） | Grab3D `dragonkin-rigged` (CC0, Walk/Run) | 14.7 MB | `[x]` 已入库 |
 | 10 | `robot_mech_rigged.glb` | Zero Mech（深色机体与单独适配的角盔） | Grab3D `robot-rigged` (CC0, Walk/Run) | 12.9 MB | `[x]` 已入库 |
 | 11 | `armored_knight_gold_rigged.glb` | 玩家精金 / 曦光圣甲、圣殿骑士、Sun Champion | Grab3D `armored-knight-rigged` (CC0, Walk/Run) | 13.9 MB | `[x]` 已入库 |
-| 12 | `anim_walk.glb` & `anim_run.glb` | 通用 24 骨 Mixamo 走路/冲刺动捕动作库 | VibeAssets `cy69g7t2a0` / `vb5npv0n6u` (CC0) | 165 KB | `[x]` 已入库 |
+| 12 | `anim_walk.glb` & `anim_run.glb` | 走路/冲刺动作参考，未接入运行时 | VibeAssets `cy69g7t2a0` / `vb5npv0n6u` (CC0) | 165 KB | 备用 |
 
 ---
 
-## 二、武器库（21 款模型，54 个装备条目）
+## 二、武器库（31 款模型，54 个装备条目）
 
 | 序号 | 目标文件 (`assets/models/cc0/weapons/`) | 武器类型 | 来源 & 协议 | 纹理档 | 状态 |
 |---:|---|---|---|---|---|
@@ -40,7 +42,7 @@
 | 9 | `dragon_fossil_blade.glb` | **神王掉落：龙骨巨剑（Dragoor Blade）** | Stuffin3D `dragon-fossil-blade` (CC0) | 512px | `[x]` 已入库 |
 | 10 | `tomb_lord_sword.glb` | **诅咒吸血剑（Enslaver / 毒系 / 吸血死灵剑）** | Stuffin3D `tomb-lord-sword` (CC0) | 512px | `[x]` 已入库 |
 | 11 | `crimson_greatsword.glb` | **暗黑骑士巨剑 / 绯红血焰魔剑（Fire / Blood 系）** | Stuffin3D `crimson-shadow-greatsword` (CC0) | 1K | `[x]` 已入库 |
-| 12 | `void_shadow_greatsword.glb` | **负轮回 `-10` 黑暗神装：Dark Blade / Obsidian / 虚空暗影巨剑** | Stuffin3D `void-shadow-greatsword` (CC0) | 512px | `[x]` 已入库 |
+| 12 | `void_shadow_greatsword.glb` | 日蚀魔剑、暗黑量子光刃 | Stuffin3D `void-shadow-greatsword` (CC0) | 512px | `[x]` 已入库 |
 | 13 | `colossal_rusted_greatsword.glb` | 巨型锈蚀处决大剑（巨型泰坦 / 处决者重剑） | Stuffin3D `colossal-rusted-greatsword` (CC0) | 512px | `[x]` 已入库 |
 | 14 | `halberd.glb` | 经典步兵长柄战戟（`Polearm / Rookbane` 系） | VibeAssets `o0fkqkk0at` (CC0) | 1K | `[x]` 已入库 |
 | 15 | `dark_knight_halberd.glb` | 暗黑哥特重戟（暗黑系长柄精英 / 炼狱圣骑） | Stuffin3D `dark-knight-halberd` (CC0) | 512px | `[x]` 已入库 |
@@ -50,35 +52,53 @@
 | 19 | `flanged_mace.glb` | 翼状钢锤（`Mace / Morning Star` 系） | VibeAssets `9yha5i4god` (CC0) | 1K | `[x]` 已入库 |
 | 20 | `inquisitor_mace.glb` | 审判官钉头锤 | Stuffin3D `inquisitor-mace` (CC0) | 512px | `[x]` 已入库 |
 | 21 | `boss_war_hammer.glb` | 魔像战锤 | Stuffin3D `boss-war-hammer` (CC0) | 512px | `[x]` 已入库 |
+| 22 | `viking_sword_helicoidal.glb` | 铁爪短剑 | Stuffin3D `viking-sword-helicoidal` (CC0) | 512px | `[x]` 已入库 |
+| 23 | `medieval_longsword.glb` | 破晓圣剑、霜王长剑 | Stuffin3D `medieval-longsword` (CC0) | 512px | `[x]` 已入库 |
+| 24 | `exile_sword.glb` | 破灭之刃 | Stuffin3D `exile-sword` (CC0) | 512px | `[x]` 已入库 |
+| 25 | `absolute_shadow_sword.glb` | 暗影魔刃、黑曜古刃 | Stuffin3D `absolute-shadow-sword` (CC0) | 512px | `[x]` 已入库 |
+| 26 | `holy_war_halberd.glb` | 歌利亚巨斧，局部收细握柄 | Stuffin3D `holy-war-halberd` (CC0) | 512px | `[x]` 已入库 |
+| 27 | `cutlass.glb` | 热风太刀、凯尔德鲁焰刀 | Grab3D `cutlass` (CC0) | 512px | `[x]` 已入库 |
+| 28 | `rapier.glb` | 毒蛇之牙、圣光裁决 | Grab3D `rapier` (CC0) | 512px | `[x]` 已入库 |
+| 29 | `trident.glb` | 雷神战戟 | Grab3D `trident` (CC0) | 512px | `[x]` 已入库 |
+| 30 | `war_hammer.glb` | 毁灭重锤 | Grab3D `war-hammer` (CC0) | 512px | `[x]` 已入库 |
+| 31 | `scythe.glb` | 剧毒镰刃、虚空死镰，独立刃根和镰尖 | Grab3D `scythe` (CC0) | 512px | `[x]` 已入库 |
 
 ---
 
-## 三、盾牌库（5 款模型，29 个装备条目）
+## 三、盾牌库（9 款模型，29 个装备条目）
 
 | 序号 | 目标文件 (`assets/models/cc0/weapons/`) | 盾牌类型 | 来源 & 协议 | 纹理档 | 状态 |
 |---:|---|---|---|---|---|
-| 1 | `knight_shield.glb` | 初始圆木铁箍盾 / 卫兵彩绘圆盾（Tier 1 盾牌） | Stuffin3D `knight-shield` (CC0) | 512px | `[x]` 已入库 |
+| 1 | `knight_shield.glb` | 城门守卫彩绘圆盾、抗火圆盾 | Stuffin3D `knight-shield` (CC0) | 512px | `[x]` 已入库 |
 | 2 | `viking_round_shield.glb` | 铁箍维京战盾 / 蛮族厚重圆盾（Tier 2 圆盾） | Stuffin3D `viking-round-shield` (CC0) | 512px | `[x]` 已入库 |
 | 3 | `heraldic_shield.glb` | 纹章鸢盾 / 骑士精钢徽章盾（Tier 3–4 骑士盾） | Stuffin3D `heraldic-shield` (CC0) | 512px | `[x]` 已入库 |
-| 4 | `medieval_kite_shield.glb` | 高大圣骑士风筝大盾 / 黄金圣光盾（Paladin / Helio / Dragoor Bone 基底） | Stuffin3D `medieval-shield-kite` (CC0) | HD/1K | `[x]` 已入库 |
+| 4 | `medieval_kite_shield.glb` | 精钢风筝盾、圣骑荣光盾、龙骨御魔盾 | Stuffin3D `medieval-shield-kite` (CC0) | HD/1K | `[x]` 已入库 |
 | 5 | `black_knight_shield.glb` | **暗黑黑骑士铆钉重盾 / Dark Shield / 皇室金饰重盾** | Stuffin3D `fallen-black-knight-shield` (CC0) | 1K | `[x]` 已入库 |
+| 6 | `round_wood_iron_bound_shield.glb` | 初装旧木圆盾、格鲁曼之盾 | Stuffin3D `round-wood-iron-bound-shield` (CC0) | 512px | `[x]` 已入库 |
+| 7 | `buckler.glb` | 青铜圆盾、白骨武士，按凸面曲率装配 | Grab3D `buckler` (CC0) | 512px | `[x]` 已入库 |
+| 8 | `kite_shield.glb` | 星纹鸢盾，抗冰、光抗、曦光、风暴 | Grab3D `kite-shield` (CC0) | 512px | `[x]` 已入库 |
+| 9 | `tower_shield.glb` | 长方塔盾、升降厅重盾守卫 | Grab3D `tower-shield` (CC0) | 512px | `[x]` 已入库 |
 
 ---
 
-## 四、头盔库（4 款造型，31 个装备条目）
+## 四、头盔库（8 款模型，31 个装备条目）
 
-> 头盔跟随 `Head` 骨骼。角盔的源文件包含整套铠甲；导入时仅提取角冠，再装到锤纹盔壳上。换盔时同步收起原模型自带的头部和羽饰。
+> 头盔跟随 `Head` 骨骼。龙盔源文件包含整套铠甲；导入时仅提取角冠，再装到锤纹盔壳上。北境角帽套在闭合桶盔上。换盔时同步收起原模型自带的头部和羽饰。`helm_crest.gd` 生成冠齿、日芒、脊梳、双翼、后掠鳍和晶簇；按 `mesh_key` 与 `crest` 组合得到 31 种配置。单品、试装、实战和图集走同一装配函数。
 
 | 序号 | 目标文件 (`assets/models/cc0/helmets/`) | 头盔类型 | 来源 & 协议 | 纹理档 | 状态 |
 |---:|---|---|---|---|---|
 | 1 | `knight_great_helm.glb` | 十字军桶盔 / 铁卫重盔（Tier 1–2） | Stuffin3D `knight-great-helm` (CC0) | 512px | `[x]` 已入库 |
 | 2 | `dwarven_hammered_helm.glb` | 锻铁重甲锤纹盔 / 矮人战盔（Tier 2–3） | Stuffin3D `dwarven-helmet-hammered` (CC0) | 512px | `[x]` 已入库 |
 | 3 | `great_helm_brown_silver.glb` | 铜银脊冠骑士大盔 / 圣殿骑士盔（Tier 3–4） | Stuffin3D `great-helm-brown-silver` (CC0) | HD/1K | `[x]` 已入库 |
-| 4 | `warlord_draconic_helm.glb` | **巨龙角冠战神盔（Helio 太阳王盔 / Dark Fusion / 龙骨神盔）** | Stuffin3D `warlord-draconic-helm` (CC0) | 512px | `[x]` 已入库 |
+| 4 | `warlord_draconic_helm.glb` | 绯红角盔、血主龙盔、古龙战王盔 | Stuffin3D `warlord-draconic-helm` (CC0) | 512px | `[x]` 已入库 |
+| 5 | `great_helm.glb` | 平顶桶盔、曦光王盔 | Grab3D `great-helm` (CC0) | 512px | `[x]` 已入库 |
+| 6 | `knight_helmet.glb` | 羽冠、铜脊战盔 | Grab3D `knight-helmet` (CC0) | 512px | `[x]` 已入库 |
+| 7 | `knight_visored_helmet.glb` | 带护颈的侦查面甲、典狱重盔 | Stuffin3D `knight-visored-helmet` (CC0) | 512px | `[x]` 已入库 |
+| 8 | `viking_helmet.glb` | 狂战角盔、奥丁智慧盔 | Grab3D `viking-helmet` (CC0) | 512px | `[x]` 已入库 |
 
 ---
 
-## 五、城堡地标与交互道具（10 款模型，入口古树另由程序生成）
+## 五、城堡地标与交互道具（14 款模型，另有程序化布景）
 
 | 序号 | 目标文件 (`assets/models/cc0/props/`) | 地标与道具 | 来源 & 协议 | 纹理档 | 状态 |
 |---:|---|---|---|---|---|
@@ -92,6 +112,10 @@
 | 8 | `knight_banner_lion.glb` | **城堡墙壁垂挂雄狮战旗**（庭院/王座厅） | Stuffin3D `knight-banner-lion` (CC0) | 512px | `[x]` 已入库 |
 | 9 | `wall_torch.glb` | **锻铁壁挂火把架**（全城堡火把实模！） | VibeAssets `dpu20123ja` (CC0) | 512px | `[x]` 已入库 |
 | 10 | `medieval_weapon_rack.glb` | **卫兵室与大厅兵器架**（城堡氛围陈设） | Stuffin3D `medieval-weapon-rack` (CC0) | 512px | `[x]` 已入库 |
+| 11 | `gothic_stained_window.glb` | 入口城门两侧彩窗 | Stuffin3D `gothic-stained-window` (CC0) | 512px | `[x]` 已入库 |
+| 12 | `magic_lantern.glb` | 地牢悬灯 | Stuffin3D `magic-lantern` (CC0) | 512px | `[x]` 已入库 |
+| 13 | `prison_cage.glb` | 地牢吊笼与程序化吊链 | Grab3D `prison-cage` (CC0) | 复用锻铁材质 | `[x]` 已入库 |
+| 14 | `fantasy_griffin.glb` | 长桥墙外狮鹫雕像 | Stuffin3D `fantasy-griffin` (CC0) | 512px | `[x]` 已入库 |
 
 ---
 
@@ -126,11 +150,13 @@
 
 ## 八、角色、装备与战斗界面
 
-- 探索时打开角色装备、属性加点、铁匠铺、图鉴和设置与存档。角色预览支持拖动旋转；铁匠铺单品自动旋转，提供仅购买、购买并装备及属性对比。模型装配共用 `src/characters/gear_fit.gd`；只检视盔甲时使用垂手姿势和原始手指，不装配武器或盾。
+- 探索时打开角色装备、属性加点、铁匠铺、图鉴和设置与存档。背包与商店共用一套检视台，单品和角色均可拖动。试装在独立骨架上操作，用 `preview_stats()` 计算整套数值，包括抗性覆盖和法术升降。只检视盔甲时使用垂手姿势和原始手指，不装配武器或盾。戒指按法术数量、类型和等级生成镶座和切面宝石。
+- `assets/ui/armory.webp` 为 2048×1280 透明图集，每格 128×128，`armory.tres` 保存 146 个物品 ID。来自游戏自己的 3D 检视台，列表没有逐行运行 3D 视口。`assets/ui/citadel-sc.ttf` 为 Noto Sans SC 的静态子集，字体许可在 `assets/ui/OFL.txt` 和字体元数据内。
 - 开战后暂停仅保留继续、重开、撤退、声音与视角反转。交易与角色指令还会在 `src/main.gd` 校验当前状态。战斗 HUD 的左右闪避、盾防、必杀、魔法、暂停、侦查、快进、突刺、拼刀及交互环由 `src/ui/ib_icons.gd` 绘制。
 - `src/ui/effect_glyph.gd` 绘制 8 个元素图标、8 个符文、6 个副词条标记。手绘提示直接使用识别器的笔迹模板，白点为起笔位置。侦查面板以战斗相克与抗性规则计算弱点。
+- `src/combat/hit_vfx.gd` 使用一个 `MultiMesh` 承载火星和法术，最多同时 10 次爆发、200 个几何片。`src/world/torch_flame.gdshader` 的火焰附着在火把焰口，`src/ui/armory_stage.gdshader` 使用现有石墙贴图生成检视台背景。
 
-## 九、握姿导入与复查
+## 九、导入与复查
 
 角色没有独立指骨。`tools/import/grip_pose.gd` 根据每套手部的绑定姿势卷曲手指、校正权重并保存手掌局部坐标。`tools/import/fit_gear.gd` 处理过粗的柄、交叉双枪及角冠。源 GLB 保持不变，提交时须同时保留 `.glb.import` 与导入脚本。修改导入脚本后，在 Godot 的文件系统中选中关联 GLB 并执行「重新导入」，仅重跑游戏不会更新旧缓存。
 
@@ -140,9 +166,36 @@
 godot --headless --path . --import
 godot --headless --path . --script res://tests/run_tests.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_integration.gd
-godot --path . --audio-driver Dummy --resolution 800x800 --fixed-fps 60 --script res://tests/render_grips.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_framing.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_castle_routes.gd
+godot --headless --path . --script res://tests/test_hit_vfx.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_play_loop.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_stat_allocation.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_field_run.gd
 ```
 
-最后一条需要图形设备，默认写到 `user://grip_audit/`，可在命令后加 `-- /绝对路径`。`hands.png` 是角色正面、掌面、侧面、副手、蓄力和挥击；`weapons.png` 是 21 款武器；`shields.png` 比较普通手和巨手持盾的正反面；`helmets.png` 展示 4 套身体 × 4 种头盔的正背面。
+以下命令需要图形设备，不使用真实存档：
+
+```sh
+godot --path . --audio-driver Dummy --resolution 800x800 --fixed-fps 60 --script res://tests/render_grips.gd
+godot --path . --audio-driver Dummy --resolution 1920x1080 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-m35
+godot --path . --audio-driver Dummy --resolution 1280x720 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-rooms rooms
+```
+
+`render_grips.gd` 默认写到 `user://grip_audit/`，可在命令后加 `-- /绝对路径`。`hands.png` 是角色正面、掌面、侧面、副手、蓄力和挥击；`weapons.png` 是 31 款武器；`shields.png` 比较普通手和巨手持盾的正反面；`helmets.png` 展示 4 套身体 × 8 种头盔基型的正背面。
+
+`render_m35.gd` 默认采样菜单、属性暂分、六类进攻、拼刀、突刺、法术、处决和战后结算。输出路径之后加 `ui` 只复查菜单，加 `rooms` 采样十处战点的对峙、转场、终结，`duels` 只取对峙。可改用 `--resolution 2340x1080` 或 `1024x768`。固定时间步用于复现动作，不是测帧率。
 
 几何测试检查三角形截面、指尖包围、握点随动、长柄副手偏移和盾把两端入板深度。它检验的是指定模型和采样动作，不是任意动画帧全身无相交的保证。
+
+### 重新生成派生资源
+
+本轮新增的 18 件装备已在仓库中，无需重新下载。如需从[授权与下载清单](../assets/ASSETS_CREDITS.md#additional-m35-assets-included-in-the-totals-above)重建，把对应源文件按原始 slug 命名放进独立目录，运行 `python3 tools/import/prepare_gear.py /源文件目录`（需 Pillow），再导入 Godot。脚本只接受内嵌贴图，将大图缩到 512px、旧化清洁表面并移除部分展示底座与冲突握把。若上游网格改变，须复核切面和部件范围。四件环境 GLB 不经过这个脚本。
+
+物品 ID、网格、配色或检视台光照变动后重烘图集；增加文案字符后重新子集化字体。字体命令需要 `gh` 和 Python `fonttools`（本次用 4.60.2），只在重新生成时联网，游戏不依赖这些工具。保留生成结果、许可及 `.import` 文件。
+
+```sh
+godot --path . --audio-driver Dummy --resolution 768x576 --fixed-fps 60 --script res://tools/render_gear_thumbnails.gd
+gh api -H 'Accept: application/vnd.github.raw+json' repos/google/fonts/git/blobs/fb0637bafbcd804fe32152370a1225990745b4bc | python3 tools/build_ui_font.py
+godot --headless --path . --import
+```
