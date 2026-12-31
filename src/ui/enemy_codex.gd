@@ -5,6 +5,8 @@ extends HBoxContainer
 const List := preload("res://src/ui/catalog_list.gd")
 const Art := preload("res://src/ui/gear_art.gd")
 const Preview := preload("res://src/ui/enemy_preview_3d.gd")
+const PracticeSetup := preload("res://src/ui/practice_setup.gd")
+const PracticeDuel := preload("res://src/core/practice_duel.gd")
 const Glyph := preload("res://src/ui/effect_glyph.gd")
 const Ink := preload("res://src/ui/gear_readout.gd")
 const Kind := EBTypes.AttackKind
@@ -25,6 +27,9 @@ var play: Button
 var half_speed: Button
 var reset: Button
 var stepback: Button
+var practice: Button
+var launch: Button
+var setup_panel: PracticeSetup
 var selected: Dictionary
 var stage := 1
 var chain_index := 0
@@ -34,6 +39,8 @@ var _placed: Dictionary
 var _entries := {}
 var _stage: ColorRect
 var _info := VBoxContainer.new()
+var _level: Label
+var _stats: Label
 var _chain_bar: HBoxContainer
 var _moves := VBoxContainer.new()
 var _caption: Label
@@ -116,8 +123,44 @@ func _build_viewer(parent: VBoxContainer) -> void:
 	half_speed.toggled.connect(func(enabled: bool): preview.slow = enabled)
 	reset = _menu._action(controls, "复位", _menu.STEEL)
 	reset.pressed.connect(_reset)
+	if OS.is_debug_build():
+		practice = _menu._action(controls, "试战设置", _menu.STEEL, true)
+		practice.toggled.connect(_toggle_practice)
+		launch = _menu._action(controls, "进入试战", _menu.BRASS)
+		launch.hide()
+		launch.pressed.connect(_launch_practice)
 	preview.phase_changed.connect(_refresh_state)
 	preview.progress_changed.connect(func(value: float): _progress.value = value)
+
+func _toggle_practice(enabled: bool) -> void:
+	if not OS.is_debug_build() or not is_visible_in_tree():
+		return
+	if not setup_panel:
+		setup_panel = PracticeSetup.new()
+		setup_panel.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+		_stage.add_child(setup_panel)
+		setup_panel.setup(_menu, _menu._prog)
+		setup_panel.level.value = selected.level
+		setup_panel.level.value_changed.connect(_refresh_stats.unbind(1))
+	setup_panel.visible = enabled
+	preview.visible = not enabled
+	play.visible = not enabled
+	_caption.visible = not enabled
+	reset.visible = not enabled
+	launch.visible = enabled
+	practice.text = "返回演示" if enabled else "试战设置"
+	_refresh_stats()
+	_refresh_state()
+
+func _launch_practice() -> void:
+	if not setup_panel or not setup_panel.is_visible_in_tree() or _menu._codex != self:
+		return
+	setup_panel.level.apply()
+	_menu.practice_requested.emit({
+		"level": int(setup_panel.level.value), "kit": setup_panel.loadout(),
+		"stage": stage, "chain_index": chain_index, "stepback": stepback.button_pressed,
+		"slow": half_speed.button_pressed,
+	})
 
 func _build_details() -> void:
 	var panel := PanelContainer.new()
@@ -170,6 +213,8 @@ func select_enemy(id: String, reveal := false) -> void:
 	if selected.get("id") == id:
 		return
 	selected = _entries[id]
+	if setup_panel:
+		setup_panel.level.set_value_no_signal(selected.level)
 	preview.show_enemy(selected)
 	var hue := Color("#7097aa").lerp(Glyph.COLORS[selected.element], 0.36)
 	(_stage.material as ShaderMaterial).set_shader_parameter("light_color", hue)
@@ -194,13 +239,15 @@ func _show_profile() -> void:
 	var title := _menu._label(selected.name_zh, 36, Ink.GOLD)
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	heading.add_child(title)
-	heading.add_child(_menu._label(("首领   " if selected.is_boss else "") + "Lv.%d" % selected.level, 26, Ink.GOLD))
+	_level = _menu._label("", 26, Ink.GOLD)
+	heading.add_child(_level)
 	var location := "仅预览，尚未开放"
 	if _placed.has(selected.id):
 		var data: Dictionary = _placed[selected.id]
 		location = data.location + (" · 已击败" if data.defeated else (" · 门已锁" if data.locked else ""))
 	_info.add_child(_menu._label("%s    /    %s" % [selected.name_en, location], 22, Ink.QUIET))
-	_info.add_child(_menu._label("生命  %d      攻击  %d" % [selected.max_hp, selected.attack], 26))
+	_stats = _menu._label("", 26)
+	_info.add_child(_stats)
 	var style := EBAssetRegistry.enemy_visual_profile(selected.id, selected.archetype)
 	var weapon: String = EBAssetRegistry.ARMAMENTS[style.weapon]
 	if not style.shield.is_empty():
@@ -215,6 +262,15 @@ func _show_profile() -> void:
 		_detail("抗性", selected.resistances)
 	_detail("弱点", EBEnemyCatalog.weaknesses(selected))
 
+func _refresh_stats() -> void:
+	var enemy := selected
+	var hp := str(enemy.max_hp)
+	if setup_panel and setup_panel.visible:
+		enemy = PracticeDuel.opponent_for(_menu._prog, selected, int(setup_panel.level.value))
+		hp = "%d / %d" % [PracticeDuel.opening_hp(enemy.max_hp, stage), enemy.max_hp]
+	_level.text = ("首领   " if enemy.is_boss else "") + "Lv.%d" % enemy.level
+	_stats.text = "生命  %s      攻击  %d" % [hp, enemy.attack]
+
 func _detail(title: String, elements: Array, fallback := "无") -> void:
 	var row := _menu._row(_info, 9)
 	var label := _menu._label(title, 22, Ink.QUIET)
@@ -228,6 +284,7 @@ func _detail(title: String, elements: Array, fallback := "无") -> void:
 
 func _select_stage(number: int) -> void:
 	stage = number
+	_refresh_stats()
 	for i in stages.size():
 		stages[i].set_pressed_no_signal(i + 1 == stage)
 	_select_chain(chain_index)
@@ -262,16 +319,19 @@ func _refresh_moves() -> void:
 		labels.add_child(name_label)
 		var advice := _defense(move)
 		labels.add_child(_menu._label(advice, 20, Ink.QUIET))
-		var time := "蓄力 %.2f 秒" % move.windup
-		row.add_child(_menu._label(time, 21, Ink.QUIET))
+		var time := "蓄力 %.2f 秒\n命中 %.2f 秒" % [move.windup, move.windup + move.active * EBCombatEngine.IMPACT_FRACTION]
+		row.add_child(_menu._label(time, 20, Ink.QUIET))
 		button.accessibility_name = "演示 %s，%s，%s" % [name_label.text, time, advice]
 	_refresh_state()
 
 func _move_name(move: Dictionary) -> String:
 	match int(move.kind):
-		Kind.SLASH: return DIRECTIONS[move.dir] + "斩击"
+		Kind.SLASH: return ("左手 · " if move.get("offhand", false) else "") + DIRECTIONS[move.dir] + "斩击"
 		Kind.TITAN_SMASH: return DIRECTIONS[move.dir] + "重砸"
-		Kind.BASH: return "盾击" if preview._rig._has_shield else "肘击"
+		Kind.BASH:
+			if selected.archetype == Family.GIANT_TITAN:
+				return "重拳"
+			return "盾击" if preview._rig._has_shield else "肘击"
 		Kind.KICK: return "踢击"
 		Kind.THRUST: return "正面突刺"
 		Kind.STEPBACK_CHARGE: return "后撤冲撞"
@@ -303,6 +363,8 @@ static func _defense(move: Dictionary) -> String:
 	return "   ·   ".join(actions)
 
 func _play_one(index: int) -> void:
+	if setup_panel and setup_panel.visible:
+		practice.button_pressed = false
 	preview.play_moves(moves, index)
 
 func _toggle_play() -> void:
@@ -319,6 +381,9 @@ func _reset() -> void:
 func _refresh_state() -> void:
 	if not is_visible_in_tree():
 		return
+	if setup_panel and setup_panel.visible:
+		setup_panel.opening.text = "%s   ·   阶段 %d   ·   连招 %d%s" % [
+			selected.name_zh, stage, chain_index + 1, "   ·   后撤" if stepback.button_pressed else ""]
 	for i in strikes.size():
 		strikes[i].set_pressed_no_signal(preview.move_index == i)
 	if preview.phase == Preview.Phase.IDLE:

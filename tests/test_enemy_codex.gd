@@ -58,7 +58,7 @@ func _run() -> void:
 				id + ": exact current encounter including resistances")
 		_profile(id)
 	_expect(icons.size() == 35, "One distinct baked portrait cell per profile")
-	_expect(sequences_tested == 253 and attacks_tested == 873,
+	_expect(sequences_tested == 358 and attacks_tested == 1230,
 		"Stage and optional stepback coverage: %d / %d" % [sequences_tested, attacks_tested])
 	_tap(book.play)
 	menu.buy_requested.emit("shd_iron_guard", true)
@@ -263,8 +263,10 @@ func _sequence(stage: int, index: int, prefix: int, cues: Dictionary) -> bool:
 			var speed: float = [1.0, 0.92, 0.85][stage - 1]
 			ok = ok and is_equal_approx(move.windup, maxf(0.28, raw.windup * speed)) and move.kind == raw.kind
 		viewer._process(move.windup * 0.90)
+		var socket := rig.socket_shield_l if move.get("offhand", false) else rig.socket_weapon_r
 		ok = ok and viewer.phase == Viewer.Phase.WINDUP and viewer.move_index == i and book.strikes[i].button_pressed \
 			and rig._telegraph_light.visible and rig._telegraph_light.light_color == EBSkinnedRig.tell_color(move) \
+			and rig.blade_tip.get_parent() == socket and rig.blade_base.get_parent() == socket \
 			and viewer._cam.is_position_in_frustum(rig.blade_tip.global_position)
 		viewer._process(move.windup * 0.10)
 		if not standing.is_empty():
@@ -273,7 +275,7 @@ func _sequence(stage: int, index: int, prefix: int, cues: Dictionary) -> bool:
 		if not standing.is_empty():
 			ok = ok and rig._cur_pivot_offset.z > 0 and _planted(standing)
 		var cue: String = EBSfxSynth.ATTACK_SFX[move.kind]
-		cues[EBSkinnedRig.ATTACK_POSES[move.kind] + "→" + cue] = true
+		cues[("左手" if move.get("offhand", false) else "") + EBSkinnedRig.ATTACK_POSES[move.kind] + "→" + cue] = true
 		ok = ok and viewer.phase == Viewer.Phase.STRIKE and rig._pose == EBSkinnedRig.ATTACK_POSES[move.kind] \
 			and rig._pose_dir == move.dir and sounds.size() == i + 1 and sounds[i] == move.kind \
 			and game.sfx._streams[cue].get_length() > 0 and viewer._cam.is_position_in_frustum(rig.blade_tip.global_position)

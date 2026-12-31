@@ -326,6 +326,9 @@ func _begin_next_chain() -> void:
 	# Preserve the draw order, including the zero-chance roll in stage one.
 	var fury_chance: float = 0.0 if enemy_stage == 1 else (0.22 if enemy_stage == 2 else 0.48)
 	var stepback := base_chain.size() >= 2 and _rng.randf() < fury_chance
+	_start_chain(base_chain, stepback)
+
+func _start_chain(base_chain: Array, stepback: bool) -> void:
 	current_chain = EBEnemyCatalog.stage_chain(base_chain, enemy_stage, stepback)
 	if current_chain.size() > base_chain.size():
 		_emit("stepback_started", {"stage": enemy_stage})
@@ -364,6 +367,8 @@ func _start_move(move: Dictionary) -> void:
 		"parryable": move["parryable"],
 		"blockable": move["blockable"],
 		"dodge_safe": move["dodge_safe"],
+		"offhand": move.get("offhand", false),
+		"beat": move.get("beat", EBEnemyCatalog.Motion.Beat.OPEN),
 		"windup": phase_timer,
 	})
 
@@ -466,7 +471,7 @@ func submit_slash(dir: int, swipe_angle: float) -> Dictionary:
 				stats["mega_hits"] += 1
 			elif combo_kind == EBTypes.ComboKind.ULTRA:
 				stats["ultra_hits"] += 1
-		var dmg: int = _apply_player_strike(EBTypes.HitQuality.FULL, mult, combo_kind, String(combo_res["label"]))
+		var dmg: int = _apply_player_strike(EBTypes.HitQuality.FULL, mult, combo_kind, String(combo_res["label"]), "slash", dir)
 		return {"hit": EBTypes.HitQuality.FULL, "damage": dmg, "combo": combo_kind, "label": combo_res["label"]}
 
 	# 3) Missed during stepback charge or giant titan chop active frame
@@ -697,7 +702,7 @@ func _resolve_enemy_impact() -> void:
 		consecutive_blocks = 0
 		consecutive_dodges += 1
 		super_charge = minf(100.0, super_charge + 8.0)
-		_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges})
+		_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges, "kind": kind})
 		if kind == EBTypes.AttackKind.STEPBACK_CHARGE:
 			phase = EBTypes.CombatPhase.STAB_QTE
 			phase_timer = STAB_DURATION
@@ -719,7 +724,7 @@ func _resolve_enemy_impact() -> void:
 				stats["shield_broken"] = true
 				_emit("shield_broken", {})
 			else:
-				_emit("block_success", {"shield_hp": player_shield_hp, "consecutive": consecutive_blocks})
+				_emit("block_success", {"shield_hp": player_shield_hp, "consecutive": consecutive_blocks, "dir": current_move.dir})
 
 			# Elemental bleed through shield if shield lacks resistance
 			if move_el != EBTypes.Element.NONE and not EBTypes.element_is_resisted(move_el, player_resistances):
@@ -759,15 +764,17 @@ func _apply_damage_to_player(dmg: int, el: int, reason: String) -> void:
 		enemy_hp += drained
 		_emit("enemy_drained", {"amount": drained})
 
-	_emit("player_damaged", {"damage": dmg, "element": el, "reason": reason, "hp": player_hp})
+	_emit("player_damaged", {"damage": dmg, "element": el, "reason": reason, "hp": player_hp,
+		"dir": current_move.get("dir", EBTypes.Dir8.DOWN)})
 	if player_hp <= 0:
 		_finish_battle(EBTypes.CombatPhase.DEFEAT)
 		_emit("battle_defeat", {"enemy_id": enemy.get("id", "")})
 
-func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String, source := "slash") -> int:
+func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String, source := "slash", dir := EBTypes.Dir8.DOWN) -> int:
 	var phys: float = float(player_attack) * mult
 	var total: int = maxi(1, int(round(phys)))
 	var el_dmg: int = 0
+	var hp_before := player_hp
 
 	# Scratch hits deal 20% physical ONLY with zero elemental effects!
 	if quality == EBTypes.HitQuality.FULL and player_element != EBTypes.Element.NONE and player_element_power > 0:
@@ -793,9 +800,11 @@ func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: Str
 	var combined := _damage_enemy(total + el_dmg, player_element if el_dmg > 0 else EBTypes.Element.NONE, source)
 	_emit("player_strike", {
 		"source": source,
+		"dir": dir,
 		"weak_point": weak_point,
 		"quality": quality,
 		"damage": combined,
+		"healed": player_hp - hp_before,
 		"combo": combo_kind,
 		"label": label,
 		"enemy_hp": enemy_hp,
@@ -881,12 +890,9 @@ func _check_enemy_stage() -> void:
 		active_cutscene_style = "god_king_arena"
 		phase_timer = 1.65
 		_emit("god_king_arena_shift", {})
-	elif enemy_stage == 2:
-		active_cutscene_style = "roar" if arch == EBTypes.EnemyArchetype.GIANT_TITAN else "retreat"
-		phase_timer = 1.45
 	else:
-		active_cutscene_style = "fury_roar" if (arch == EBTypes.EnemyArchetype.GIANT_TITAN or arch == EBTypes.EnemyArchetype.HEAVY_SHIELD) else "spin_retreat"
-		phase_timer = 1.60
+		active_cutscene_style = EBEnemyCatalog.Motion.interlude(arch, enemy_stage)
+		phase_timer = float(enemy.get("regroup_time", 1.45)) + (0.15 if enemy_stage == 3 else 0.0)
 	_emit("mid_battle_cutscene", {"stage": enemy_stage, "style": active_cutscene_style, "archetype": arch, "duration": phase_timer})
 
 ## Raw encounter rewards. Progression applies bonuses and mastery caps.

@@ -8,6 +8,7 @@ extends Node3D
 ##  - Duel engine, recorded and synthesized sound, and HUD (EBGameHud)
 
 const SpellVfx := preload("res://src/combat/spell_vfx.gd")
+const PracticeDuel := preload("res://src/core/practice_duel.gd")
 
 var progression: EBProgression = EBProgression.new()
 var save_manager: EBSaveManager = EBSaveManager.new()
@@ -31,6 +32,12 @@ var _in_combat: bool = false
 var _combat_paused: bool = false
 var _in_execution: bool = false
 var _execution_left: float = 0.0
+var _execution_hit := 0.0
+var _interlude_length := 0.0
+var _interlude_beat := 0
+var _pending_cut := {}
+var _buffered_cut := {}
+var _slam_pending := false
 var _pending_rewards: Dictionary = {}
 var _active_encounter: EBInteractable = null
 var _active_enemy_rig: EBSkinnedRig = null
@@ -42,6 +49,10 @@ var _god_king_stage2_zoom: bool = false
 var _active_slot: int = 0
 var _settings := EBProgression.SETTINGS.duplicate()
 var _session_defaults: Dictionary
+var _regular_combat: EBCombatEngine
+var _return_position: Vector3
+var _return_rotation: float
+var _regular_speed := 1.0
 
 func _ready() -> void:
 	_session_defaults = _settings.duplicate()
@@ -124,7 +135,9 @@ func _ready() -> void:
 	# Wire Non-Combat 5-Page Armory & Character Suite signals (strictly unreachable during combat!)
 	hud.armory_menu.encounter_source = castle.encounter_snapshot
 	hud.armory_menu.closed.connect(_on_armory_closed)
-	hud.armory_menu.demo_strike.connect(sfx.play_attack)
+	hud.armory_menu.demo_strike.connect(func(kind: int):
+		sfx.play_attack(kind, hud.armory_menu._codex.selected.get("weight", 0.0)))
+	hud.armory_menu.practice_requested.connect(_on_practice_requested)
 	hud.armory_menu.selection_pressed.connect(sfx.play.bind("ui_click", -13.0, 0.02))
 	hud.armory_menu.equip_requested.connect(_on_equip_item)
 	hud.armory_menu.sell_requested.connect(_on_sell_item)
@@ -170,6 +183,8 @@ func _track_checkpoint() -> void:
 			save_manager.save_slot(_active_slot, progression)
 
 func _exit_tree() -> void:
+	if _regular_combat:
+		Engine.time_scale = _regular_speed
 	if _combat_paused:
 		get_tree().paused = false
 
@@ -193,10 +208,16 @@ func _physics_process(dt: float) -> void:
 		# Keyboard release edges last for only one physics tick. A frozen
 		# impact must not leave a dodge or shield held after the key is up.
 		_release_combat_keys()
+		_land_pending_cut()
 		_freeze_impact(true)
 		_hit_stop_timer -= dt
 		return
 	_freeze_impact(false)
+	if _hit_stop_timer <= 0 and not _buffered_cut.is_empty():
+		var next := _buffered_cut
+		_buffered_cut = {}
+		if _can_fight() and combat.phase == EBTypes.CombatPhase.BREAK_WINDOW:
+			_submit_swipe(next)
 	_impact_delay = maxf(0.0, _impact_delay - dt)
 
 	castle.step_torches(dt, player.global_position)
@@ -245,6 +266,61 @@ func _process(_dt: float) -> void:
 		player_rig.play_pose("block", 0.55)
 	_sample_blade(player_rig, player_trail)
 	_sample_blade(_active_enemy_rig, enemy_trail)
+	if _slam_pending:
+		_check_slam_landing()
+	if _impact_delay <= 0.0:
+		_land_pending_cut()
+
+func _check_slam_landing() -> void:
+	var foe := _active_enemy_rig
+	if not foe or foe._pose != "smash":
+		_slam_pending = false
+		return
+	if foe._pose_time < foe._impact_time() * EBSkinnedRig.SLAM_LANDING:
+		return
+	_slam_pending = false
+	# A dodge is judged at body height. Sound the floor a beat later,
+	# when the actual hammer has cleared the vacated space.
+	_floor_impact(foe)
+
+func _floor_impact(foe: EBSkinnedRig) -> void:
+	var point := foe.blade_tip.global_position
+	if point.y - foe.global_position.y < 0.52:
+		point.y = foe.global_position.y + 0.05
+		sfx.play("heavy_land", -5.0)
+		cam_director.add_shake(0.23 + 0.15 * foe.inertia, Vector2.DOWN)
+		vfx.spawn_sparks(point, Color("#e5ad69"), 10, 4.0)
+		vfx.update_batch()
+
+func _edge_contact() -> Vector3:
+	var edge := player_rig.get_blade_world_segment()
+	var chest := _active_enemy_rig.spell_target()
+	var spot := Geometry3D.get_closest_point_to_segment(chest, edge[0], edge[1])
+	return chest + (spot - chest).limit_length(_active_enemy_rig.rig_height * 0.21)
+
+func _land_pending_cut() -> void:
+	if _pending_cut.is_empty():
+		return
+	var hit := _pending_cut
+	_pending_cut = {}
+	if not _active_enemy_rig or not _duel_active():
+		return
+	# Damage resolves at input time. Sound, recoil, sparks and camera belong
+	# to the arriving edge, not the first frame of the backswing.
+	hud.update_combat_health(combat)
+	var combo: bool = hit.combo != EBTypes.ComboKind.NONE
+	var weight := player_rig.inertia
+	var direction := Vector2.from_angle(EBTypes.dir_to_angle(hit.dir))
+	var strength := 1.0 if combo else (0.34 + weight * 0.54)
+	sfx.play("hit_heavy" if combo or weight > 0.72 else "hit_light", -3.0, 0.04, 1.06 - weight * 0.22)
+	cam_director.add_shake(0.24 + 0.38 * strength, direction)
+	vfx.spawn_sparks(_edge_contact(), Color("#ffc74d") if combo else Color("#f2ebd9"), 20 if combo else 10,
+		5.4 + 2.3 * strength, 0.0, direction)
+	vfx.update_batch()
+	if combat.phase == EBTypes.CombatPhase.BREAK_WINDOW:
+		_active_enemy_rig.receive_blow(hit.dir, strength)
+	if combo:
+		hud.show_callout("%s   −%d" % [hit.label, hit.damage], Color(1.0, 0.84, 0.28), 0.86)
 
 func _play_swing(rig: EBCharacterRig, trail: EBBladeTrail, pose: String, duration: float, dir: int) -> void:
 	# Even two consecutive swings in the same direction need separate ribbons.
@@ -258,7 +334,7 @@ func _sample_blade(rig: EBCharacterRig, trail: EBBladeTrail) -> void:
 	if rig == null or rig._pose not in ["swing", "jump_finisher", "parry", "thrust", "smash"]:
 		trail.emitting = false
 		trail.clear_trail()
-	elif rig._pose_time >= 0.24:
+	elif rig._pose_time >= rig._pose_duration * (0.74 if rig == player_rig else 0.65):
 		trail.emitting = false
 	else:
 		var segment := rig.get_blade_world_segment()
@@ -315,6 +391,14 @@ func _step_combat(dt: float) -> void:
 		return
 	if _in_execution:
 		_execution_left -= dt
+		if _execution_hit > 0:
+			_execution_hit -= dt
+			if _execution_hit <= 0:
+				var target := _active_enemy_rig.spell_target() if _active_enemy_rig else player.global_position + Vector3.UP
+				vfx.spawn_sparks(target, Color(1.0, 0.85, 0.36), 20, 9.0)
+				cam_director.add_shake(0.65, Vector2.DOWN)
+				sfx.play("hit_heavy")
+				sfx.play("victory")
 		if _execution_left <= 0.0:
 			_finish_duel_victory(_pending_rewards)
 		return
@@ -335,6 +419,7 @@ func _step_combat(dt: float) -> void:
 	var accelerating := combat.phase == EBTypes.CombatPhase.PHASE_TRANSITION and hud.fast_forward_held()
 	var rate := 3.5 if accelerating else 1.0
 	cam_director.cutscene_speed = rate
+	player_rig.cutscene_speed = rate
 	if _active_enemy_rig:
 		_active_enemy_rig.cutscene_speed = rate
 		# Sample the actual raised plate until the decision. A late release
@@ -347,9 +432,35 @@ func _step_combat(dt: float) -> void:
 	cam_director.duel_stage = combat.enemy_stage
 	cam_director.break_focus = combat.phase == EBTypes.CombatPhase.BREAK_WINDOW
 	_process_combat_events()
+	if combat.phase == EBTypes.CombatPhase.PHASE_TRANSITION and _interlude_length > 0:
+		if _interlude_beat == -1 and combat.phase_timer <= _interlude_length:
+			_start_regroup()
+		var progress := 1.0 - combat.phase_timer / _interlude_length
+		if _interlude_beat == 0 and progress >= 0.33:
+			_interlude_beat = 1
+			sfx.play_phase(_active_enemy_rig._model_key if _active_enemy_rig else "", combat.active_cutscene_style)
+		if _interlude_beat == 1 and progress >= EBSkinnedRig.Regroup.LANDING:
+			_interlude_beat = 2
+			if combat.active_cutscene_style == "fury_roar" and _active_enemy_rig:
+				_floor_impact(_active_enemy_rig)
+			elif combat.active_cutscene_style in ["wall", "plant"]:
+				sfx.play("heavy_land", -8.0)
+				cam_director.add_shake(0.29, Vector2.DOWN)
 	if _in_combat:
-		hud.update_combat_status(combat, progression)
+		hud.update_combat_status(combat, progression, _pending_cut)
 		_project_stab()
+
+func _start_regroup() -> void:
+	if _interlude_beat == -1 and _active_enemy_rig:
+		var direction := Vector2.from_angle(EBTypes.dir_to_angle(player_rig._pose_dir))
+		vfx.spawn_sparks(_edge_contact(), Color("#ffda87"), 18, 7.5, 0.0, direction)
+	_interlude_beat = 0
+	sfx.play("impact", -7.0)
+	cam_director.add_shake(0.55)
+	player_rig.begin_interlude("guard", _interlude_length)
+	if _active_enemy_rig:
+		var style := combat.active_cutscene_style
+		_active_enemy_rig.begin_interlude("rally" if style == "god_king_arena" else style, _interlude_length)
 
 func _on_interact_by_id(interact_id: String) -> void:
 	for it in castle.interactables:
@@ -414,10 +525,16 @@ func _release_defenses() -> void:
 
 func _clear_duel_controls(next_mode: int) -> void:
 	_freeze_impact(false)
+	_pending_cut.clear()
+	_buffered_cut.clear()
+	_slam_pending = false
+	_interlude_length = 0.0
+	_interlude_beat = 0
 	_impact_delay = 0.0
 	_hit_stop_timer = 0.0
 	cam_director.stab_focus = false
 	cam_director.cutscene_speed = 1.0
+	player_rig.cutscene_speed = 1.0
 	input_router.set_mode(next_mode)
 	_release_defenses()
 	combat.cancel_magic_draw()
@@ -435,6 +552,7 @@ func _reset_duel_state(in_duel: bool) -> void:
 	_in_combat = in_duel
 	_in_execution = false
 	_execution_left = 0.0
+	_execution_hit = 0.0
 	_pending_rewards = {}
 	vfx.clear_effects()
 	spell_fx.clear_effects()
@@ -467,10 +585,12 @@ func _begin_duel(enc: EBInteractable) -> void:
 		return
 	_active_encounter = enc
 	_active_enemy_rig = castle.enemy_rigs.get(enc.interact_id, null)
-	_reset_duel_state(true)
+	combat.start_battle(progression.get_effective_stats(), enc.payload.enemy_def)
+	_stage_duel(enc.global_position)
 
-	var e_pos: Vector3 = enc.global_position
-	var enemy_def: Dictionary = enc.payload["enemy_def"]
+func _stage_duel(e_pos: Vector3) -> void:
+	_reset_duel_state(true)
+	var enemy_def := combat.enemy
 	var enemy_h: float = _active_enemy_rig.rig_height if _active_enemy_rig != null else 2.2
 	var spacing := EBCameraDirector.measure_spacing(player_rig, _active_enemy_rig)
 	player_rig.duel_spacing = spacing
@@ -480,17 +600,57 @@ func _begin_duel(enc: EBInteractable) -> void:
 	if _active_enemy_rig != null:
 		_active_enemy_rig.duel_spacing = spacing
 		_active_enemy_rig.rotation.y = atan2(duel_dir.x, duel_dir.z)
-
-	var eff: Dictionary = progression.get_effective_stats()
-	combat.start_battle(eff, enemy_def)
+		_active_enemy_rig.play_pose("ready", combat.phase_timer * 0.94)
 
 	var reach := _active_enemy_rig._weapon_length if _active_enemy_rig else 1.1
 	cam_director.enter_duel(player.global_position, e_pos, enemy_h, reach, enemy_def)
+	cam_director.duel_stage = combat.enemy_stage
 	hud.update_combat_status(combat, progression)
 	# The name stays in the health strip; clear the central introduction
 	# before the opponent starts the first windup.
 	hud.show_callout("%s  Lv.%d" % [enemy_def["name_zh"], enemy_def["level"]], Color(1.0, 0.86, 0.45), combat.phase_timer * 0.8)
 	sfx.play_bgm("boss" if bool(enemy_def.get("is_boss", false)) else "battle")
+
+func _on_practice_requested(options: Dictionary) -> void:
+	var menu := hud.armory_menu
+	if not OS.is_debug_build() or not _can_use_armory(true) or menu._active_tab != "codex":
+		return
+	var book := menu._codex
+	if not book or not book.setup_panel or not book.setup_panel.is_visible_in_tree():
+		return
+	var marker: EBSkinnedRig = castle.enemy_rigs.get("enc_entry_guard")
+	if not marker:
+		return
+	var session := PracticeDuel.new()
+	session.configure(progression, book.selected, options)
+	_regular_combat = combat
+	_regular_speed = Engine.time_scale
+	_return_position = player.global_position
+	_return_rotation = player_rig.rotation.y
+	menu.hide()
+	combat = session
+	_set_practice_speed(options.slow)
+	player_rig.apply_player_loadout(session.kit)
+	# Borrow only the floor position. No castle actor or reward hooks.
+	_active_encounter = null
+	_active_enemy_rig = EBSkinnedRig.new()
+	_active_enemy_rig.apply_enemy_style(session.enemy)
+	add_child(_active_enemy_rig)
+	_active_enemy_rig.global_position = marker.global_position
+	player.global_position = marker.global_position + Vector3.BACK * 2.70
+	_stage_duel(marker.global_position)
+
+func _set_practice_speed(slow: bool) -> void:
+	hud.practice_rate = 0.5 if slow else 1.0
+	Engine.time_scale = _regular_speed * hud.practice_rate
+	hud.armory_menu._codex.half_speed.button_pressed = slow
+
+func _practice_finished(message: String) -> void:
+	_in_execution = false
+	_pending_rewards.clear()
+	hud.set_cutscene_active(false)
+	hud.practice_result = message
+	_set_combat_paused(true)
 
 func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 	if not _can_fight() or combat.phase in [EBTypes.CombatPhase.CLASH_QTE, EBTypes.CombatPhase.STAB_QTE]:
@@ -498,19 +658,36 @@ func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 	var sw: Dictionary = EBGestureDetector.classify_swipe(start_pos, end_pos)
 	if not bool(sw["valid"]):
 		return
+	if combat.phase == EBTypes.CombatPhase.BREAK_WINDOW and (_hit_stop_timer > 0 or _impact_frozen):
+		# One follow-up can survive recoil. Never restart the current blade
+		# before contact or burst through several damage events on unfreeze.
+		_buffered_cut = sw
+		return
+	_submit_swipe(sw)
+
+func _submit_swipe(sw: Dictionary) -> void:
 	var dir: int = int(sw["dir"])
 	var res: Dictionary = combat.submit_slash(dir, float(sw["angle"]))
 	input_router.cancel_shield_gesture()
 	var combo_kind: int = int(res.get("combo", EBTypes.ComboKind.NONE))
 	if bool(res.get("parry", false)):
 		_play_swing(player_rig, player_trail, "parry", 0.34, dir)
-	elif combo_kind != EBTypes.ComboKind.NONE:
-		_play_swing(player_rig, player_trail, "jump_finisher", 0.46, dir)
+		_schedule_impact(0.062, 0.07)
+		return
+	var combo := combo_kind != EBTypes.ComboKind.NONE
+	_play_swing(player_rig, player_trail, "jump_finisher" if combo else "swing", player_rig.swing_duration(combo), dir)
+	if _active_enemy_rig and res.get("damage", 0) > 0:
+		var chest := player_rig.to_local(_active_enemy_rig.spell_target())
+		player_rig.counter_height = clampf(chest.y, 1.02, 1.84)
+	if res.hit == EBTypes.HitQuality.FULL:
+		# Reserve the beat during input, before another swipe can arrive
+		# in this same physics tick. The event carries the actual hit data.
+		_schedule_impact((0.062 if combo else 0.042) + 0.021 * player_rig.inertia, player_rig.contact_delay(combo))
+	if combo:
 		sfx.play("heavy_slash")
 		sfx.play("grunt_attack", -8.0)
 	else:
-		_play_swing(player_rig, player_trail, "swing", 0.28, dir)
-		sfx.play("slash")
+		sfx.play("heavy_slash" if player_rig.inertia > 0.72 else "slash", -3.0, 0.035, 1.05 - player_rig.inertia * 0.18)
 
 func _on_combat_tap(pos: Vector2) -> void:
 	if combat.phase == EBTypes.CombatPhase.CLASH_QTE:
@@ -524,6 +701,7 @@ func _on_clash_tapped() -> void:
 
 func _on_dodge_pressed(side: int) -> void:
 	if _can_fight(true) and combat.press_dodge(side):
+		_buffered_cut.clear()
 		input_router.cancel_shield_gesture()
 		_close_finished_rune()
 		player_rig.play_pose("dodge_l" if side == EBTypes.DodgeSide.LEFT else "dodge_r", combat.dodge_timer)
@@ -536,6 +714,8 @@ func _on_dodge_released(side: int) -> void:
 func _on_shield_hold(active: bool) -> void:
 	if not _can_fight(true) or combat.phase == EBTypes.CombatPhase.CLASH_QTE:
 		return
+	if active:
+		_buffered_cut.clear()
 	combat.set_block(active)
 	_close_finished_rune()
 	if combat.is_blocking:
@@ -547,6 +727,7 @@ func _on_shield_hold(active: bool) -> void:
 
 func _on_super_clicked() -> void:
 	if _can_fight(true) and combat.activate_super():
+		_buffered_cut.clear()
 		_close_finished_rune()
 		player_rig.play_pose("super_cast", 0.50)
 		sfx.play("super")
@@ -556,6 +737,7 @@ func _on_super_clicked() -> void:
 
 func _on_magic_clicked() -> void:
 	if _can_fight() and combat.begin_magic_draw():
+		_buffered_cut.clear()
 		_release_defenses()
 		input_router.set_mode(EBInputRouter.Mode.RUNE_DRAW)
 		player_rig.play_pose("channel")
@@ -674,6 +856,7 @@ func _process_combat_events() -> void:
 		var e_pos: Vector3 = _active_enemy_rig.global_position if _active_enemy_rig != null else player.global_position
 		var e_h: float = _active_enemy_rig.rig_height if _active_enemy_rig != null else 2.1
 		var mid_pos: Vector3 = player.global_position.lerp(e_pos, 0.55) + Vector3(0, 1.35, 0)
+		var weight := float(combat.enemy.get("weight", 0.0))
 		match String(ev["type"]):
 			"enemy_windup":
 				spell_fx.yield_to_windup()
@@ -687,25 +870,31 @@ func _process_combat_events() -> void:
 					_active_enemy_rig.begin_strike(m)
 					enemy_trail.clear_trail()
 					enemy_trail.emitting = _active_enemy_rig._pose in ["swing", "smash", "thrust"]
-					sfx.play_attack(m.kind)
+					sfx.play_attack(m.kind, weight)
 			"parry_success":
 				if not ev.starts_clash:
 					sfx.play("parry")
 					if _active_enemy_rig:
 						_active_enemy_rig.play_pose("deflected", 0.20, ev.dir)
-				_schedule_impact(0.062, 0.07)
 				cam_director.add_shake(0.58)
 				vfx.spawn_sparks(player_rig.clash_contact(), Color(1.0, 0.90, 0.45), 20, 8.2, 0.05)
 				Input.vibrate_handheld(38)
 				hud.show_callout("招架", Color(1.0, 0.92, 0.45), 0.55)
 			"dodge_success":
 				hud.show_callout("闪避", Color(0.55, 0.92, 1.0), 0.48)
+				_slam_pending = ev.kind == EBTypes.AttackKind.TITAN_SMASH and _active_enemy_rig != null
+				if _slam_pending:
+					# Keep the silhouette clear until the head hits stone. The
+					# logical evade is unchanged; new input can interrupt recovery.
+					var drop := _active_enemy_rig._impact_time() * (EBSkinnedRig.SLAM_LANDING - 1.0)
+					player_rig.extend_dodge(maxf(0.0, drop + 0.14 - combat.dodge_timer))
+					cam_director.follow_missed_smash()
 			"block_success":
-				sfx.play("shield_block", -5.0)
-				sfx.play("impact", -9.0)
-				player_rig.play_pose("block_hit", 0.24)
+				sfx.play("shield_block", -5.0, 0.035, 1.02 - 0.19 * weight)
+				sfx.play("impact", -9.0 + 3.0 * weight)
+				player_rig.receive_blow(ev.dir, weight, true)
 				vfx.spawn_sparks(player_rig.shield_contact(), Color(0.85, 0.88, 1.0), 14, 5.2)
-				cam_director.add_shake(0.32)
+				cam_director.add_shake(0.28 + 0.22 * weight, Vector2.DOWN)
 			"shield_broken", "shield_pierced":
 				var broken: bool = ev.type == "shield_broken" or ev.shield_hp == 0
 				if broken:
@@ -767,15 +956,9 @@ func _process_combat_events() -> void:
 					var spot := _active_enemy_rig.stab_target(ev.weak_point) if _active_enemy_rig else mid_pos
 					vfx.spawn_sparks(spot, Color("#8deaff"), 14, 6.5, 0.055)
 				elif q == EBTypes.HitQuality.FULL:
-					var is_combo: bool = int(ev["combo"]) != EBTypes.ComboKind.NONE
-					sfx.play("hit_heavy" if is_combo else "hit_light")
-					_schedule_impact(0.062 if is_combo else 0.045, 0.16 if is_combo else 0.095)
-					cam_director.add_shake(0.65 if is_combo else 0.30)
-					vfx.spawn_sparks(mid_pos, Color(1.0, 0.78, 0.30) if is_combo else Color(0.95, 0.92, 0.85), 20 if is_combo else 10)
-					if _active_enemy_rig != null and combat.phase not in [EBTypes.CombatPhase.PHASE_TRANSITION, EBTypes.CombatPhase.GOD_KING_CHOICE]:
-						_active_enemy_rig.play_pose("hit_react", 0.25)
-					if is_combo:
-						hud.show_callout("%s   −%d" % [ev.label, ev.damage], Color(1.0, 0.84, 0.28), 0.86)
+					if combat.phase in [EBTypes.CombatPhase.PHASE_TRANSITION, EBTypes.CombatPhase.GOD_KING_CHOICE]:
+						continue
+					_pending_cut = ev
 				elif q == EBTypes.HitQuality.SCRATCH:
 					sfx.play("armor_hit", -12.0)
 					hud.show_hit_result("擦伤  −%d" % ev.damage)
@@ -792,11 +975,15 @@ func _process_combat_events() -> void:
 					hud.show_hit_result("%s穿盾  −%d" % [EBTypes.element_name_zh(ev.element), ev.damage])
 					Input.vibrate_handheld(20)
 					continue
-				sfx.play("hit_heavy")
+				sfx.play("hit_heavy", -3.0, 0.04, 1.0 - 0.18 * weight)
 				sfx.play("grunt_pain", -9.0)
-				cam_director.add_shake(0.55)
-				player_rig.play_pose("hit_react", 0.26)
-				Input.vibrate_handheld(55)
+				var direction := Vector2.from_angle(EBTypes.dir_to_angle(ev.dir))
+				cam_director.add_shake(0.42 + 0.28 * weight, direction)
+				player_rig.receive_blow(ev.dir, 0.35 + 0.65 * weight)
+				if ev.reason == "direct_hit":
+					var armor := player_rig.to_global(Vector3(0.0, 1.38, 0.22))
+					vfx.spawn_sparks(armor, Color("#ffb372"), 8, 4.2 + weight * 2.2, 0.0, direction)
+				Input.vibrate_handheld(roundi(38 + 34 * weight))
 			"magic_draw_interrupted":
 				_close_finished_rune()
 				hud.show_callout("施法被打断！", Color(1.0, 0.38, 0.32), 1.0)
@@ -810,21 +997,30 @@ func _process_combat_events() -> void:
 				var stage_n: int = int(ev.get("stage", 2))
 				var style: String = str(ev.get("style", "retreat"))
 				var dur: float = float(ev.get("duration", 1.5))
-				sfx.play_phase(_active_enemy_rig._model_key if _active_enemy_rig else "", style)
-				cam_director.enter_mid_battle_cutscene(e_pos, e_h)
-				cam_director.add_shake(0.55)
-				if _active_enemy_rig != null:
-					var anim := "phase_roar" if (style == "roar" or style == "fury_roar") else "phase_retreat"
-					_active_enemy_rig.play_pose(anim, dur)
-				var cap := "阶段 %d · 敌人后撤重整攻势！" % stage_n if stage_n == 2 else "最终阶段 · 狂暴连段开启！"
+				_interlude_length = dur
+				cam_director.enter_mid_battle_cutscene(e_pos, e_h, style, dur)
+				# Do not erase the stroke that crossed the HP threshold.
+				# Pay its remaining travel out of the insert, never out of
+				# the next reaction window. Spells have their own contact.
+				var lead := player_rig.contact_delay(player_rig._pose == "jump_finisher") - player_rig._pose_time
+				if player_rig._pose in ["swing", "jump_finisher"] and lead > 0:
+					_interlude_length -= lead
+					_interlude_beat = -1
+					player_trail.emitting = true
+				else:
+					_start_regroup()
 				if style == "god_king_arena":
 					_god_king_stage2_zoom = false
-					cap = "不死之王震飞挑战者 · 王座外场最终决战！"
-				hud.set_cutscene_active(true, cap)
+				hud.set_cutscene_active(true, "%s    ·    阶段 %d" % [combat.enemy.name_zh, stage_n])
 			"cutscene_ended":
+				_interlude_length = 0.0
+				player_rig.cutscene_speed = 1.0
+				cam_director.cutscene_speed = 1.0
+				player_rig.play_pose("idle")
 				input_router.set_mode(EBInputRouter.Mode.COMBAT)
 				hud.set_cutscene_active(false)
 				if _active_enemy_rig != null:
+					_active_enemy_rig.cutscene_speed = 1.0
 					_active_enemy_rig.play_pose("idle")
 				if _god_king_stage2_zoom:
 					cam_director.set_duel_zoomed(true)
@@ -836,7 +1032,7 @@ func _process_combat_events() -> void:
 				_clear_duel_controls(EBInputRouter.Mode.MENU)
 				if _active_enemy_rig != null:
 					_active_enemy_rig.play_pose("phase_kneel", 99.0)
-				cam_director.enter_mid_battle_cutscene(e_pos, e_h)
+				cam_director.enter_mid_battle_cutscene(e_pos, e_h, "kneel")
 				hud.show_god_king_choice()
 			"god_king_joined":
 				_end_combat_to_explore()
@@ -872,24 +1068,25 @@ func _begin_execution_and_victory(rewards: Dictionary) -> void:
 	if not _duel_active():
 		return
 	_in_execution = true
-	_execution_left = 1.55
+	var weight := float(combat.enemy.get("weight", 0.0))
+	_execution_left = 1.55 + weight * 0.52
+	_execution_hit = 0.30 + 0.08 * weight
 	_pending_rewards = rewards
 	_clear_duel_controls(EBInputRouter.Mode.MENU)
 	var e_pos: Vector3 = _active_enemy_rig.global_position if _active_enemy_rig != null else player.global_position
 	var e_h: float = _active_enemy_rig.rig_height if _active_enemy_rig != null else 2.1
 	hud.set_cutscene_active(true, "终结一击", false)
-	cam_director.enter_execution_camera(e_pos, e_h)
-	player_rig.play_pose("exec_stab", 1.15)
+	cam_director.enter_execution_camera(e_pos, e_h, _execution_left)
+	player_rig.play_pose("exec_stab", 1.15 + 0.26 * weight)
 	if _active_enemy_rig != null:
-		_active_enemy_rig.play_pose("death", 1.35)
+		_active_enemy_rig.play_pose("death", _execution_left - 0.14)
 	sfx.play("stab")
-	sfx.play("hit_heavy")
-	vfx.spawn_sparks(e_pos + Vector3(0, 1.3, 0), Color(1.0, 0.85, 0.36), 36, 9.0)
-	cam_director.add_shake(0.85)
-	sfx.play("victory")
 
 func _finish_duel_victory(rewards: Dictionary) -> void:
 	if not _in_combat or not _in_execution or _combat_paused:
+		return
+	if _regular_combat:
+		_practice_finished("试战胜利")
 		return
 	_in_execution = false
 	progression.current_hp = combat.player_hp
@@ -917,6 +1114,9 @@ func _finish_duel_victory(rewards: Dictionary) -> void:
 	hud.show_victory_summary(rewards, receipt, progression, new_cycle)
 
 func _finish_duel_defeat() -> void:
+	if _regular_combat:
+		_practice_finished("试战落败")
+		return
 	var enemy_id: String = String(combat.enemy.get("id", ""))
 	if enemy_id == "the_god_king":
 		progression.advance_bloodline(false)
@@ -932,6 +1132,17 @@ func _finish_duel_defeat() -> void:
 
 func _end_combat_to_explore() -> void:
 	_reset_duel_state(false)
+	if _regular_combat:
+		Engine.time_scale = _regular_speed
+		hud.practice_rate = 0.0
+		_active_enemy_rig.hide()
+		_active_enemy_rig.queue_free()
+		player.global_position = _return_position
+		player_rig.rotation.y = _return_rotation
+		player_rig.apply_player_loadout(progression.equipped)
+		combat = _regular_combat
+		_regular_combat = null
+		hud.armory_menu.show()
 	_active_encounter = null
 	_active_enemy_rig = null
 	cam_director.return_to_explore()
@@ -956,6 +1167,7 @@ func _set_combat_paused(paused: bool) -> void:
 	get_tree().paused = paused
 	hud.set_combat_pause_visible(paused, _settings)
 	if paused:
+		_buffered_cut.clear()
 		input_router.set_mode(EBInputRouter.Mode.MENU)
 
 func _on_menu_toggled() -> void:
@@ -1002,6 +1214,9 @@ func _on_stats_requested() -> void:
 func _on_combat_resume() -> void:
 	if not _in_combat or not _combat_paused:
 		return
+	if not hud.practice_result.is_empty():
+		_end_combat_to_explore()
+		return
 	_set_combat_paused(false)
 	# Contacts may have ended over the pause dialog. Never resume a held input.
 	_release_defenses()
@@ -1014,12 +1229,18 @@ func _on_combat_resume() -> void:
 func _on_retreat_battle() -> void:
 	if _in_combat and _combat_paused:
 		_end_combat_to_explore()
-		hud.show_callout("已撤退回城堡 · 可整备装备后再战", Color(0.75, 0.90, 1.0), 1.6)
+		if not hud.armory_menu.visible:
+			hud.show_callout("已撤退回城堡 · 可整备装备后再战", Color(0.75, 0.90, 1.0), 1.6)
 
 func _on_combat_setting_toggled(key: String) -> void:
-	if not _combat_paused or key not in ["muted", "invert_y"]:
+	if not _combat_paused:
 		return
-	_apply_setting(key, not bool(_settings.get(key, false)))
+	if _regular_combat and key == "practice_speed":
+		_set_practice_speed(hud.practice_rate == 1.0)
+	elif not _regular_combat and key in ["muted", "invert_y"]:
+		_apply_setting(key, not bool(_settings.get(key, false)))
+	else:
+		return
 	hud.set_combat_pause_visible(_combat_paused, _settings)
 
 func _on_setting_changed(key: String, value: Variant) -> void:
@@ -1044,7 +1265,10 @@ func _on_restart_battle() -> void:
 	if _in_combat and _combat_paused:
 		_reset_duel_state(true)
 		combat.restart_battle()
+		if _active_enemy_rig:
+			_active_enemy_rig.play_pose("ready", combat.phase_timer * 0.94)
 		cam_director.return_to_duel()
+		cam_director.duel_stage = combat.enemy_stage
 		hud.update_combat_status(combat, progression)
 		hud.show_callout("已重开本场决斗", Color(0.75, 0.90, 1.0), combat.phase_timer * 0.8)
 

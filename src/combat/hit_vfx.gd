@@ -49,12 +49,15 @@ func _init() -> void:
 func _ready() -> void:
 	set_process(not _active_fx.is_empty())
 
-func spawn_sparks(world_pos: Vector3, color: Color, count: int = 16, speed: float = 6.5, delay := 0.0) -> void:
+func spawn_sparks(world_pos: Vector3, color: Color, count: int = 16, speed: float = 6.5, delay := 0.0, swipe := Vector2.ZERO) -> void:
 	if count <= 0:
 		return
 	# A shearing fan with a shorter backspray. Sample once, independent of combat RNG.
 	var axis := _rng.randf_range(0.28, 0.94)
-	if _rng.randf() < 0.5:
+	if not swipe.is_zero_approx():
+		# Screen Y increases downwards; the camera-facing mesh uses +Y up.
+		axis = Vector2(swipe.x, -swipe.y).angle()
+	elif _rng.randf() < 0.5:
 		axis = PI - axis
 	var rays := PackedVector2Array()
 	var reach := clampf(speed / 7.5, 0.15, 1.1)
@@ -63,17 +66,17 @@ func spawn_sparks(world_pos: Vector3, color: Color, count: int = 16, speed: floa
 		var angle := axis + _rng.randf_range(-0.54, 0.54) + (PI if back else 0.0)
 		var length := _rng.randf_range(0.45, 1.0) * reach * (0.70 if back else 1.0)
 		rays.append(Vector2.from_angle(angle) * length)
-	_start(world_pos, color, 0.24, rays, delay)
+	_start(world_pos, color, 0.24, rays, delay, Vector2(swipe.x, -swipe.y).normalized() * reach)
 
 func spawn_super_flash(world_pos: Vector3) -> void:
 	_start(world_pos, Color(1.0, 0.89, 0.48), 0.26)
 
-func _start(world_pos: Vector3, color: Color, life: float, rays := PackedVector2Array(), delay := 0.0) -> void:
+func _start(world_pos: Vector3, color: Color, life: float, rays := PackedVector2Array(), delay := 0.0, slash := Vector2.ZERO) -> void:
 	if _active_fx.size() >= MAX_BURSTS:
 		_active_fx.pop_front()
 	_active_fx.append({
 		"origin": world_pos, "color": color,
-		"age": -maxf(0, delay), "life": life, "rays": rays,
+		"age": -maxf(0, delay), "life": life, "rays": rays, "slash": slash,
 	})
 	set_process(true)
 
@@ -84,6 +87,11 @@ func clear_effects() -> void:
 	set_process(false)
 
 func _process(dt: float) -> void:
+	update_batch(dt)
+
+## A sword can land after this node's process tick. Submit the contact
+## frame before hit stop, without advancing any existing effect's lifetime.
+func update_batch(dt := 0.0) -> void:
 	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var eye := camera.get_camera_transform() if camera else Transform3D.IDENTITY
 	var span := 2.0 / camera.get_camera_projection().y.y if camera else 1.0
@@ -148,7 +156,16 @@ func _draw_impact(fx: Dictionary, t: float) -> void:
 		return
 	var travel := 0.23 + 0.77 * t * (2.0 - t)
 	var fall := Vector2(0, -0.28 * t * t)
+	var slash: Vector2 = fx.slash
 	for i in range(rays.size()):
+		if i < 2 and not slash.is_zero_approx():
+			# Spend two existing facets on a directional glint. The sparks
+			# have barely separated when the first contact frame is held.
+			var hot := 1.0 - smoothstep(0.0, 0.34, t)
+			if hot > 0.0:
+				var axis := slash if i == 0 else slash.orthogonal() * 0.36
+				_shard(axis * -0.42, axis * 0.92, 0.065 * hot, hot)
+			continue
 		var tip := rays[i] * travel + fall
 		var trail := (rays[i] + Vector2(0, -0.36 * t)) * (0.27 - 0.20 * t)
 		_shard(tip - trail, tip, (0.042 if i % 4 == 0 else 0.024) * (1.0 - 0.7 * t))

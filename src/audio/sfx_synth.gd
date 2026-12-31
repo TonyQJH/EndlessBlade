@@ -119,6 +119,7 @@ func _load_cc0_and_synth() -> void:
 	# Motion, not contact: the defender may still evade the incoming blow.
 	_streams["shield_rush"] = _make_noise_whoosh(0.18, 2350.0, 310.0)
 	_streams["charge_rush"] = _make_noise_whoosh(0.32, 245.0, 1900.0)
+	_streams["heavy_land"] = _make_impact(0.31, 119.0, 39.0)
 	_streams["dodge"] = _make_noise_whoosh(0.13, 950.0, 320.0)
 	_streams["rune_gather"] = _make_noise_whoosh(0.22, 260.0, 2450.0)
 	_streams["spell_impact"] = _make_impact(0.21, 154.0, 46.0)
@@ -161,13 +162,19 @@ func play_spell(spell_id: int, resisted := false) -> void:
 	var key: String = SPELL_SFX.get(spell_id, "spell")
 	play(key if _streams.has(key) else "spell", -9.0 if resisted else -4.0)
 
-func play_attack(kind: int) -> void:
+func play_attack(kind: int, weight := 0.0) -> void:
 	var cue: String = ATTACK_SFX[kind]
-	play(cue, -8.0 if cue == "grunt_attack" else -3.0)
+	play(cue, -8.0 if cue == "grunt_attack" else -3.0, 0.035, 1.04 - 0.24 * weight)
 
 static func phase_cue(model: String, style: String) -> String:
 	if model in ["wraith", "skeleton_warrior"]:
 		return "demon_howl"
+	match style:
+		"sidestep": return "dodge"
+		"cross": return "parry"
+		"flourish": return "heavy_slash"
+		"brace": return "shield_block"
+		"wall": return "shield_rush"
 	return "demon_roar" if style in ["roar", "fury_roar"] else "phase_horn"
 
 func play_phase(model: String, style: String) -> void:
@@ -178,7 +185,7 @@ func play_step() -> void:
 	play("step_alt" if _alternate_step else "step", -10.0, 0.04)
 	_alternate_step = not _alternate_step
 
-func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06) -> void:
+func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06, pitch := 1.0) -> void:
 	if muted or _effects_db <= -79.9 or not _streams.has(sfx_name):
 		return
 	var p: AudioStreamPlayer = _players[_next_player]
@@ -187,7 +194,7 @@ func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06)
 	p.volume_db = volume_db + _effects_db
 	# The bind and a normal parry share one recording. A lower, longer
 	# strike distinguishes a bind without layering the same transient.
-	p.pitch_scale = (0.78 if sfx_name == "clash" else 1.0) + randf_range(-pitch_jitter, pitch_jitter)
+	p.pitch_scale = (0.78 if sfx_name == "clash" else pitch) + randf_range(-pitch_jitter, pitch_jitter)
 	p.play()
 
 func _make_wav(samples: PackedByteArray) -> AudioStreamWAV:

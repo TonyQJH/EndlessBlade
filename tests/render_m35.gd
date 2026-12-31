@@ -85,13 +85,15 @@ func _codex() -> void:
 	for id in book.roster.buttons:
 		book.select_enemy(id, true)
 		await _capture(id + "_idle", 3)
-		# Select a signature move from the actual list where possible.
-		if book.sequences.size() > 1:
-			book.sequences.back().pressed.emit()
+		# Keep the paired-blade kick and the mech's own charge in the
+		# review set even after adding a second or third exchange.
+		if book.sequences.size() > 1 and id != "void_stalker":
+			book.sequences[1].pressed.emit()
 		var moves := book.moves
 		var index := 0
 		for i in moves.size():
-			if moves[i].kind != A.SLASH:
+			var signature: bool = moves[i].get("offhand", false) if id == "assassin" else moves[i].kind != A.SLASH
+			if signature:
 				index = i
 				break
 		book.strikes[index].pressed.emit()

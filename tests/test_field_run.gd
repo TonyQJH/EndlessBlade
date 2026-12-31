@@ -34,14 +34,16 @@ const VIALS := ["enc_courtyard", "enc_bridge_titan", "enc_balcony2", "chest_elev
 # Victory screen, before camp: wallet, combat HP before level healing, level,
 # remaining character XP, unspent points, affordable unowned items. Both runs
 # share the opening; the second half checks the actual cost of changing gear.
-const BRIDGE_START := [[710, 1064, 1, 325, 0, 10], [1410, 1042, 1, 795, 0, 16], [2290, 1039, 2, 380, 3, 21]]
+# Seed 204 now selects the polearm thrust (×1.15) and vertical giant
+# opener (×1.40). The replay intentionally takes the first hit in each duel.
+const BRIDGE_START := [[710, 1064, 1, 325, 0, 10], [1410, 1040, 1, 795, 0, 16], [2290, 1039, 2, 380, 3, 21]]
 const BRIDGE_END := {
-	false: [[3010, 1004, 2, 985, 4, 25], [4040, 893, 2, 1379, 6, 30],
-		[5970, 729, 3, 276, 8, 35], [9420, 903, 3, 1009, 8, 44]],
-	true: [[1331, 885, 2, 1355, 3, 11], [2619, 774, 3, 1325, 5, 20],
+	false: [[3010, 1007, 2, 985, 4, 25], [4040, 896, 2, 1379, 6, 30],
+		[5970, 733, 3, 276, 8, 35], [9420, 903, 3, 1009, 8, 44]],
+	true: [[1331, 888, 2, 1355, 3, 11], [2619, 777, 3, 1325, 5, 20],
 		[5032, 797, 4, 1160, 7, 30], [2945, 784, 5, 619, 13, 21]],
 }
-const WELL_START := [[1425, 944, 2, 148, 3, 16], [1915, 1015, 2, 772, 4, 20]]
+const WELL_START := [[1425, 944, 2, 148, 3, 16], [1915, 1013, 2, 772, 4, 20]]
 const WELL_END := {
 	false: [[3575, 916, 2, 1371, 6, 28], [7025, 734, 3, 654, 8, 39]],
 	true: [[2130, 797, 3, 1057, 6, 17], [6443, 779, 5, 172, 12, 35]],

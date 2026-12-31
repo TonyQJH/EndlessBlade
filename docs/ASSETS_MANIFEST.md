@@ -4,7 +4,7 @@
 >
 > **来源与范围**：模型、音频和纹理的 CC0 来源及界面字体的 OFL 许可见 [ASSETS_CREDITS.md](../assets/ASSETS_CREDITS.md)。握姿、盾把、动作、夜空、火焰及部分音效由本项目生成。未使用商业游戏的提取资产。入库或有战斗档案不代表剧情已开放；安卓帧率和包体需在真机导出后测量。
 
-运行覆盖见 [M3.5 复查](M35_REVIEW.md)和[逐人装备、动作及音源清单](m35-opponents.txt)。目前地图 10 个固定对手覆盖五类招式；11 套身体中，9 套可在地图或玩家穿戴中看到，翼魔和机甲可在图鉴中演示，未布置地图遭遇。两份独立走跑动画是备用文件；现役骨骼由 `EBSkinnedRig` 程序驱动。
+运行覆盖见 [M3.5 复查](M35_REVIEW.md)和[逐人装备、动作及音源清单](m35-opponents.txt)。目前地图 10 个固定对手覆盖五类招式；11 套身体中，9 套可在地图或玩家穿戴中看到，翼魔和机甲可在图鉴中演示和调试试战，未布置地图遭遇。两份独立走跑动画是备用文件；现役骨骼由 `EBSkinnedRig` 程序驱动。
 
 ---
 
@@ -143,7 +143,7 @@
 | 行走与装备 | `footstep_stone.ogg` / `footstep_stone_alt.ogg` / `equip_metal.ogg` / `ui_click.ogg` | 交替脚步、换装、选项和物品选择 | Kenney | `[x]` 已入库 |
 | 城堡交互 | `chest_open.ogg` / `coin_clink.ogg` / `gate_grind.ogg` / `potion_pickup.wav` / `potion_drink.wav` | 开箱、拾金、开门、拾取和饮用药水 | Kenney、bonebrah、qubodup | `[x]` 已入库 |
 | 盾牌 | `shield_metal.ogg` / `shield_crack.ogg` | 格挡时叠加顿击，破盾时播放木材断裂声 | rubberduck | `[x]` 已入库 |
-| 程序合成 | 无独立音频文件 | 毒、盾、光、暗各有独立施法音，另有画符聚能与法术接触声；闪避、必杀、盾击、冲撞、元素穿盾、拼刀连点与转阶段号角 | `src/audio/sfx_synth.gd` | 运行时生成 |
+| 程序合成 | 无独立音频文件 | 毒、盾、光、暗各有独立施法音，另有画符聚能与法术接触声；闪避、必杀、盾击、冲撞、重物落地、元素穿盾、拼刀连点与转阶段号角 | `src/audio/sfx_synth.gd` | 运行时生成 |
 | 配乐与胜利号角 | `bgm_menu.mp3` / `bgm_battle.mp3` / `bgm_boss_epic.mp3` / `sfx_victory.mp3` | 探索、普通战、Boss 战切换循环曲，胜利时单次播放号角 | VibeAssets (`tfx956u4jn`/`ym0ar94ejb`/`j50jwl8ag7`/`pgd0maqxl9`) | `[x]` 已入库 |
 
 ---
@@ -153,7 +153,8 @@
 - 探索时打开角色装备、属性加点、铁匠铺、图鉴和设置与存档。背包与商店共用一套检视台，单品和角色均可拖动。试装在独立骨架上操作，用 `preview_stats()` 计算整套数值，包括抗性覆盖和法术升降。只检视盔甲时使用垂手姿势和原始手指，不装配武器或盾。戒指按法术数量、类型和等级生成镶座和切面宝石。
 - `assets/ui/armory.webp` 为 2048×1280 透明图集，每格 128×128，`armory.tres` 保存 146 个物品 ID。来自游戏自己的 3D 检视台，列表没有逐行运行 3D 视口。`assets/ui/citadel-sc.ttf` 为 Noto Sans SC 的静态子集，字体许可在 `assets/ui/OFL.txt` 和字体元数据内。
 - `assets/ui/opponents.webp` 为 896×640 透明头像图集，7 列 × 5 行，每格 128×128；`opponents.tres` 按 ID 索引。仅选中的对手加载到独立转台，退出图鉴后停止演示和渲染。演示沿用战斗的动作和出招音色，后撤水平距离按台面半径缩短。
-- 开战后暂停仅保留继续、重开、撤退、声音与视角反转。交易与角色指令还会在 `src/main.gd` 校验当前状态。战斗 HUD 的左右闪避、盾防、必杀、魔法、暂停、侦查、快进、突刺、拼刀及交互环由 `src/ui/ib_icons.gd` 绘制。
+- `src/core/duel_motion.gd` 由角色实际高度、兵器和连段位置计算出招节奏；`src/characters/regroup_pose.gd` 生成五类对手各两种转阶段动作和玩家的应对姿势。双刃只换刃迹与预警的采样挂点。入场、砸地、受击和倒地沿用已装配的身体与武器，无新增动作文件。
+- 正式战斗暂停仅保留继续、重开、撤退、声音与视角反转。调试版「图鉴 → 试战设置」可选临时装备、对手等级与开场，暂停能切换半速。试战借用城门地面，在独立战斗引擎与临时对手上运行，退出后恢复原状态。交易与角色指令还会在 `src/main.gd` 校验当前状态。战斗图标由 `src/ui/ib_icons.gd` 绘制。
 - `src/ui/effect_glyph.gd` 绘制 8 个元素图标、8 个符文、6 个副词条标记。手绘提示直接使用识别器的笔迹模板，白点为起笔位置。侦查面板以战斗相克与抗性规则计算弱点。
 - `src/combat/hit_vfx.gd` 使用一个 `MultiMesh` 承载兵器火星和必杀闪光，最多同时 10 次爆发、200 个几何片。`src/world/torch_flame.gdshader` 的火焰附着在火把焰口，`src/ui/armory_stage.gdshader` 使用现有石墙贴图生成检视台背景。
 - `src/combat/spell_vfx.gd` 按手、躯干、盾面及脚下位置组织法术。`spell_batch.gd` 生成一张 192×192 无缝噪声纹理与六棱冰晶网格，两批 `MultiMesh` 最多容纳 192 个面片、24 枚冰晶。八系共用 `spell.gdshader` 和一盏无阴影灯，不额外下载贴图、逐粒子建节点或读取屏幕。只有取景脚本在帧渲染结束后读回图像。
@@ -170,6 +171,7 @@ godot --headless --path . --script res://tests/run_tests.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_integration.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_framing.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_enemy_codex.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_practice.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_touch_edges.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_castle_routes.gd
 godot --headless --path . --script res://tests/test_hit_vfx.gd
@@ -190,6 +192,7 @@ godot --path . --audio-driver Dummy --resolution 800x800 --fixed-fps 60 --script
 godot --path . --audio-driver Dummy --resolution 1920x1080 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-m35
 godot --path . --audio-driver Dummy --resolution 1280x720 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-rooms rooms
 godot --path . --audio-driver Dummy --resolution 1920x1080 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-codex codex
+godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_motion.gd -- /tmp/eb-motion motion
 godot --path . --audio-driver Dummy --resolution 1440x810 --disable-vsync --fixed-fps 60 --script res://tests/render_field_duels.gd -- /tmp/eb-live
 godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_spells.gd -- /tmp/eb-spells motion
 godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_spells.gd -- /tmp/eb-spells-tour tour motion
@@ -199,6 +202,10 @@ godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixe
 `render_grips.gd` 默认写到 `user://grip_audit/`，可在命令后加 `-- /绝对路径`。`hands.png` 是角色正面、掌面、侧面、副手、蓄力和挥击；`weapons.png` 是 31 款武器；`shields.png` 比较普通手和巨手持盾的正反面；`helmets.png` 展示 4 套身体 × 8 种头盔基型的正背面。
 
 `render_m35.gd` 默认采样菜单、六类进攻、拼刀、突刺、法术、处决、战后结算和同一角色的属性暂分。输出路径之后加 `ui` 只复查菜单，加 `rooms` 采样十处战点的对峙、转场、终结，`duels` 只取对峙。`codex` 每次输出 87 张：入口与侦查、35 人的待机与蓄力、6 人的出招与收招、后撤暂停及侧面落地和前冲。另用 `--resolution 1560x720` 或 `1024x768` 复查时请分开输出目录。
+
+`test_practice.gd` 和 `render_motion.gd` 需要带调试功能的 Godot。后者打开实际[试战界面](screenshots/m35/practice.webp)，比较五类首招预期时间与首次扣血帧，再查闪避砸地、连续三刀的接触和顿帧，以及城堡内的[十种转场](screenshots/m35/regroup.webp)。测试主动触发破防和生命阈值。把 `motion` 改为 `ui` 只拍设置和暂停界面。
+
+`motion` 额外保存双刃与巨锤的两组序列。[出招对照](screenshots/m35/attack-tempo.webp)从 `*-swing-000.png` 到 `*-swing-110.png`，每两帧取一张，左右同步、半速播放，命中时间用日志帧号除以 60；[第三阶段](screenshots/m35/phase-three.webp)取 `assassin-cut-*`、`iron_golem-cut-*`，每三帧一张、每张 50 ms，按原速依次播放。两者均不插帧。
 
 `render_field_duels.gd` 复用中高阶配装的触摸输入，不直接指定姿势。保存备战、画符、举盾、首次接触、松盾和可招架场次的交锋前后帧，打印每场内的帧号、战斗时钟和几何间距。固定模拟时间步不能用于测帧率，`Dummy` 音频驱动也不能验收听感。
 

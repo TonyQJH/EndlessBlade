@@ -817,7 +817,10 @@ func _test_cutscene_and_impact() -> void:
 	game.combat._enter_break(EBTypes.BreakKind.PARRY)
 	game._on_combat_swipe(Vector2.ZERO, Vector2(200, 0))
 	game._step_combat(0.01)
-	for i in 5:
+	var lead := game.player_rig.contact_delay(false)
+	_expect(is_equal_approx(game._impact_delay, lead) and not game._pending_cut.is_empty(),
+		"The equipped weapon determines the lead into hit stop")
+	for i in ceili(lead * 60) - 1:
 		game._physics_process(1.0 / 60.0)
 	Input.action_press("shield_block")
 	game._physics_process(1.0 / 60.0)

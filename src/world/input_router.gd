@@ -35,6 +35,7 @@ var _look_last: Vector2 = Vector2.ZERO
 var _mouse_look_down: bool = false
 
 var _swipe_finger: int = -1 # -2 denotes desktop mouse
+var _committed := false
 var _swipe_start: Vector2 = Vector2.ZERO
 var _swipe_points: PackedVector2Array = PackedVector2Array()
 var _rune_finger: int = -1
@@ -59,6 +60,7 @@ func cancel_contacts() -> void:
 	_look_finger = -1
 	_mouse_look_down = false
 	_swipe_finger = -1
+	_committed = false
 	_rune_finger = -1
 	_shield_finger = -1
 	joy_active = false
@@ -171,6 +173,7 @@ func cancel_shield_gesture() -> void:
 
 func _start_swipe(finger: int, pos: Vector2) -> void:
 	_swipe_finger = finger
+	_committed = false
 	_swipe_start = pos
 	_swipe_points = PackedVector2Array([pos])
 
@@ -196,7 +199,18 @@ func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 				_start_swipe(finger, _shield_start)
 	if finger != _swipe_finger:
 		return
+	if _committed:
+		# The contact is spent, even if the blade has opened a tap QTE.
+		if not motion:
+			_swipe_finger = -1
+		return
 	if motion:
+		# A clear free-hand stroke starts on the drag, not after the finger
+		# stops. A second finger while guarding must still be cancellable.
+		if not from_shield and _shield_finger == -1 and pos.distance_to(_swipe_start) >= EBGestureDetector.DEFAULT_MIN_SWIPE_PX * 1.5:
+			_committed = true
+			_finish_combat_stroke(pos)
+			return
 		_swipe_points.append(pos)
 		combat_swipe_preview.emit(_swipe_points)
 	else:

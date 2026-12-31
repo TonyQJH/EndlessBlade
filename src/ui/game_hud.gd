@@ -45,6 +45,12 @@ var _top_bar: Control
 var armory_menu: EBArmoryMenu
 var _modal_blocker: Control
 var _combat_pause_modal: PanelContainer
+var practice_rate := 0.0
+var practice_result := ""
+var _cp_title: Label
+var _cp_resume: Button
+var _cp_restart: Button
+var _cp_retreat: Button
 var _cp_mute_btn: Button
 var _cp_inv_btn: Button
 var _scout_panel: Control
@@ -751,24 +757,20 @@ func _build_menu_panel(root: Control) -> void:
 	vb.add_theme_constant_override("separation", 16)
 	_combat_pause_modal.add_child(vb)
 
-	var title := Label.new()
-	title.text = "战斗已暂停"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
-	vb.add_child(title)
-
-	var b_resume := _make_text_btn("继续战斗", Vector2(0, 62), Color(0.20, 0.46, 0.28))
-	b_resume.pressed.connect(combat_resume_pressed.emit)
-	vb.add_child(b_resume)
-
-	var b_restart := _make_text_btn("重新开始本场战斗", Vector2(0, 62), Color(0.48, 0.34, 0.16))
-	b_restart.pressed.connect(restart_battle_pressed.emit)
-	vb.add_child(b_restart)
-
-	var b_retreat := _make_text_btn("退出战斗，返回城堡", Vector2(0, 62), Color(0.52, 0.18, 0.18))
-	b_retreat.pressed.connect(retreat_battle_pressed.emit)
-	vb.add_child(b_retreat)
+	_cp_title = Label.new()
+	_cp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cp_title.add_theme_font_size_override("font_size", 28)
+	_cp_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+	vb.add_child(_cp_title)
+	_cp_resume = _make_text_btn("继续战斗", Vector2(0, 62), Color(0.20, 0.46, 0.28))
+	_cp_resume.pressed.connect(combat_resume_pressed.emit)
+	vb.add_child(_cp_resume)
+	_cp_restart = _make_text_btn("", Vector2(0, 62), Color(0.48, 0.34, 0.16))
+	_cp_restart.pressed.connect(restart_battle_pressed.emit)
+	vb.add_child(_cp_restart)
+	_cp_retreat = _make_text_btn("", Vector2(0, 62), Color(0.52, 0.18, 0.18))
+	_cp_retreat.pressed.connect(retreat_battle_pressed.emit)
+	vb.add_child(_cp_retreat)
 
 	var sep := ColorRect.new()
 	sep.custom_minimum_size = Vector2(0, 2)
@@ -785,7 +787,7 @@ func _build_menu_panel(root: Control) -> void:
 
 	_cp_inv_btn = _make_text_btn("", Vector2(0, 56), Color(0.20, 0.25, 0.35))
 	_cp_inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cp_inv_btn.pressed.connect(func(): combat_setting_toggled.emit("invert_y"))
+	_cp_inv_btn.pressed.connect(func(): combat_setting_toggled.emit("practice_speed" if practice_rate > 0 else "invert_y"))
 	opt_row.add_child(_cp_inv_btn)
 
 	# 2) Full 5-Page Non-Combat Armory & Character Suite (Character/Equip + Stats + 146 Store + Codex + Options)
@@ -833,6 +835,7 @@ func _make_text_btn(txt: String, sz: Vector2, bg: Color) -> Button:
 
 # ===================== PUBLIC HUD API =====================
 func set_mode_combat(in_combat: bool) -> void:
+	practice_result = ""
 	_cancel_presses()
 	close_rune_pad()
 	set_cutscene_active(false)
@@ -922,16 +925,25 @@ func update_explore_status(prog: EBProgression) -> void:
 	_explore_stats.visible = not _explore_stats.disabled and not is_any_overlay_open()
 	_explore_stats.text = "属性加点   %d" % prog.skill_points
 
-func update_combat_status(eng: EBCombatEngine, prog: EBProgression) -> void:
-	var pr := clampf(float(eng.player_hp) / float(maxi(1, eng.player_max_hp)), 0.0, 1.0)
+func update_combat_health(eng: EBCombatEngine, pending_cut: Dictionary = {}) -> void:
+	# The engine accepts the cut inside the break window. Show just its HP
+	# deltas on blade contact; intervening spell ticks must still be visible.
+	var player_hp := eng.player_hp - int(pending_cut.get("healed", 0))
+	var enemy_hp := eng.enemy_hp + int(pending_cut.get("damage", 0))
+	var pr := clampf(float(player_hp) / float(maxi(1, eng.player_max_hp)), 0.0, 1.0)
 	_p_hp_fill.size.x = 552.0 * pr
 	_p_hp_fill.color = Color(0.18, 0.72, 0.36) if pr > 0.35 else Color(0.86, 0.22, 0.18)
-	_p_hp_lbl.text = "%d / %d" % [eng.player_hp, eng.player_max_hp]
-	_p_meta_lbl.text = "Lv.%d · 第 %d 轮回" % [prog.level, prog.bloodline]
-
-	var er := clampf(float(eng.enemy_hp) / float(maxi(1, eng.enemy_max_hp)), 0.0, 1.0)
+	_p_hp_lbl.text = "%d / %d" % [player_hp, eng.player_max_hp]
+	var er := clampf(float(enemy_hp) / float(maxi(1, eng.enemy_max_hp)), 0.0, 1.0)
 	_e_hp_fill.size.x = 552.0 * er
-	_e_hp_lbl.text = "%d / %d" % [eng.enemy_hp, eng.enemy_max_hp]
+	_e_hp_lbl.text = "%d / %d" % [enemy_hp, eng.enemy_max_hp]
+
+func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut: Dictionary = {}) -> void:
+	update_combat_health(eng, pending_cut)
+	_p_meta_lbl.text = "Lv.%d · 第 %d 轮回" % [prog.level, prog.bloodline]
+	if practice_rate > 0:
+		_p_meta_lbl.text = "试战  ·  %s  ·  不计进度" % ("半速" if practice_rate < 1.0 else "常速")
+
 	_e_name_lbl.text = "%s   Lv.%d    ·    阶段 %d" % [str(eng.enemy.get("name_zh", "泰坦")), int(eng.enemy.get("level", 1)), eng.enemy_stage]
 	_update_enemy_effects(eng)
 
@@ -1222,6 +1234,17 @@ func set_combat_pause_visible(show_pause: bool, settings: Dictionary = {}) -> vo
 	if show_pause:
 		close_rune_pad()
 		armory_menu.visible = false
+		var training := practice_rate > 0.0
+		_cp_title.text = "试战已暂停" if training else "战斗已暂停"
+		if not practice_result.is_empty():
+			_cp_title.text = practice_result
+		_cp_resume.visible = practice_result.is_empty()
+		_cp_restart.text = "再练一次" if training else "重新开始本场战斗"
+		_cp_retreat.text = "返回图鉴" if training else "退出战斗，返回城堡"
+		_cp_mute_btn.visible = not training
+		if training:
+			_cp_inv_btn.text = "切换至半速  0.5×" if practice_rate == 1.0 else "切换至常速  1×"
+			return
 		_cp_mute_btn.text = "声音：关闭" if bool(settings.get("muted", false)) else "声音：开启"
 		_cp_inv_btn.text = "反转 Y 轴：开" if bool(settings.get("invert_y", false)) else "反转 Y 轴：关"
 

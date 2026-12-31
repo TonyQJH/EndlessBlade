@@ -64,6 +64,12 @@ var _cutscene_fwd: Vector3 = Vector3.FORWARD
 var _cutscene_right: Vector3 = Vector3.RIGHT
 var _cutscene_height: float = 2.0
 var _cutscene_clock: float = 0.0
+var _cutscene_length := 2.38
+var _style := "retreat"
+var _family := Family.SWORD_SHIELD
+var _entry_left := 0.0
+var _slam_left := 0.0
+var _kick := Vector2.ZERO
 
 var _shake_trauma: float = 0.0
 var _shake_phase: float = 0.0
@@ -165,7 +171,7 @@ static func _shot(enemy: Dictionary, height: float, spacing: float) -> Shot:
 				Family.HEAVY_SHIELD:
 					shot = Shot.new(Vector3(2.47, 1.60, 1.44), 43.0 + 6.0 * giant, 0.63, -2.3)
 				Family.GIANT_TITAN:
-					shot = Shot.new(Vector3(1.68, 0.95, 1.42), 47.5 + 7.0 * giant, 0.72, 2.6)
+					shot = Shot.new(Vector3(1.68, 0.95, 1.42), 49.5 + 7.0 * giant, 0.755, 2.6)
 				_:
 					shot = Shot.new(Vector3(1.82, 1.80, 1.56), 41.5 + 12.0 * giant, 0.61, 0.0)
 	# Long player weapons move the fighters apart. Split the difference
@@ -242,6 +248,10 @@ func enter_duel(player_pos: Vector3, enemy_pos: Vector3, enemy_height := 2.2, we
 	# attack hand and first part of the weapon below the status strip.
 	_zoom_look_at = _duel_look_at.lerp(enemy_pos + Vector3.UP * aim, 0.12) + Vector3.UP * enemy_height * 0.08
 	duel_stage = 1
+	_family = enemy.get("archetype", Family.SWORD_SHIELD)
+	_entry_left = 0.62
+	_slam_left = 0.0
+	_kick = Vector2.ZERO
 	break_focus = false
 	stab_focus = false
 	_shake_trauma = 0.0
@@ -272,48 +282,79 @@ func set_clash_zoom(active: bool) -> void:
 		return
 	mode = CamMode.CLASH_ZOOM if active else CamMode.DUEL
 
-## Dramatic 2/3 HP & 1/3 HP mid-battle cutscene low-angle sweep around the enemy!
-func enter_mid_battle_cutscene(enemy_pos: Vector3, enemy_height: float = 2.2) -> void:
+func enter_mid_battle_cutscene(enemy_pos: Vector3, enemy_height := 2.2, style := "retreat", duration := 2.38) -> void:
 	_cutscene_center = enemy_pos
 	_cutscene_height = enemy_height
 	_cutscene_clock = 0.0
+	_cutscene_length = maxf(duration, 0.05)
+	_style = style
+	_entry_left = 0.0
 	mode = CamMode.CUTSCENE
 
-## Dramatic 0 HP Death Execution low-angle orbit!
-func enter_execution_camera(enemy_pos: Vector3, enemy_height: float = 2.2) -> void:
+func enter_execution_camera(enemy_pos: Vector3, enemy_height := 2.2, duration := 1.55) -> void:
 	_cutscene_center = enemy_pos
 	_cutscene_height = enemy_height
 	_cutscene_clock = 0.0
+	_cutscene_length = duration
+	_entry_left = 0.0
 	mode = CamMode.EXECUTION
 
 func return_to_duel() -> void:
 	cutscene_speed = 1.0
+	_entry_left = 0.0
+	_slam_left = 0.0
+	_kick = Vector2.ZERO
+	_shake_trauma = 0.0
 	stab_focus = false
 	break_focus = false
 	mode = CamMode.DUEL
 
 func return_to_explore() -> void:
 	cutscene_speed = 1.0
+	_kick = Vector2.ZERO
+	_shake_trauma = 0.0
 	stab_focus = false
 	break_focus = false
 	mode = CamMode.EXPLORE
 	_duel_key.visible = false
 
-func add_shake(amount: float) -> void:
+func add_shake(amount: float, direction := Vector2.ZERO) -> void:
 	_shake_trauma = clampf(_shake_trauma + amount, 0.0, 1.0)
+	_kick = (_kick + direction * amount * 0.10).limit_length(0.09)
+
+func follow_missed_smash() -> void:
+	# Only after the dodge has been judged. Keep the full windup stable,
+	# then briefly include the ground where the hammer lands.
+	_slam_left = 0.43
+
+## New poses settle into a different bearing, but never cross the axis of
+## the fight. The weapon's projected direction must remain parryable.
+func _stage_eye(push: float) -> Vector3:
+	var pos := _duel_cam_pos.lerp(_zoom_cam_pos, push)
+	if duel_stage == 2:
+		if _family == Family.POLEARM:
+			# A higher lens turns the near end of a cross-body sweep into
+			# a diagonal parry. Read the long shaft from below the first eye.
+			return pos - Vector3.UP * 0.27 - _cutscene_fwd * 0.16
+		return pos + _cutscene_right * 0.21 + Vector3.UP * 0.21
+	if duel_stage == 3:
+		return pos - _cutscene_right * 0.12 - Vector3.UP * 0.13
+	return pos
+
+func _aspect_allowance() -> float:
+	return 5.0 * (1.0 - smoothstep(1.30, 1.70, get_viewport().get_visible_rect().size.aspect()))
 
 func _process(dt: float) -> void:
 	if _follow_target == null:
 		return
 
 	_shake_trauma = maxf(0.0, _shake_trauma - dt * 2.5)
+	_slam_left = maxf(0.0, _slam_left - dt)
 	_shake_phase += dt * 44.0
 	var shake_mag: float = _shake_trauma * _shake_trauma * 0.24
-	var shake_off := Vector3(
-		sin(_shake_phase * 1.3) * shake_mag,
-		cos(_shake_phase * 1.7) * shake_mag,
-		0.0
-	)
+	_kick *= exp(-dt * 13.0)
+	var shake_off := camera.global_basis.x * (sin(_shake_phase * 1.3) * shake_mag + _kick.x) \
+		+ camera.global_basis.y * (cos(_shake_phase * 1.7) * shake_mag - _kick.y)
 
 	var desired_pos: Vector3
 	var desired_look: Vector3
@@ -345,44 +386,107 @@ func _process(dt: float) -> void:
 			desired_fov = clampf(2.0 * rad_to_deg(atan2(half_height, desired_pos.distance_to(desired_look))), 42.0, 68.0)
 		CamMode.CUTSCENE:
 			_cutscene_clock += dt * cutscene_speed
-			# Stay on the open shoulder. Passing through zero azimuth puts
-			# the camera directly behind the player's back and shield.
-			var t := smoothstep(0.0, 1.48, _cutscene_clock)
-			if duel_stage == 3:
-				t = 1.0 - t
-			var ang := lerpf(0.72, 1.35, t)
-			var dist := maxf(2.75, _cutscene_height * 1.18)
+			var t := clampf(_cutscene_clock / _cutscene_length, 0, 1)
+			if _style == "kneel":
+				t = minf(t, 0.52)
+			# First show the separation, then the weapon or face. Settle on
+			# the next playable shot before accepting the next attack.
+			var pan := smoothstep(0.07, 0.71, t)
+			var close := smoothstep(0.23, 0.59, t)
+			var out := smoothstep(0.69, 0.97, t)
+			var ang := lerpf(0.78, 1.31, pan if duel_stage != 3 else 1.0 - pan)
+			var dist := maxf(2.85, _cutscene_height * 1.33)
+			var lift := lerpf(0.51, 0.71, pan)
+			var aim := 0.61 + close * 0.13
+			var lens := 50.0 - 10.0 * close
+			match _family:
+				Family.GIANT_TITAN:
+					lift = lerpf(0.43, 0.32, pan)
+					dist *= 1.27
+					if _style == "fury_roar":
+						# Lead the head down to the floor, then stay there through
+						# the impact. Do not chase the weapon on the way back up.
+						var drop := smoothstep(0.38, 0.56, t) * (1.0 - smoothstep(0.69, 0.89, t))
+						aim += 0.19 * smoothstep(0.12, 0.34, t) * (1.0 - drop) - 0.33 * drop
+						lens += 5.0 * drop
+					else:
+						aim += 0.13 * sin(t * PI)
+				Family.HEAVY_SHIELD:
+					if _style == "wall":
+						ang = lerpf(1.18, 0.67, pan)
+						lift = 0.69 - 0.15 * pan
+						aim += 0.075 * close
+					else:
+						ang = lerpf(0.70, 1.36, pan)
+						lift = 0.64 + 0.27 * pan
+					dist *= 1.21
+				Family.DUAL_BLADE:
+					if _style == "cross":
+						ang = lerpf(0.69, 1.00, pan)
+						lift = lerpf(0.44, 0.56, pan)
+					else:
+						ang = lerpf(1.41, 0.75, pan)
+						lift = lerpf(0.82, 0.46, pan)
+				Family.POLEARM:
+					dist *= 1.17
+					lift = 0.48 + 0.35 * pan
+			if _style == "kneel":
+				aim = 0.52
+			var push := 0.28 * (duel_stage - 1)
 			var radial := (-_cutscene_fwd * cos(ang) + _cutscene_right * sin(ang)).normalized()
-			desired_pos = _cutscene_center + radial * dist + Vector3.UP * lerpf(_cutscene_height * 0.33, _cutscene_height * 0.65, t)
-			desired_look = _cutscene_center + _cutscene_fwd * 0.27 + Vector3.UP * (_cutscene_height * 0.70)
-			desired_bank = _duel_bank * 1.7
-			desired_fov = 48.0
+			desired_pos = _cutscene_center + radial * dist + Vector3.UP * _cutscene_height * lift
+			desired_look = _cutscene_center + _cutscene_fwd * (0.06 + 0.25 * close) + Vector3.UP * (_cutscene_height * aim)
+			desired_pos = desired_pos.lerp(_stage_eye(push), out)
+			desired_look = desired_look.lerp(_duel_look_at.lerp(_zoom_look_at, push), out)
+			desired_bank = _duel_bank * lerpf(1.85, 1.0 + 0.55 * push, out)
+			desired_fov = lerpf(lens, _duel_fov - 2.5 * push, out) + _aspect_allowance()
 		CamMode.EXECUTION:
 			_cutscene_clock += dt
-			var fallen := smoothstep(0.22, 1.12, _cutscene_clock)
-			var ang := 0.92 + minf(0.74, _cutscene_clock * 0.60)
+			var t := _cutscene_clock / _cutscene_length
+			var heavy := _family == Family.GIANT_TITAN
+			var fallen := smoothstep(0.40 if heavy else 0.26, 0.86, t)
+			var ang := 0.96 + 0.65 * smoothstep(0.19, 0.91, t)
+			var dist := maxf(3.20, _cutscene_height * 1.35)
+			var lift := clampf(_duel_cam_pos.y - _cutscene_center.y, 1.10, 1.95)
+			match _family:
+				Family.DUAL_BLADE:
+					ang = 1.53 - 0.76 * smoothstep(0.15, 0.72, t)
+					lift = 1.22
+				Family.POLEARM:
+					dist += 0.46
+				Family.HEAVY_SHIELD:
+					ang += 0.27 * (1.0 - fallen)
+					lift = 1.88
+				Family.GIANT_TITAN:
+					lift = 0.85
+					dist += 0.44 * fallen
 			var radial := (-_cutscene_fwd * cos(ang) + _cutscene_right * sin(ang)).normalized()
 			var center := _cutscene_center - _cutscene_fwd * (0.70 - 0.76 * fallen)
-			var lift := clampf(_duel_cam_pos.y - _cutscene_center.y, 1.10, 1.95)
-			desired_pos = center + radial * maxf(3.20, _cutscene_height * 1.35) + Vector3.UP * lerpf(lift, 2.30, fallen)
+			desired_pos = center + radial * dist + Vector3.UP * lerpf(lift, 2.30, fallen)
 			desired_look = center + Vector3.UP * lerpf(_cutscene_height * 0.61, 0.77, fallen)
-			desired_fov = 48.0
+			desired_fov = 47.0 + _aspect_allowance() + 4.0 * fallen
 		_:
 			# No sway or per-move tracking during tells. Only move in when
 			# the player has an opening; reframe after the stage inserts.
 			var push := 1.0 if break_focus or mode == CamMode.DUEL_ZOOMED else 0.28 * (duel_stage - 1)
-			desired_pos = _duel_cam_pos.lerp(_zoom_cam_pos, push)
+			_entry_left = maxf(0, _entry_left - dt)
+			desired_pos = _stage_eye(push)
+			desired_pos += (_cutscene_right * 0.43 - _cutscene_fwd * 0.25) * smoothstep(0.0, 0.62, _entry_left)
 			desired_look = _duel_look_at.lerp(_zoom_look_at, 0.18 if break_focus else push)
 			desired_bank = _duel_bank * (1.0 + 0.55 * push)
 			desired_fov = _duel_fov - 2.5 * push
-			var screen := get_viewport().get_visible_rect().size
-			desired_fov += 5.0 * (1.0 - smoothstep(1.30, 1.70, screen.aspect()))
+			desired_fov += _aspect_allowance()
+			if _slam_left > 0.0 and not break_focus:
+				var dip := smoothstep(0.0, 0.31, _slam_left)
+				desired_look.y -= _cutscene_height * 0.67 * dip
+				desired_pos -= _cutscene_fwd * 0.48 * dip
+				desired_fov += 7.0 * dip
 
 	if stab_focus and mode in [CamMode.DUEL, CamMode.DUEL_ZOOMED]:
 		var chest := _cutscene_center + Vector3.UP * (_cutscene_height * 0.65)
 		desired_look = desired_look.lerp(chest, 0.48)
 		desired_fov -= 5.0
-	var k: float = 1.0 if relocated else minf(1.0, dt * _blend_speed)
+	var k: float = 1.0 if relocated else minf(1.0, dt * _blend_speed * (cutscene_speed if mode == CamMode.CUTSCENE else 1.0))
 	var eye := camera.global_position.lerp(desired_pos + shake_off, k)
 	# Check the interpolated, shaken eye too. A safe destination does not
 	# guarantee a clear path through a doorway during an orbit or close-up.

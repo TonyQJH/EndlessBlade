@@ -6,6 +6,7 @@ extends Control
 signal closed
 signal selection_pressed
 signal demo_strike(kind: int)
+signal practice_requested(options: Dictionary)
 signal equip_requested(item_id: String)
 signal sell_requested(item_id: String)
 signal buy_requested(item_id: String, auto_equip: bool)

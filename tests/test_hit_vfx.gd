@@ -43,6 +43,15 @@ func _run() -> void:
 	_expect(fx.multimesh.visible_instance_count == 20, "The contact sparks are visible as hit stop begins")
 	fx.clear_effects()
 
+	fx.points.clear()
+	fx.spawn_sparks(Vector3.ZERO, Color.WHITE, 10, 6.5, 0.0, Vector2.DOWN)
+	fx.update_batch()
+	_expect(fx.multimesh.visible_instance_count == 10 and fx.points[0].direction_to(fx.points[1]).is_equal_approx(Vector3.DOWN)
+		and fx._active_fx[0].age == 0.0, "Downward swipe glints along the edge in the frozen frame without adding facets")
+	fx._process(0.10)
+	_expect(fx.multimesh.visible_instance_count == 8, "Only the short contact flash fades before the backspray")
+	fx.clear_effects()
+
 	var camera := Camera3D.new()
 	root.add_child(camera)
 	camera.make_current()

@@ -3,6 +3,7 @@ extends RefCounted
 
 ## Combat profiles and attack families. Castle placement is defined in
 ## EBCastleMap; having a profile here does not open a story encounter.
+const Motion := preload("res://src/core/duel_motion.gd")
 
 static func all_standard_enemy_ids() -> Array[String]:
 	return [
@@ -34,9 +35,10 @@ static func stage_chain(chain: Array, stage: int, with_stepback := false) -> Arr
 	var speed := 1.0 if stage == 1 else (0.92 if stage == 2 else 0.85)
 	var result := []
 	if with_stepback and allows_stepback(chain, stage):
+		var weight := float(chain[0].get("weight", 0.0))
 		result.append(make_move(
 			EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE,
-			0.72 * speed, 0.22, 0.22, 1.15, EBTypes.DodgeSide.EITHER,
+			(0.72 + 0.23 * weight) * speed, 0.22 + 0.10 * weight, 0.22 + 0.16 * weight, 1.15, EBTypes.DodgeSide.EITHER,
 			{"parryable": false, "blockable": true, "stab_chance": 0.45}))
 	for move: Dictionary in chain:
 		var copy := move.duplicate(true)
@@ -99,6 +101,11 @@ static func _dual_blade_chains(speed: float, el: int = EBTypes.Element.NONE) -> 
 			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.KICK, w * 0.95, 0.22, 0.22, 1.15, EBTypes.DodgeSide.EITHER),
 			make_move(EBTypes.Dir8.UP_RIGHT, EBTypes.AttackKind.SLASH, w * 0.88, 0.20, 0.28, 1.25, EBTypes.DodgeSide.RIGHT, {"element": el, "clash_chance": 0.4}),
 		],
+		[
+			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.BASH, w * 1.08, 0.22, 0.21, 1.1),
+			make_move(EBTypes.Dir8.DOWN_LEFT, EBTypes.AttackKind.SLASH, w, 0.20, 0.19, 0.95, EBTypes.DodgeSide.LEFT, {"element": el}),
+			make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, w * 0.95, 0.21, 0.26, 1.15, EBTypes.DodgeSide.RIGHT, {"element": el}),
+		],
 	]
 
 static func _polearm_chains(speed: float, el: int = EBTypes.Element.NONE) -> Array:
@@ -109,6 +116,11 @@ static func _polearm_chains(speed: float, el: int = EBTypes.Element.NONE) -> Arr
 			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.THRUST, w * 0.9, 0.20, 0.24, 1.15, EBTypes.DodgeSide.EITHER, {"element": el}),
 			make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, w * 0.92, 0.22, 0.28, 1.25, EBTypes.DodgeSide.LEFT, {"element": el}),
 		],
+		[
+			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.THRUST, w * 1.12, 0.23, 0.20, 1.15, EBTypes.DodgeSide.EITHER, {"element": el}),
+			make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, w, 0.22, 0.22, 1.0, EBTypes.DodgeSide.LEFT, {"element": el}),
+			make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, w, 0.25, 0.33, 1.25, EBTypes.DodgeSide.RIGHT, {"element": el}),
+		],
 	]
 
 static func _heavy_shield_chains(speed: float, el: int = EBTypes.Element.NONE) -> Array:
@@ -118,6 +130,11 @@ static func _heavy_shield_chains(speed: float, el: int = EBTypes.Element.NONE) -
 			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.BASH, w, 0.24, 0.26, 1.3, EBTypes.DodgeSide.EITHER),
 			make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, w * 0.95, 0.22, 0.26, 1.25, EBTypes.DodgeSide.RIGHT, {"element": el, "dodgeable": false}),
 			make_move(EBTypes.Dir8.DOWN_LEFT, EBTypes.AttackKind.SLASH, w * 0.92, 0.22, 0.30, 1.4, EBTypes.DodgeSide.LEFT, {"element": el, "clash_chance": 0.5}),
+		],
+		[
+			make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, w, 0.24, 0.30, 1.2, EBTypes.DodgeSide.LEFT, {"element": el}),
+			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.BASH, w * 0.82, 0.22, 0.24, 1.15),
+			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH, w * 1.04, 0.26, 0.35, 1.45, EBTypes.DodgeSide.EITHER, {"element": el}),
 		],
 	]
 
@@ -134,6 +151,13 @@ static func _giant_titan_chains(speed: float, el: int = EBTypes.Element.NONE, in
 		chains.append([
 			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE, w * 1.05, 0.26, 0.34, 1.7, EBTypes.DodgeSide.EITHER, {"element": el, "stab_chance": 1.0}),
 		])
+	# A short punch between two long arcs. Read the free fist instead
+	# of the hammer; the shield won't stop this one.
+	chains.append([
+		make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.TITAN_SMASH, w, 0.26, 0.34, 1.4, EBTypes.DodgeSide.EITHER, {"element": el}),
+		make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.BASH, w * 0.75, 0.23, 0.26, 1.1),
+		make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.TITAN_SMASH, w, 0.26, 0.37, 1.6, EBTypes.DodgeSide.RIGHT, {"element": el}),
+	])
 	return chains
 
 static func _chains_for_arch(arch: int, speed: float, el: int) -> Array:
@@ -149,7 +173,8 @@ static func build_enemy(
 	bloodline: int = 1,
 	god_king_kills: int = 0,
 	player_level: int = 1,
-	rng: RandomNumberGenerator = null
+	rng: RandomNumberGenerator = null,
+	level_override := 0
 ) -> Dictionary:
 	var bl_mag: int = maxi(1, absi(bloodline))
 	var base_scale: int = maxi(1, bl_mag)
@@ -191,7 +216,7 @@ static func build_enemy(
 
 	if std.has(enemy_id):
 		var d: Array = std[enemy_id]
-		var lv: int = int(d[3]) + (base_scale - 1) * int(d[4])
+		var lv: int = level_override if level_override > 0 else int(d[3]) + (base_scale - 1) * int(d[4])
 		return _pack(
 			enemy_id, String(d[0]), String(d[1]), int(d[2]), lv,
 			int(d[5]) + lv * int(d[6]),
@@ -205,13 +230,13 @@ static func build_enemy(
 	var e: Dictionary = {}
 	match enemy_id:
 		"the_dark_knight":
-			var lv: int = 15 + (base_scale - 1) * 10
+			var lv: int = level_override if level_override > 0 else 15 + (base_scale - 1) * 10
 			e = _pack(enemy_id, "暗黑骑士", "The Dark Knight", A.SWORD_SHIELD, lv,
 				750 + lv * 95, 42 + lv * 7, E.DARK, [E.DARK],
 				_sword_shield_chains(1.15, E.DARK), 900 + lv * 90, 950 + lv * 95, true, "#1c1a24")
 			e["is_dark_knight"] = true
 		"the_god_king":
-			var lv: int = 50 * (god_king_kills + 1)
+			var lv: int = level_override if level_override > 0 else 50 * (god_king_kills + 1)
 			var resists: Array = [E.SPECTRUM] if (bloodline >= 2 or god_king_kills >= 1) else [E.DARK]
 			e = _pack(enemy_id, "不死之王", "The God King", A.SWORD_SHIELD, lv,
 				1800 + lv * 140, 65 + lv * 8, E.LIGHT, resists,
@@ -220,28 +245,28 @@ static func build_enemy(
 			e["has_three_phases"] = true
 			e["unlocks_on_kill"] = "wpn_endless_blade"
 		"kuero":
-			var lv: int = 150 + maxi(0, god_king_kills - 1) * 50
+			var lv: int = level_override if level_override > 0 else 150 + maxi(0, god_king_kills - 1) * 50
 			e = _pack(enemy_id, "库埃罗", "Kuero", A.DUAL_BLADE, lv,
 				5200 + lv * 120, 140 + lv * 6, E.FIRE, [E.FIRE, E.ICE],
 				_dual_blade_chains(1.32, E.FIRE), 25000, 16000, true, "#8c2d2d")
 			e["drop_item"] = "rng_dragoor_scale"
 			e["deathless_key"] = "kuero"
 		"gortoel":
-			var lv: int = 200 + maxi(0, god_king_kills - 1) * 50
+			var lv: int = level_override if level_override > 0 else 200 + maxi(0, god_king_kills - 1) * 50
 			e = _pack(enemy_id, "戈托尔", "Gortoel", A.GIANT_TITAN, lv,
 				7500 + lv * 135, 185 + lv * 6, E.SHOCK, [E.SHOCK, E.POISON],
 				_giant_titan_chains(1.18, E.SHOCK), 40000, 24000, true, "#4d5948")
 			e["drop_item"] = "shd_dragoor_bone"
 			e["deathless_key"] = "gortoel"
 		"ealoseum":
-			var lv: int = 250 + maxi(0, god_king_kills - 1) * 50
+			var lv: int = level_override if level_override > 0 else 250 + maxi(0, god_king_kills - 1) * 50
 			e = _pack(enemy_id, "埃洛修姆", "Ealoseum", A.HEAVY_SHIELD, lv,
 				9600 + lv * 145, 220 + lv * 7, E.DRAIN, [E.SHOCK, E.DARK, E.LIGHT],
 				_heavy_shield_chains(1.35, E.DRAIN), 65000, 36000, true, "#2f3c4f")
 			e["drop_item"] = "wpn_dragoor_blade"
 			e["deathless_key"] = "ealoseum"
 		"zero_mech":
-			var lv: int = 300 + maxi(0, god_king_kills - 1) * 50
+			var lv: int = level_override if level_override > 0 else 300 + maxi(0, god_king_kills - 1) * 50
 			var pool: Array = [E.FIRE, E.ICE, E.SHOCK, E.POISON, E.LIGHT, E.DARK]
 			var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
 			if rng == null:
@@ -257,7 +282,7 @@ static func build_enemy(
 			e["random_resistance_count"] = picked.size()
 			e["follow_up_enemy"] = "archarin"
 		"archarin":
-			var lv: int = maxi(1, player_level)
+			var lv: int = level_override if level_override > 0 else maxi(1, player_level)
 			var chains: Array = [
 				[
 					make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.20, 1.1, EBTypes.DodgeSide.RIGHT, {"element": E.DARK}),
@@ -296,8 +321,14 @@ static func _pack(
 	is_boss: bool,
 	color: String
 ) -> Dictionary:
+	var body := EBAssetRegistry.enemy_visual_profile(id, archetype)
+	var height := float(EBAssetRegistry.CHARACTERS[body.model].height) * float(body.scale)
+	var weight := Motion.load_for(height, archetype, body.weapon)
+	Motion.pace(chains, archetype, weight)
 	return {
 		"id": id,
+		"weight": weight,
+		"regroup_time": (2.05 if archetype == EBTypes.EnemyArchetype.DUAL_BLADE else 2.38) + 0.76 * weight,
 		"name_zh": name_zh,
 		"name_en": name_en,
 		"archetype": archetype,

@@ -52,6 +52,8 @@ func _run() -> void:
 				var errors := blocked.duplicate()
 				_check_tells(errors)
 				_check_counters(errors)
+				if game.combat.enemy.archetype == EBTypes.EnemyArchetype.GIANT_TITAN:
+					_check_slam_insert(errors)
 				checks += 1
 				if not errors.is_empty():
 					failed += 1
@@ -89,15 +91,12 @@ func _check_tells(errors: Array[String]) -> void:
 		director.duel_stage = stage
 		director.set_duel_zoomed(stage == 2 and enemy.get("has_three_phases", false))
 		director._process(1.0)
-		var speed: float = [1.0, 0.92, 0.85][stage - 1]
 		for chain in enemy.chains:
-			for move in chain:
+			for move: Dictionary in EBEnemyCatalog.stage_chain(chain, stage):
 				rig.play_pose("idle")
 				Sample._advance(rig, 0.3)
-				rig.incoming_kind = move.kind
-				var load_time := maxf(0.28, move.windup * speed)
-				rig.play_pose("stepback" if move.kind == Kind.STEPBACK_CHARGE else "windup", load_time, move.dir, Color.WHITE)
-				Sample._advance(rig, load_time)
+				rig.begin_windup(move)
+				Sample._advance(rig, move.windup)
 				# Check the physical tell on a limb, shield or blade, not
 				# the far tip alone: an overhead weapon can leave the frame.
 				var signal_pos := rig._telegraph_light.global_position
@@ -106,26 +105,75 @@ func _check_tells(errors: Array[String]) -> void:
 				if not camera.is_position_in_frustum(signal_pos) or not Rect2(0.04, 0.09, 0.92, 0.83).has_point(pos) \
 						or not rig._telegraph_light.visible or rig._lit != blade:
 					errors.append("stage %d tell %s/%d at %s" % [stage, EBSkinnedRig.ATTACK_POSES[move.kind], move.dir, pos])
+				if move.kind == Kind.TITAN_SMASH:
+					_check_recovery(move, errors)
 				if move.kind != Kind.SLASH:
 					continue
 				var start := camera.unproject_position(rig.blade_tip.global_position)
-				Sample._impact(rig, "swing", move.active, move.dir)
+				rig.begin_strike(move)
+				Sample._advance(rig, move.active * EBCombatEngine.IMPACT_FRACTION)
 				var path := camera.unproject_position(rig.blade_tip.global_position) - start
 				if path.dot(Vector2.from_angle(move.angle)) <= 0 or not EBGestureDetector.is_parry_aligned(path.angle(), move.angle):
 					errors.append("stage %d slash %d projects to %.1f°" % [stage, move.dir, rad_to_deg(path.angle())])
+
+func _check_recovery(move: Dictionary, errors: Array[String]) -> void:
+	var rig := game._active_enemy_rig
+	var director := game.cam_director
+	var camera := director.camera
+	rig.begin_strike(move)
+	var impact := rig._impact_time()
+	Sample._advance(rig, impact)
+	director.follow_missed_smash()
+	var landing := impact * EBSkinnedRig.SLAM_LANDING
+	for i in ceili((landing - impact) * 60):
+		rig.advance_pose(1.0 / 60)
+		director._process(1.0 / 60)
+	var floor_hit := rig.blade_tip.global_position
+	floor_hit.y = rig.global_position.y + 0.05
+	if not camera.is_position_in_frustum(floor_hit):
+		errors.append("stage %d smash %d floor outside frame: %s" % [
+			director.duel_stage, move.dir, camera.unproject_position(floor_hit) / Vector2(view.size)])
+	# At release the old hammer snapped back towards the camera and hid
+	# the entire face. Probe that interval before the next windup.
+	for i in ceili((rig._pose_duration - rig._pose_time) * 60):
+		rig.advance_pose(1.0 / 60)
+		director._process(1.0 / 60)
+		var head := rig.to_global(rig._bone_local_xform("Head").origin)
+		var weapon := rig.blade_base.global_position.lerp(rig.blade_tip.global_position, 0.60)
+		var gap := camera.unproject_position(head).distance_to(camera.unproject_position(weapon))
+		if gap < 0.105 * view.size.y:
+			errors.append("stage %d smash %d weapon over face at %.2f s" % [director.duel_stage, move.dir, rig._pose_time])
+			break
+	director._process(1.0)
 
 func _check_counters(errors: Array[String]) -> void:
 	var player := game.player_rig
 	var director := game.cam_director
 	director.break_focus = true
 	director._process(1.0)
+	var duration := player.swing_duration(false)
 	for dir in range(EBTypes.Dir8.RIGHT, EBTypes.Dir8.UP_RIGHT + 1):
 		player.play_pose("idle")
 		Sample._advance(player, 0.30)
-		player.play_pose("swing", 0.28, dir)
-		Sample._advance(player, 0.28 * 0.24)
+		player.play_pose("swing", duration, dir)
+		Sample._advance(player, duration * 0.24)
 		var start := director.camera.unproject_position(player.blade_tip.global_position)
-		Sample._advance(player, 0.28 * 0.50)
+		Sample._advance(player, duration * 0.50)
 		var path := director.camera.unproject_position(player.blade_tip.global_position) - start
 		if EBTypes.angle_to_dir8(path.angle()) != dir or path.length() < view.size.y * 0.18:
 			errors.append("counter %d projects to %s" % [dir, path])
+
+func _check_slam_insert(errors: Array[String]) -> void:
+	var director := game.cam_director
+	var rig := game._active_enemy_rig
+	var duration := float(game.combat.enemy.regroup_time) + 0.15
+	director.enter_mid_battle_cutscene(rig.global_position, rig.rig_height, "fury_roar", duration)
+	rig.begin_interlude("fury_roar", duration)
+	for i in ceili(duration * EBSkinnedRig.Regroup.LANDING * 60):
+		rig.advance_pose(1.0 / 60)
+		director._process(1.0 / 60)
+	var tip := rig.blade_tip.global_position
+	var screen := director.camera.unproject_position(tip) / Vector2(view.size)
+	if not director.camera.is_position_in_frustum(tip) or not Rect2(0.04, 0.09, 0.92, 0.82).has_point(screen):
+		errors.append("interlude impact hidden by crop or letterbox at %s" % screen)
+	director.return_to_duel()

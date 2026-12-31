@@ -4,10 +4,14 @@ extends EBCharacterRig
 ## A pose drives the arm and wrist bones. Equipment follows the two grip
 ## frames baked into the skin; it never interpolates separately from the hand.
 const Fit = preload("res://src/characters/gear_fit.gd")
+const Motion := preload("res://src/core/duel_motion.gd")
+const Regroup := preload("res://src/characters/regroup_pose.gd")
+const Family := EBTypes.EnemyArchetype
 const PLAYER_HEIGHT := 1.89
 const FOLLOW_THROUGH := 0.15
 const BIND_DWELL := 0.14
 const RETREAT_DISTANCE := 1.15
+const SLAM_LANDING := 1.62 # Multiple of contact time: body first, then floor.
 const ATTACK_POSES := {
 	EBTypes.AttackKind.SLASH: "swing",
 	EBTypes.AttackKind.BASH: "bash",
@@ -30,6 +34,15 @@ var _stride := 0.0
 ## Set before playing an enemy windup. The strike itself is selected by play_pose.
 var incoming_kind: int = EBTypes.AttackKind.SLASH
 var cutscene_speed := 1.0
+var inertia := 0.0
+var counter_height := 0.0
+var _tail := FOLLOW_THROUGH
+var _beat := Motion.Beat.OPEN
+var _left_lead := false
+var _lit_left := false
+var _hit_strength := 0.5
+var _interlude := ""
+var _regroup := Regroup.new()
 
 var _model_pivot: Node3D
 var _char_instance: Node3D
@@ -369,7 +382,9 @@ func _place_weapon(holder: Node3D, def: Dictionary, length: float, tint: Color, 
 	return inst
 
 func _mount_weapon(key: String, glow: Color = Color.TRANSPARENT, scale_mult: float = 1.0, tint: Color = Color.WHITE) -> void:
+	_lead_with_left(false)
 	_weapon_key = key
+	inertia = Motion.leverage(key) if _is_player else Motion.load_for(rig_height, archetype, key)
 	var def: Dictionary = EBAssetRegistry.WEAPONS[key]
 	_weapon_length = rig_height * float(def.ratio) * scale_mult
 	if _is_dual_wield:
@@ -381,14 +396,28 @@ func _mount_weapon(key: String, glow: Color = Color.TRANSPARENT, scale_mult: flo
 	blade_base.position = inst.transform * start
 	blade_tip.position = inst.transform * def.tip
 	_edge_to_shaft = Basis(Quaternion(blade_tip.position.normalized(), Vector3.UP)) if def.has("heel") else Basis.IDENTITY
+	_cache_edge_materials(inst, false)
+
+func _cache_edge_materials(inst: Node3D, left: bool) -> void:
 	for mi: MeshInstance3D in inst.find_children("*", "MeshInstance3D", true, false):
 		for i in mi.mesh.get_surface_count():
 			var mat := mi.get_surface_override_material(i) as StandardMaterial3D
 			if mat:
-				_blade_materials.append({"mat": mat, "on": mat.emission_enabled, "color": mat.emission, "power": mat.emission_energy_multiplier})
+				_blade_materials.append({"mat": mat, "left": left, "on": mat.emission_enabled, "color": mat.emission, "power": mat.emission_energy_multiplier})
 
 func _mount_offhand_blade(key: String, glow: Color) -> void:
-	_place_weapon(_weapon_holder_l, EBAssetRegistry.WEAPONS[key], _weapon_length, Color.WHITE, glow)
+	var inst := _place_weapon(_weapon_holder_l, EBAssetRegistry.WEAPONS[key], _weapon_length, Color.WHITE, glow)
+	_cache_edge_materials(inst, true)
+
+func _lead_with_left(left: bool) -> void:
+	if left == _left_lead:
+		return
+	# The two blades have identical socket-local cutting edges. Only the
+	# sampling markers switch parents; the weapons never leave their hands.
+	_left_lead = left
+	var socket := socket_shield_l if left else socket_weapon_r
+	blade_base.reparent(socket, false)
+	blade_tip.reparent(socket, false)
 
 func _mount_shield(key: String, tint: Color, glow := Color.TRANSPARENT) -> void:
 	_clear_holder(_shield_holder_l)
@@ -437,14 +466,41 @@ static func tell_color(move: Dictionary) -> Color:
 func begin_windup(move: Dictionary) -> void:
 	guard_target = Vector3.INF
 	incoming_kind = move.kind
+	_lead_with_left(_is_dual_wield and move.get("offhand", false))
 	var pose := "stepback" if incoming_kind == EBTypes.AttackKind.STEPBACK_CHARGE else "windup"
 	play_pose(pose, move.windup, move.dir, tell_color(move))
+	_beat = move.get("beat", Motion.Beat.OPEN)
 
 func begin_strike(move: Dictionary) -> void:
-	play_pose(ATTACK_POSES[move.kind], move.active + FOLLOW_THROUGH, move.dir)
+	_lead_with_left(_is_dual_wield and move.get("offhand", false))
+	var tail := minf(move.recovery, FOLLOW_THROUGH + 0.18 * inertia)
+	play_pose(ATTACK_POSES[move.kind], move.active + tail, move.dir)
+	_tail = tail
+
+func play_pose(pose_name: String, duration: float = 0.35, dir: int = EBTypes.Dir8.RIGHT, telegraph: Color = Color.TRANSPARENT) -> void:
+	_tail = FOLLOW_THROUGH
+	_beat = Motion.Beat.OPEN
+	counter_height = 0.0
+	_hit_strength = 0.5
+	_interlude = "roar" if pose_name == "phase_roar" else "retreat"
+	super.play_pose(pose_name, duration, dir, telegraph)
+
+func begin_interlude(style: String, duration: float) -> void:
+	play_pose("phase_roar" if style in ["roar", "fury_roar"] else "phase_retreat", duration)
+	_interlude = style
+
+func receive_blow(dir: int, strength: float, guarding := false) -> void:
+	play_pose("block_hit" if guarding else "hit_react", (0.20 if guarding else 0.21) + strength * 0.10, dir)
+	_hit_strength = strength
+
+func swing_duration(finisher: bool) -> float:
+	return (0.445 if finisher else 0.265) + inertia * 0.075
+
+func contact_delay(finisher: bool) -> float:
+	return (0.16 if finisher else 0.095) + inertia * 0.043
 
 func _impact_time() -> float:
-	return maxf(0.04, (_pose_duration - FOLLOW_THROUGH) * EBCombatEngine.IMPACT_FRACTION)
+	return maxf(0.04, (_pose_duration - _tail) * EBCombatEngine.IMPACT_FRACTION)
 
 func shield_height() -> float:
 	return rig_height * float(EBAssetRegistry.SHIELDS[_shield_key].ratio) if _has_shield else 0.0
@@ -452,10 +508,12 @@ func shield_height() -> float:
 func shield_contact(rise := 0.16) -> Vector3:
 	if not _has_shield:
 		return socket_shield_l.global_position
+	return socket_shield_l.to_global(Vector3(0, shield_height() * rise, _shield_depth()))
+
+func _shield_depth() -> float:
 	var plate: Dictionary = EBAssetRegistry.SHIELDS[_shield_key]
 	var height := shield_height()
-	var depth := Fit._shield_clearance(plate, height, _palm_width) + height * 0.035
-	return socket_shield_l.to_global(Vector3(0, height * rise, depth))
+	return Fit._shield_clearance(plate, height, _palm_width) + height * 0.035
 
 func casting_hand() -> Vector3:
 	# The ring hand still grips the hilt. Let the charge emerge just above it,
@@ -482,12 +540,25 @@ func _approach(action: String) -> float:
 		return 0.0
 	var reach := rig_height * 0.318 + blade_tip.position.length() * 0.94
 	match action:
-		"bash": reach = rig_height * (0.46 if _has_shield else 0.34)
-		"kick": reach = rig_height * 0.54
+		"bash":
+			# An elbow has a much shorter reach than a fist or shield face.
+			reach = rig_height * (0.145 if _is_dual_wield else 0.38)
+		"kick": reach = rig_height * 0.45
 		"charge": return 0.0 # The charge already traverses the full retreat.
-		"thrust": reach = rig_height * 0.37 + blade_tip.position.length() * 0.92
+		"thrust":
+			# The front hand, not the rear grip, runs out of reach first.
+			# Reserve the span between hands and let the lead foot close in.
+			reach = rig_height * 0.17 + blade_tip.position.y - 0.174 * _weapon_length
+		"swing", "jump_finisher":
+			# A cut crosses the near shoulder rather than grazing it at the
+			# limit of a straight arm. Leave room for the bent elbow.
+			reach -= 0.14
+			reach -= clampf(counter_height - 1.32, 0.0, 0.55) * 0.36
+			if archetype == EBTypes.EnemyArchetype.POLEARM:
+				reach -= 0.174 * _weapon_length
 	var depth := duel_opponent_height * 0.135
-	return clampf(duel_spacing - depth - reach, 0.0, 1.08)
+	var limit := 1.56 if action == "bash" and _is_dual_wield else 1.24
+	return clampf(duel_spacing - depth - reach, 0.0, limit)
 
 func _process(delta: float) -> void:
 	advance_pose(delta)
@@ -495,8 +566,7 @@ func _process(delta: float) -> void:
 func advance_pose(delta: float) -> void:
 	if not _skel or not is_visible_in_tree():
 		return
-	if _pose in ["phase_roar", "phase_retreat"]:
-		delta *= cutscene_speed
+	delta *= cutscene_speed
 	_clock += delta
 	_pose_time += delta
 	var t := clampf(_pose_time / maxf(0.05, _pose_duration), 0.0, 1.0)
@@ -508,8 +578,11 @@ func advance_pose(delta: float) -> void:
 		_pose = "idle"
 		_pose_time = 0.0
 		_telegraph_color = Color.TRANSPARENT
+	if _left_lead and _pose not in ["windup", "swing", "deflected", "clash"]:
+		_lead_with_left(false)
 
-	var breath := sin(_clock * 2.5) * 0.04
+	var breath_rate := 2.5 if _is_player else lerpf(3.1 if _is_dual_wield else 2.5, 1.45, inertia)
+	var breath := sin(_clock * breath_rate) * 0.04
 	var r_arm := Vector3(-0.32, -0.89 + breath, 0.32)
 	var r_fore := Vector3(-0.13, 0.07 + breath, 0.98)
 	var l_arm := Vector3(0.34, -0.85 - breath, 0.39)
@@ -530,6 +603,10 @@ func advance_pose(delta: float) -> void:
 		# Move the point into the space between that hand and the torso.
 		var high := smoothstep(2.32, 2.94, duel_opponent_height)
 		blade_up = Vector3(0.15, 0.98, 0.06).lerp(Vector3(-0.14, 0.93, 0.25), high)
+		# A resting shield hangs beside the hip, clearly different from
+		# presenting the face to stop an incoming blade.
+		l_arm = Vector3(0.46, -0.91, 0.08)
+		l_fore = Vector3(0.14, -0.37, 0.82)
 		# Carry a long shaft in a forward guard instead of holding the
 		# entire point above the frame. Do not change the striking reach.
 		var long := smoothstep(0.92, 1.23, blade_tip.position.length())
@@ -567,6 +644,35 @@ func advance_pose(delta: float) -> void:
 	var blend_speed := 15.0
 
 	match "clash" if binding_blades() else _pose:
+		"ready":
+			# Make use of the existing neutral beat. No time is added to
+			# the fight, and any reaction can take over immediately.
+			var set_guard := smoothstep(0.03, 0.42, t) * (1.0 - smoothstep(0.57, 0.97, t))
+			match archetype:
+				Family.DUAL_BLADE:
+					r_arm.x -= 0.57 * set_guard
+					l_arm.x += 0.57 * set_guard
+					blade_up.y -= 0.84 * set_guard
+					piv_yaw = -0.44 * set_guard
+					hips_off.y -= 0.10 * set_guard
+				Family.POLEARM:
+					staff_aim = 0.76 * set_guard
+					blade_up = blade_up.lerp(Vector3(-0.64, 0.13, 0.89), set_guard)
+					spine_rot.y -= 0.54 * set_guard
+				Family.HEAVY_SHIELD:
+					l_arm = l_arm.lerp(Vector3(0.47, -0.44, 0.87), set_guard)
+					l_fore = l_fore.lerp(Vector3(-0.20, -0.06, 0.96), set_guard)
+					hips_off.y -= 0.15 * set_guard
+				Family.GIANT_TITAN:
+					hips_off.y -= 0.22 * set_guard
+					spine_rot.x += 0.39 * set_guard
+					head_rot.x -= 0.33 * set_guard
+					blade_up.x -= 0.56 * set_guard
+					l_arm.z += 0.55 * set_guard
+				_:
+					r_fore = r_fore.lerp(Vector3(0.38, 0.85, 0.53), set_guard)
+					blade_up = blade_up.lerp(Vector3(-0.51, 0.88, 0.10), set_guard)
+					spine_rot.y += 0.34 * set_guard
 		"walk", "run":
 			var spd := 10.5 if _pose == "run" else 6.8
 			var amp := 0.56 if _pose == "run" else 0.34
@@ -589,21 +695,30 @@ func advance_pose(delta: float) -> void:
 			var action := _pose
 			if preparing:
 				action = "charge" if _pose == "stepback" else ATTACK_POSES.get(incoming_kind, "swing")
-			# Enemy animations include 150 ms of recovery. Lead the joint blend
-			# slightly so the striking limb is extended at 55% of active time.
+			# Load through the legs, hold the tell and accelerate into contact.
+			# Extra shoulder follow-through spends recovery, not active time.
 			var impact := _impact_time()
 			var elapsed := 0.0 if preparing else _pose_time
 			var release := smoothstep(impact + 0.03, _pose_duration, elapsed)
 			var drive := smoothstep(0.0, impact * 0.86, elapsed) * (1.0 - release)
+			var load := smoothstep(0.03, 0.60 + 0.18 * inertia, t) if preparing else 1.0
+			if preparing and _beat == Motion.Beat.RETURN:
+				load = smoothstep(0.0, 0.47 + 0.13 * inertia, t)
+			elif preparing and _beat == Motion.Beat.FINISH:
+				# Two-stage lift: hesitate with the weight still over the back
+				# foot, then commit on the same axis the player already saw.
+				load = 0.62 * smoothstep(0.0, 0.39, t) + 0.38 * smoothstep(0.50, 0.79, t)
+			var coil := sin(load * PI) if preparing else 0.0
+			var ground := sin(PI * release)
 			blend_speed = 14.0 if preparing else 36.0
 			var step := _approach(action)
 			if _is_player:
 				advance = step * smoothstep(0.0, 0.42, t) * (1.0 - smoothstep(0.54, 1.0, t))
 			else:
 				# Move the support leg before chambering a kick.
-				var load_step := 1.0 if action == "kick" else 0.56
+				var load_step := 1.0 if action == "kick" else (0.89 if action == "swing" else 0.56)
 				if preparing:
-					advance = step * load_step * smoothstep(0.12, 0.82, t)
+					advance = step * load_step * load
 				else:
 					advance = step * lerpf(load_step, 1.0, drive) * (1.0 - release)
 			match action:
@@ -611,26 +726,49 @@ func advance_pose(delta: float) -> void:
 					# Trace the same plane from the loaded side through the
 					# opponent. Player input has no preceding windup event.
 					var heavy := action == "smash"
-					var cut := smoothstep(0.0, impact * (1.0 if heavy else 1.35), elapsed)
+					var cut := smoothstep(0.05 * inertia * impact, impact * (1.0 if heavy else 1.35), elapsed)
 					if not preparing and (_is_player or action == "jump_finisher"):
-						cut = smoothstep(0.21, 0.69, t)
+						cut = smoothstep(0.14 + 0.06 * inertia, 0.64 + 0.05 * inertia, t)
 					var side := 2.0 * cut - 1.0
 					var through := 1.0 - side * side
 					var sweep := _dir_vec(_pose_dir) * side
+					if _left_lead:
+						sweep.x = -sweep.x
 					if preparing:
-						sweep *= lerpf(0.38, 1.0, smoothstep(0.0, 0.72, t))
+						sweep *= lerpf(0.22, 1.0, load)
 					# A two-handed cut has to clear the cross-body guard before
 					# contact. Otherwise a horizontal cut looks like a thrust.
 					staff_aim = 1.0
 					if heavy:
 						# Even a lateral hammer blow drops from above the shoulder.
-						sweep.y -= 0.53 * absf(sweep.x) * side
-						var lift := sweep.y * 0.54 if sweep.y > 0 else sweep.y
+						sweep.y -= (0.53 if side < 0 else 0.76) * absf(sweep.x) * side
+						var lift := sweep.y * (0.54 - 0.25 * absf(sweep.x)) if sweep.y > 0 else sweep.y
 						r_arm = Vector3(-0.30 + 0.74 * sweep.x, -0.08 + 0.49 * lift, 0.72 + 0.24 * through)
 						r_fore = Vector3(0.16 + 0.58 * sweep.x, 0.03 + 0.45 * lift, 0.82)
 						blade_up = Vector3(-0.12 + 0.94 * sweep.x, 0.73 * lift, 0.85)
 						spine_rot = Vector3(lerpf(-0.16, 0.43, cut), 0.12 + 0.61 * sweep.x, 0.16 * sweep.x)
-						hips_off.y = -0.06 - 0.17 * drive
+						# Haul the head up with the torso. After the blow the
+						# weapon stays low while the hips rise out of the squat.
+						spine_rot.x += 0.42 * coil + 0.17 * ground
+						head_rot.x -= 0.29 * coil + 0.16 * drive
+						hips_off.y = -0.06 - 0.16 * coil - 0.17 * drive - 0.08 * ground
+						if not guard_target.is_finite():
+							hips_off.y -= 0.16 * smoothstep(1.0, SLAM_LANDING, elapsed / impact) * (1.0 - release)
+						blade_up.y -= 0.62 * coil + 0.20 * ground
+						r_arm.y -= 0.34 * coil
+						l_arm = Vector3(0.86, -0.30 + 0.36 * load, 0.44 - 0.7 * drive)
+						l_fore = Vector3(0.29, 0.12, 0.88)
+						# Withdraw at knee level before hoisting. Blending back
+						# to the end of the original arc fired the hammer head
+						# straight at the lens as the contact constraint faded.
+						var pull := smoothstep(1.10, SLAM_LANDING, elapsed / impact)
+						var hoist := smoothstep(0.54, 0.99, release)
+						r_arm = r_arm.lerp(Vector3(-0.49, -0.85, 0.40 - 0.16 * hoist), pull)
+						r_fore = r_fore.lerp(Vector3(-0.19, -0.32, 0.89), pull)
+						blade_up = blade_up.lerp(Vector3(-0.59, lerpf(-0.78, 0.77, hoist), 0.39), pull)
+						spine_rot = spine_rot.lerp(Vector3(0.42 - 0.34 * hoist, 0.18, 0.0), pull)
+						l_arm.y -= 0.82 * pull
+						l_fore.y -= 0.62 * pull
 					else:
 						r_arm = Vector3(-0.22 + 0.68 * sweep.x, -0.19 + 0.56 * sweep.y, 0.72 + 0.26 * through)
 						r_fore = Vector3(0.23 + 0.53 * sweep.x, 0.07 + 0.54 * sweep.y, 0.82 + 0.15 * through)
@@ -638,6 +776,14 @@ func advance_pose(delta: float) -> void:
 						spine_rot = Vector3(0.05 + 0.24 * through, 0.10 + 0.52 * sweep.x, -0.10 * sweep.x)
 						hips_off.y = -0.06 - 0.05 * through
 						if not _is_player and duel_opponent_height > 0.0:
+							# Carry the blade out to the loaded side before
+							# closing. Head-on projection flattens a diagonal
+							# into a stab when only the wrist turns.
+							var wide := absf(sweep.x)
+							piv_off.x = sweep.x * (0.18 + 0.14 * absf(sweep.y)) * (1.0 - drive)
+							if duel_spacing > 0.0:
+								advance += 0.15 * wide * load * (1.0 - drive) * (1.0 - release)
+							blade_up.y -= 0.09 * wide
 							# Tall shield bearers otherwise cut above a human's
 							# head. Lower the whole attack plane, not just the tip.
 							var drop := smoothstep(0.34, 0.85, rig_height - duel_opponent_height) * (1.0 + 0.65 * sweep.y)
@@ -645,9 +791,26 @@ func advance_pose(delta: float) -> void:
 							r_fore.y -= 0.20 * drop
 							blade_up.y -= 0.18 * drop
 							hips_off.y -= 0.12 * drop
-					# Clear the shield or second blade from the crossing hand.
-					l_arm = Vector3(0.80, -0.49, -0.16 - 0.28 * through)
-					l_fore = Vector3(0.34, -0.25, 0.88)
+						# Lead the cut with a turn of the shoulder. Keep the
+						# second blade loaded low instead of floating upright.
+						spine_rot.y += sweep.x * (0.19 * coil + 0.12 * ground)
+						hips_off.y -= (0.07 + 0.08 * inertia) * coil
+						l_arm = Vector3(0.80, -0.49, -0.16 - 0.28 * through)
+						l_fore = Vector3(0.34, -0.25, 0.88)
+						if _is_dual_wield:
+							l_arm = Vector3(0.68, -0.61, -0.27 - 0.32 * drive)
+							l_fore = Vector3(0.42, -0.46 + 0.72 * release, 0.82)
+							spine_rot.x += 0.15 * coil
+						elif archetype == EBTypes.EnemyArchetype.POLEARM:
+							staff_aim = 1.0 - 0.46 * coil
+							spine_rot.y -= 0.21 * coil * signf(sweep.x)
+						elif _has_shield:
+							l_arm = l_arm.lerp(Vector3(0.16, -0.39, 0.82), coil * (0.34 + inertia * 0.46))
+							l_fore.y += 0.46 * coil
+						if not _is_player:
+							# Pull the blade back towards guard only after the edge clears.
+							blade_up = blade_up.lerp(Vector3(-0.40, 0.67, 0.46), 0.45 * release)
+							r_arm.y -= 0.29 * release
 					if action == "jump_finisher":
 						piv_off = Vector3(0, 0.40, 0.08) * sin(t * PI)
 				"bash":
@@ -659,10 +822,21 @@ func advance_pose(delta: float) -> void:
 					r_fore = Vector3(-0.25, 0.24, 0.91)
 					blade_up = Vector3(-0.80, 0.55, 0.18)
 					spine_rot = Vector3(0.32 * drive, lerpf(0.35, -0.62, drive), 0.10)
-					hips_off.y = -0.10
+					hips_off.y = -0.10 - 0.11 * coil
+					l_arm.z += 0.86 * (1.0 - load)
+					spine_rot.y += 0.25 * coil
+					if archetype == Family.GIANT_TITAN:
+						# The free hand comes from above the shoulder, not
+						# horizontally over the head of a human-sized target.
+						l_arm = Vector3(0.85, 0.28, -0.15).lerp(Vector3(-0.18, -0.52, 0.93), drive)
+						l_fore = Vector3(0.13, 0.78, 0.51).lerp(Vector3(-0.16, -0.40, 0.92), drive)
+						spine_rot.x += 0.37 * drive
+						hips_off.y -= 0.22 * drive
+					elif _has_shield:
+						hips_off.y -= 0.18 * drive * smoothstep(2.20, 2.70, rig_height)
 				"kick":
 					# Chamber the leading knee, then present the sole, not a sword.
-					kick = Vector2(0.74 * drive, 0.46 + 0.44 * drive) * (1.0 - release)
+					kick = Vector2(0.74 * drive, 0.46 * load + 0.44 * drive) * (1.0 - release)
 					spine_rot = Vector3(-0.12 - 0.23 * drive, -0.28, -0.18)
 					hips_off.y = -0.07
 					r_arm = Vector3(-0.75, -0.31, 0.20)
@@ -671,13 +845,13 @@ func advance_pose(delta: float) -> void:
 					l_fore = Vector3(0.39, 0.04, 0.86)
 					blade_up = Vector3(-0.85, 0.41, 0.30)
 				"thrust":
-					staff_aim = 1.0
-					r_arm = Vector3(-0.32, -0.73, -0.55).lerp(Vector3(-0.06, -0.12, 1.0), drive)
+					staff_aim = 0.36 + 0.64 * load
+					r_arm = Vector3(-0.32, -0.73, 0.25 - 0.80 * load).lerp(Vector3(-0.06, -0.12, 1.0), drive)
 					r_fore = Vector3(0.17, 0.18 - 0.16 * drive, 0.98)
 					blade_up = Vector3(0.39 - 0.30 * drive, 0.05 - 0.12 * drive, 1.0)
 					l_arm = Vector3(0.72, -0.49, -0.24)
 					spine_rot = Vector3(0.34 * drive, lerpf(-0.30, 0.52, drive), 0.0)
-					hips_off.y = -0.09
+					hips_off.y = -0.09 - 0.08 * coil
 				"charge":
 					# Carry the weapon off to the side and drive the shoulder first.
 					if preparing:
@@ -692,7 +866,11 @@ func advance_pose(delta: float) -> void:
 						l_shin.z -= 0.56 * hop
 						r_shin.z -= 0.28 * hop
 					else:
-						piv_off.z = lerpf(minf(0.0, _cur_pivot_offset.z), 0.72 * charge_stride_scale, drive)
+						var push := clampf(duel_spacing - 0.12 * duel_opponent_height - 0.31 * rig_height, 0.72, 1.40)
+						# Do not feed the previous frame's position back into
+						# this curve: that made high-refresh charges arrive early.
+						var rush := smoothstep(0.0, impact * 0.86, elapsed)
+						piv_off.z = lerpf(-RETREAT_DISTANCE, push, rush) * charge_stride_scale * (1.0 - release)
 					spine_rot = Vector3(0.29 + 0.28 * drive, -0.35, 0.0)
 					head_rot.x = -0.22
 					hips_off.y = -0.14
@@ -719,8 +897,9 @@ func advance_pose(delta: float) -> void:
 			blend_speed = 20.0
 		"dodge_l", "dodge_r":
 			var sgn := 1.0 if _pose == "dodge_l" else -1.0
-			var k := sin(t * PI)
-			piv_off = Vector3(sgn * 0.68 * k, -0.20 * k, -0.14 * k)
+			var k := smoothstep(0.0, 0.29, t) * (1.0 - smoothstep(0.69, 1.0, t))
+			var width := lerpf(0.68, 0.88, smoothstep(2.35, 3.14, duel_opponent_height))
+			piv_off = Vector3(sgn * width * k, -0.20 * k, -0.14 * k)
 			spine_rot = Vector3(0.24 * k, -sgn * 0.30 * k, -sgn * 0.35 * k)
 			r_arm = Vector3(-0.55, -0.50, 0.62)
 			l_arm = Vector3(0.55, -0.35, 0.75)
@@ -740,9 +919,9 @@ func advance_pose(delta: float) -> void:
 			hips_off = Vector3(0, -0.12, -0.08)
 			blend_speed = 24.0
 			if _pose == "block_hit":
-				var k := sin(t * PI)
-				spine_rot += Vector3(-0.34 * k, 0.08 * k, 0)
-				piv_off = Vector3(0, 0, -0.21 * k)
+				var k := smoothstep(0.0, 0.23, t) * (1.0 - smoothstep(0.30, 1.0, t))
+				spine_rot += Vector3(-(0.21 + 0.23 * _hit_strength) * k, 0.08 * k, 0)
+				piv_off = Vector3(0, 0, -(0.12 + 0.14 * _hit_strength) * k)
 				blend_speed = 30.0
 		"staggered":
 			var sway := sin(_clock * 8.5)
@@ -774,12 +953,15 @@ func advance_pose(delta: float) -> void:
 			hips_off.y = -0.09
 			blend_speed = 44.0 if _pose_time < BIND_DWELL else 30.0
 		"hit_react":
-			var k := sin(t * PI)
-			spine_rot = Vector3(-0.38 * k, 0.34 * k, -0.18 * k)
-			head_rot = Vector3(-0.42 * k, 0.28 * k, 0.0)
+			var k := smoothstep(0.0, 0.27, t) * (1.0 - smoothstep(0.32, 1.0, t))
+			var recoil := k * (0.72 + _hit_strength * 0.56) * (1.0 - (0.0 if _is_player else inertia * 0.38))
+			var line := _dir_vec(_pose_dir)
+			spine_rot = Vector3(-0.33 - 0.16 * line.y, 0.40 * line.x, -0.21 * line.x) * recoil
+			head_rot = Vector3(-0.39, 0.30 * line.x, -0.15 * line.x) * recoil
 			r_arm = Vector3(-0.72, -0.25, 0.55)
 			l_arm = Vector3(0.72, -0.25, 0.55)
-			piv_off = Vector3(0, 0, -0.26 * k)
+			piv_off = Vector3(0.06 * line.x, 0, -0.24) * recoil
+			hips_off.y -= 0.08 * maxf(0, -line.y) * recoil
 			blend_speed = 28.0
 		"channel", "cast", "mend", "reforge":
 			# Turn from a gathered guard into a short, interruptible release.
@@ -809,24 +991,21 @@ func advance_pose(delta: float) -> void:
 			spine_rot = Vector3(-0.20 * k, 0.0, 0.0)
 			piv_off = Vector3(0, 0.28 * k, 0.35 * k)
 			blend_speed = 22.0
-		"phase_retreat":
-			piv_off = Vector3(0, sin(minf(t * 1.4, 1.0) * PI) * 0.35, -0.85 * sin(t * PI))
-			piv_yaw = TAU * smoothstep(0.04, 0.88, t)
-			spine_rot = Vector3(-0.22 * sin(t * PI), 0.45 * sin(t * PI), 0.0)
-			r_arm = Vector3(-0.78, 0.28, 0.50).normalized()
-			r_fore = Vector3(-0.35, 0.72, 0.58).normalized()
-			blade_up = Vector3(-0.45, 0.85, 0.20).normalized()
-			l_arm = Vector3(0.75, 0.15, 0.62)
-			blend_speed = 16.0
-		"phase_roar":
-			var roar := sin(t * PI)
-			spine_rot = Vector3(-0.36 * roar, 0.0, 0.0)
-			head_rot = Vector3(-0.55 * roar, 0.0, 0.0)
-			r_arm = Vector3(-0.88, 0.55 * roar, 0.20).normalized()
-			r_fore = Vector3(-0.65, 0.78 * roar, 0.22).normalized()
-			l_arm = Vector3(0.88, 0.55 * roar, 0.20).normalized()
-			l_fore = Vector3(0.65, 0.78 * roar, 0.22).normalized()
-			hips_off = Vector3(0, -0.22 * (1.0 - roar), -0.25 * roar)
+		"phase_retreat", "phase_roar":
+			_regroup.sample(_interlude, t, inertia)
+			piv_off = _regroup.offset
+			piv_yaw = _regroup.turn
+			spine_rot = _regroup.spine
+			head_rot = _regroup.head
+			r_arm = _regroup.right
+			r_fore = _regroup.right_fore
+			l_arm = _regroup.left
+			l_fore = _regroup.left_fore
+			blade_up = _regroup.blade
+			hips_off.y = _regroup.crouch
+			staff_aim = _regroup.staff
+			r_leg.z += 0.39 * maxf(0.0, _regroup.step)
+			l_leg.z -= 0.39 * minf(0.0, _regroup.step)
 			blend_speed = 14.0
 		"phase_kneel":
 			spine_rot = Vector3(-0.08, -0.22, 0.0)
@@ -849,16 +1028,55 @@ func advance_pose(delta: float) -> void:
 			l_fore = Vector3(0.44, -0.34, 0.70)
 			blend_speed = 20.0
 		"death":
-			var fall := smoothstep(0.12, 0.94, t)
+			var buckle := sin(PI * smoothstep(0.10, 0.72, t))
+			var fall := smoothstep(0.23 + 0.15 * inertia, 0.91, t)
 			piv_pitch = -1.44 * fall
-			piv_off = Vector3(0, 0.083 * rig_height * fall, -0.32 * fall)
-			spine_rot = Vector3(-0.06 * fall, 0.25 * fall, 0.0)
-			r_arm = Vector3(-0.85, -0.35, 0.30)
-			l_arm = Vector3(0.89, -0.38, 0.05)
-			l_fore = Vector3(0.62, -0.60, -0.28)
-			blade_up = Vector3(-0.98, -0.12, 0.05)
+			piv_yaw = (-0.32 if _is_dual_wield else 0.20) * fall
+			piv_off = Vector3(0, 0.083 * rig_height * fall, -0.32 * fall - 0.10 * buckle)
+			hips_off.y -= (0.12 + 0.26 * inertia) * buckle
+			spine_rot = Vector3(-0.06 * fall + 0.35 * buckle, 0.25 * fall, 0.18 * buckle)
+			head_rot.x = 0.24 * buckle
+			r_arm = Vector3(-0.48 - 0.37 * fall, -0.92 + 0.62 * fall, 0.22)
+			r_fore = Vector3(-0.34, -0.48 + 0.51 * fall, 0.65)
+			l_arm = Vector3(0.55 + 0.34 * fall, -0.83 + 0.45 * fall, 0.05)
+			l_fore = Vector3(0.62, -0.60, 0.41 - 0.69 * fall)
+			blade_up = Vector3(-0.86, -0.44 + 0.32 * fall, 0.28)
+			match archetype:
+				Family.DUAL_BLADE:
+					piv_yaw -= 0.63 * buckle
+					piv_off.x = 0.21 * buckle
+					spine_rot.z -= 0.55 * buckle
+					r_fore.y += 0.96 * buckle
+				Family.POLEARM:
+					# The hands turn the shaft across the collapsing stance.
+					staff_aim = 0.54 * buckle
+					blade_up = Vector3(0.85, 0.54 * buckle, 0.19)
+					spine_rot.y -= 0.62 * buckle
+				Family.HEAVY_SHIELD:
+					l_arm += Vector3(0.51, 0.16, -0.78) * buckle
+					l_fore.x += 0.52 * buckle
+					piv_yaw += 0.46 * buckle
+				Family.GIANT_TITAN:
+					hips_off.y -= 0.21 * buckle
+					spine_rot.x += 0.22 * buckle
+					l_arm.z += 0.82 * buckle
+					l_fore.y += 0.77 * buckle
+				_:
+					l_arm.y -= 0.42 * buckle
+					spine_rot.y += 0.32 * buckle
 			blend_speed = 10.0
 
+	if _left_lead:
+		var mirror := Vector3(-1, 1, 1)
+		var lead := r_arm
+		var fore := r_fore
+		r_arm = l_arm * mirror
+		r_fore = l_fore * mirror
+		l_arm = lead * mirror
+		l_fore = fore * mirror
+		blade_up *= mirror
+		piv_off.x = -piv_off.x
+		spine_rot *= Vector3(1, -1, -1)
 	var k_dt := clampf(delta * blend_speed, 0.0, 1.0)
 	_stride = lerpf(_stride, advance, k_dt)
 	hips_off.y -= minf(advance * 0.22, 0.13)
@@ -914,10 +1132,45 @@ func _apply_skeleton_pose(dt: float = 1.0) -> void:
 	var binding := binding_blades()
 	var weight := 1.0 if binding else 0.0
 	var contact := _bind_point() if binding else Vector3.ZERO
-	if guard_target.is_finite() and _pose in ["swing", "smash", "thrust"]:
-		var fraction := _pose_time / _impact_time()
-		weight = smoothstep(0.08, 0.78, fraction) * (1.0 - smoothstep(1.35, 2.2, fraction))
-		contact = _model_pivot.to_local(guard_target)
+	if _pose == "phase_roar" and _regroup.floor_weight > 0.0:
+		# Anchor the head beside the front foot, independent of the turning
+		# torso. This is a show of force, well short of the player.
+		weight = _regroup.floor_weight
+		var floor_hit := Vector3(-0.20, 0.047, 0.37) * rig_height
+		contact = _model_pivot.transform.affine_inverse() * floor_hit
+	elif duel_spacing > 0.0 and _pose in ["swing", "jump_finisher", "smash", "thrust"]:
+		var impact := contact_delay(_pose == "jump_finisher") if _is_player else _impact_time()
+		var fraction := _pose_time / impact
+		if not _is_player and guard_target.is_finite():
+			weight = smoothstep(0.08, 0.78, fraction) * (1.0 - smoothstep(1.35, 2.2, fraction))
+			contact = _model_pivot.to_local(guard_target)
+		elif duel_opponent_height > 0.0:
+			# All unguarded blows pass through the standing line; a successful
+			# dodge must actually clear it. A cut travels across this line,
+			# a hammer drops through it and a thrust stays on a single point.
+			var line := _dir_vec(_pose_dir)
+			var height := duel_opponent_height * 0.68
+			var travel := clampf((fraction - 1.0) * 0.86, -0.50, 0.65)
+			weight = smoothstep(0.08, 0.91, fraction) * (1.0 - smoothstep(1.18, 1.82, fraction))
+			if _pose == "smash":
+				var plunge := smoothstep(1.0, SLAM_LANDING, fraction)
+				height = lerpf(height, 0.14, plunge)
+				# The wide arc turns into a vertical drop at the vacated
+				# stance. Continuing sideways here swept into the safe lane.
+				line.x *= 1.0 - plunge
+				line.y = -1.0 + plunge
+				weight = smoothstep(0.08, 0.91, fraction) * (1.0 - smoothstep(SLAM_LANDING, 2.25, fraction))
+			elif _pose == "thrust":
+				line = Vector2.ZERO
+			else:
+				height = clampf(duel_opponent_height * 0.58, 1.14, 1.82) if _is_player else 0.80 * duel_opponent_height
+				if counter_height > 0.0:
+					height = counter_height
+				var distance := fraction - (1.15 if _is_player else 1.0)
+				travel = (0.0 if _is_player else 0.16) + clampf(distance * (0.70 + 3.6 * absf(distance)), -0.95, 0.95)
+				weight = smoothstep(0.26, 0.92, fraction) * (1.0 - smoothstep(1.20, 1.66, fraction))
+			var target := Vector3(line.x * travel, height + line.y * travel, duel_spacing - duel_opponent_height * 0.12)
+			contact = _model_pivot.transform.affine_inverse() * target
 	var turn_dt := dt * 1.65 if weight > 0 and _pose_time < 0.18 else dt
 	if archetype == EBTypes.EnemyArchetype.POLEARM and not _has_shield:
 		_pose_polearm(turn_dt, contact, weight, binding)
@@ -926,23 +1179,41 @@ func _apply_skeleton_pose(dt: float = 1.0) -> void:
 		_aim_bone_dir("RightForeArm", _cur_r_fore)
 		_aim_bone_dir("LeftArm", _cur_l_arm)
 		_aim_bone_dir("LeftForeArm", _cur_l_fore)
+		var hand := "Left" if _left_lead else "Right"
+		var prior := _left_frame if _left_lead else _right_frame
+		var reach := _cur_l_fore if _left_lead else _cur_r_fore
+		var grip := _grip_offset_l if _left_lead else _grip_offset_r
 		var axis := _cur_blade_up
 		if weight > 0:
 			if not binding:
 				_meet_guard(contact, weight)
-			var palm := _body_joint("RightHand") + _right_frame * _grip_offset_r
+			var palm := _body_joint(hand + "Hand") + prior * grip
 			axis = axis.lerp(palm.direction_to(contact), weight).normalized()
 		# The end of a hooked blade can sit far off its shaft. During a cut
 		# steer the cutting point along the swipe, but bind on the haft.
-		var prior := _right_frame
+		var aimed: Basis
 		if _edge_to_shaft != Basis.IDENTITY and not binding:
-			var previous := _right_frame * _edge_to_shaft.transposed()
-			_right_frame = _hand_frame(_cur_r_fore, axis, previous, dt) * _edge_to_shaft
+			var previous := prior * _edge_to_shaft.transposed()
+			aimed = _hand_frame(reach, axis, previous, dt) * _edge_to_shaft
 		else:
-			_right_frame = _hand_frame(_cur_r_fore, axis, _right_frame, turn_dt)
+			aimed = _hand_frame(reach, axis, prior, turn_dt)
 		if weight > 0:
-			_align_bind(prior, turn_dt, contact, weight)
-		if _has_shield:
+			aimed = _align_bind(prior, aimed, turn_dt, contact, weight)
+		if _left_lead:
+			_left_frame = aimed
+		else:
+			_right_frame = aimed
+		if _is_dual_wield:
+			var spare := Vector3(0.52, 0.76, 0.37)
+			if _pose in ["windup", "swing"]:
+				spare = Vector3(0.75, -0.20 + _cur_l_fore.y * 0.30, 0.68)
+			elif _pose in ["phase_retreat", "ready"]:
+				spare = _cur_blade_up * Vector3(-1, 1, 1)
+			if _left_lead:
+				_right_frame = _hand_frame(_cur_r_fore, spare * Vector3(-1, 1, 1), _right_frame, dt)
+			else:
+				_left_frame = _hand_frame(_cur_l_fore, spare, _left_frame, dt)
+		elif _has_shield:
 			var forward := Vector3(0.46, 0.05, 0.89)
 			if _pose == "block" or _pose == "block_hit" or _pose == "bash":
 				forward = Vector3(0.06, 0.04, 1.0)
@@ -951,14 +1222,33 @@ func _apply_skeleton_pose(dt: float = 1.0) -> void:
 			var normal := (forward + _cur_l_fore * 0.35).normalized()
 			_left_frame = _left_frame.slerp(Basis.looking_at(-normal, Vector3.UP), minf(1.0, dt * 24.0))
 		else:
-			var offhand_axis := Vector3(0.52, 0.76, 0.37) if _is_dual_wield else Vector3.UP
-			if _is_player:
-				offhand_axis = _cur_blade_up
+			var offhand_axis := _cur_blade_up if _is_player else Vector3.UP
 			_left_frame = _hand_frame(_cur_l_fore, offhand_axis, _left_frame, dt)
+		if _pose in ["bash", "charge"] and duel_spacing > 0.0 and duel_opponent_height > 0.0:
+			_drive_offhand()
 	_pose_wrist("RightHand", _right_grip, _right_frame, last_r, dt)
 	_pose_wrist("LeftHand", _left_grip, _left_frame, last_l, dt)
 	_pose_leg("Right", _cur_r_leg, _cur_r_shin)
 	_pose_leg("Left", _cur_l_leg, _cur_l_shin, _cur_kick)
+
+func _drive_offhand() -> void:
+	var t := _pose_time / _impact_time()
+	var drive := smoothstep(0.18, 0.88, t) * (1.0 - smoothstep(1.25, 1.94, t))
+	if drive <= 0.0:
+		return
+	var target := Vector3(0.07, duel_opponent_height * 0.75, duel_spacing - duel_opponent_height * 0.10)
+	target = _model_pivot.transform.affine_inverse() * target
+	if _pose == "charge" and guard_target.is_finite():
+		target = _model_pivot.to_local(guard_target)
+	if _is_dual_wield and _pose == "bash":
+		# The blade stays folded back; it is the elbow that makes contact.
+		var arm := _body_joint("LeftArm")
+		var elbow := _body_joint("LeftForeArm")
+		_aim_bone_dir("LeftArm", arm.direction_to(elbow.lerp(target, drive)))
+		return
+	var depth := _shield_depth() if _has_shield else 0.0
+	var wrist := target - _left_frame * (_grip_offset_l + Vector3.BACK * depth / _body_scale)
+	_reach("LeftArm", "LeftForeArm", "LeftHand", _body_joint("LeftHand").lerp(wrist, drive), Vector3(0.8, -1, -0.3))
 
 func _rotate_bone_delta(bname: String, euler: Vector3) -> void:
 	if not _bones.has(bname):
@@ -1047,35 +1337,39 @@ func clash_contact() -> Vector3:
 ## of shoulder reach and blade length is a circle around the strike axis.
 ## Choose its point on the windup side so a blocked swing stops at the plate.
 func _meet_guard(target: Vector3, weight: float) -> void:
-	var shoulder := _body_joint("RightArm")
+	var arm := "Left" if _left_lead else "Right"
+	var grip := _grip_offset_l if _left_lead else _grip_offset_r
+	var shoulder := _body_joint(arm + "Arm")
 	var distance := maxf(0.001, shoulder.distance_to(target))
 	var axis := shoulder.direction_to(target)
-	var length := (_grip_offset_r + blade_tip.position / _body_scale).length()
-	var reach := minf(_arm_length("Right"), maxf(length * 0.38, absf(distance - length) + 0.08))
+	var length := (grip + blade_tip.position / _body_scale).length()
+	var reach := minf(_arm_length(arm), maxf(length * 0.38, absf(distance - length) + 0.08))
 	var edge := clampf(length * 0.96, absf(distance - reach), distance + reach)
 	var along := (distance * distance + reach * reach - edge * edge) / (2.0 * distance)
 	var sweep := _dir_vec(_pose_dir)
 	var side := Vector3(-sweep.x, -sweep.y, 0).slide(axis).normalized()
 	var wrist := shoulder + axis * along + side * sqrt(maxf(0, reach * reach - along * along))
-	_reach("RightArm", "RightForeArm", "RightHand", _body_joint("RightHand").lerp(wrist, weight), Vector3(-0.65, -1, -0.25))
+	_reach(arm + "Arm", arm + "ForeArm", arm + "Hand", _body_joint(arm + "Hand").lerp(wrist, weight),
+		Vector3(0.65 if _left_lead else -0.65, -1, -0.25))
 
-func _align_bind(prior: Basis, dt: float, point: Vector3, weight: float) -> void:
+func _align_bind(prior: Basis, aimed: Basis, dt: float, point: Vector3, weight: float) -> Basis:
 	# The blade of a curved sword is offset from the shaft. Aim the actual
 	# edge at the shared point without changing its length or grip. A long
 	# polearm binds on its haft, often below the start of the cutting edge.
-	var target := point - _body_joint("RightHand")
-	var start := _grip_offset_r + blade_base.position / _body_scale
-	var end := _grip_offset_r + blade_tip.position / _body_scale
-	var contact := _grip_offset_r + Vector3.UP * target.length()
+	var target := point - _body_joint("LeftHand" if _left_lead else "RightHand")
+	var grip := _grip_offset_l if _left_lead else _grip_offset_r
+	var start := grip + blade_base.position / _body_scale
+	var end := grip + blade_tip.position / _body_scale
+	var contact := grip + Vector3.UP * target.length()
 	if target.length() >= start.length():
 		var factor := inverse_lerp(start.length(), end.length(), target.length())
 		contact = start.lerp(end, clampf(factor, 0.0, 1.0))
-	var correction := _shortest_arc_quat((_right_frame * contact).normalized(), target.normalized())
-	var goal := Basis(Quaternion.IDENTITY.slerp(correction, weight)) * _right_frame
+	var correction := _shortest_arc_quat((aimed * contact).normalized(), target.normalized())
+	var goal := Basis(Quaternion.IDENTITY.slerp(correction, weight)) * aimed
 	# Limit the change from the previous *finished* pose. Limiting the
 	# correction alone loses the same curved-edge offset every fast frame.
 	var delta := prior.get_rotation_quaternion().angle_to(goal.get_rotation_quaternion())
-	_right_frame = prior.slerp(goal, minf(1.0, dt * 30.0 / maxf(delta, 0.001)))
+	return prior.slerp(goal, minf(1.0, dt * 30.0 / maxf(delta, 0.001)))
 
 ## Place both palms on one line BEFORE posing the arms. The centre is
 ## constrained to both reach spheres, so neither hand needs to stretch.
@@ -1093,9 +1387,14 @@ func _pose_polearm(dt: float, contact: Vector3, weight: float, binding: bool) ->
 	var reach := lerpf(0.91, 0.48 + 0.52 * _cur_r_arm.z, _cur_staff_aim)
 	var lateral := _cur_r_arm.x * 0.12 - (0.34 - 0.17 * _cur_r_arm.z) * _cur_staff_aim
 	var offset := Vector3(lateral, _cur_r_arm.y * 0.5, reach)
-	if not binding and weight > 0:
+	if guard_target.is_finite() and not binding and weight > 0:
 		offset = offset.lerp(Vector3(-0.50, -0.20, 0.17), weight)
 	var center := right.lerp(left, 0.5) + offset * minf(r_limit, l_limit)
+	if not binding and not guard_target.is_finite() and weight > 0:
+		# A bare target meets the metal edge. The shorter stance above
+		# lets a raised shield catch the haft instead.
+		var length := blade_tip.position.y / _body_scale - half_span
+		center = center.lerp(contact + contact.direction_to(center) * (length - 0.035), weight)
 	# Solve shaft alignment against this frame's constrained midpoint. Using
 	# the previous frame's rear hand missed a quick parry by 9 cm at 30 Hz.
 	var prior_r := _right_frame
@@ -1185,13 +1484,15 @@ func _sync_equipment_sockets() -> void:
 func _update_telegraph_vfx(delta: float) -> void:
 	var active := _telegraph_color.a > 0.05
 	var on_blade := active and incoming_kind in [EBTypes.AttackKind.SLASH, EBTypes.AttackKind.THRUST, EBTypes.AttackKind.TITAN_SMASH]
-	if on_blade != _lit or (on_blade and _telegraph_light.light_color != _telegraph_color):
+	if on_blade != _lit or (on_blade and (_lit_left != _left_lead or _telegraph_light.light_color != _telegraph_color)):
 		_lit = on_blade
+		_lit_left = _left_lead
 		for state in _blade_materials:
+			var lit: bool = on_blade and state.left == _left_lead
 			var mat: StandardMaterial3D = state.mat
-			mat.emission_enabled = on_blade or state.on
-			mat.emission = _telegraph_color if on_blade else state.color
-			mat.emission_energy_multiplier = 0.85 if on_blade else state.power
+			mat.emission_enabled = lit or state.on
+			mat.emission = _telegraph_color if lit else state.color
+			mat.emission_energy_multiplier = 0.85 if lit else state.power
 	if active:
 		_telegraph_light.light_color = _telegraph_color
 		# Trace the limb that is about to hit. A glowing sword on a kick
@@ -1200,6 +1501,8 @@ func _update_telegraph_vfx(delta: float) -> void:
 			EBTypes.AttackKind.BASH:
 				if _has_shield:
 					_telegraph_light.position = socket_shield_l.position + socket_shield_l.basis.z * (_palm_width + 0.15)
+				elif archetype == Family.GIANT_TITAN:
+					_telegraph_light.position = socket_shield_l.position + Vector3.BACK * 0.12
 				else:
 					_telegraph_light.position = _bone_local_xform("LeftForeArm").origin + Vector3.BACK * 0.18
 			EBTypes.AttackKind.KICK:
@@ -1207,8 +1510,10 @@ func _update_telegraph_vfx(delta: float) -> void:
 			EBTypes.AttackKind.STEPBACK_CHARGE:
 				_telegraph_light.position = _bone_local_xform("Spine02").origin + Vector3.BACK * rig_height * 0.21
 			_:
-				_telegraph_light.position = socket_weapon_r.transform * (blade_tip.position * 0.40)
-	_telegraph_light.light_energy = lerpf(_telegraph_light.light_energy, 1.7 if active else 0.0, minf(1.0, delta * 20.0))
+				var socket := socket_shield_l if _left_lead else socket_weapon_r
+				_telegraph_light.position = socket.transform * (blade_tip.position * 0.40)
+	var flash := 0.92 + 1.16 * smoothstep(0.60, 0.97, _pose_time / _pose_duration)
+	_telegraph_light.light_energy = lerpf(_telegraph_light.light_energy, flash if active else 0.0, minf(1.0, delta * 20.0))
 	_telegraph_light.visible = _telegraph_light.light_energy > 0.01
 
 func _dir_vec(dir: int) -> Vector2:
