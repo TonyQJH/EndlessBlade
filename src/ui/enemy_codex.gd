@@ -1,0 +1,333 @@
+extends HBoxContainer
+
+## Read-only opponent roster. The ten castle entries come from this run;
+## the remaining entries are previews, never a way to unlock a fight.
+const List := preload("res://src/ui/catalog_list.gd")
+const Art := preload("res://src/ui/gear_art.gd")
+const Preview := preload("res://src/ui/enemy_preview_3d.gd")
+const Glyph := preload("res://src/ui/effect_glyph.gd")
+const Ink := preload("res://src/ui/gear_readout.gd")
+const Kind := EBTypes.AttackKind
+const Family := EBTypes.EnemyArchetype
+const STYLES := {
+	Family.SWORD_SHIELD: "剑盾", Family.POLEARM: "长柄", Family.DUAL_BLADE: "双刃",
+	Family.HEAVY_SHIELD: "重盾", Family.GIANT_TITAN: "巨型",
+}
+const DIRECTIONS := ["", "向右", "右下", "向下", "左下", "向左", "左上", "向上", "右上"]
+
+var roster := List.new()
+var preview := Preview.new()
+var filters: Array[Button] = []
+var stages: Array[Button] = []
+var sequences: Array[Button] = []
+var strikes: Array[Button] = []
+var play: Button
+var half_speed: Button
+var reset: Button
+var stepback: Button
+var selected: Dictionary
+var stage := 1
+var chain_index := 0
+var moves: Array
+var _menu: EBArmoryMenu
+var _placed: Dictionary
+var _entries := {}
+var _stage: ColorRect
+var _info := VBoxContainer.new()
+var _chain_bar: HBoxContainer
+var _moves := VBoxContainer.new()
+var _caption: Label
+var _progress := ProgressBar.new()
+
+func setup(menu: EBArmoryMenu, profile: EBProgression, placed: Dictionary, focus: String) -> void:
+	_menu = menu
+	_placed = placed
+	size_flags_vertical = SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 20)
+	# Use the map's order first. Unplaced profiles must not advance a live
+	# enemy's RNG, nor reveal a made-up roll as a permanent resistance.
+	for id in placed:
+		_entries[id] = placed[id].enemy
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 35
+	for id in EBEnemyCatalog.all_standard_enemy_ids() + EBEnemyCatalog.all_boss_ids():
+		if not placed.has(id):
+			_entries[id] = EBEnemyCatalog.build_enemy(id, profile.bloodline, profile.god_king_kills, profile.level, rng)
+	_build_roster(menu._column(self, 27, 12), profile)
+	_build_viewer(menu._column(self, 42, 12))
+	_build_details()
+	_filter(0, focus)
+
+func _build_roster(parent: VBoxContainer, profile: EBProgression) -> void:
+	var tabs := _menu._row(parent, 5)
+	for title in ["全部  %d" % _entries.size(), "城堡  %d" % _placed.size(), "仅预览  %d" % (_entries.size() - _placed.size())]:
+		var button := _menu._action(tabs, title, _menu.INK, true)
+		button.pressed.connect(_filter.bind(filters.size()))
+		filters.append(button)
+	filters[1].disabled = _placed.is_empty()
+	filters[2].disabled = _placed.size() == _entries.size()
+	parent.add_child(roster)
+	for id in _entries:
+		var enemy: Dictionary = _entries[id]
+		var button := _menu._btn("", Vector2(0, 102), _menu.INK, true)
+		button.pressed.connect(select_enemy.bind(id))
+		roster.column.add_child(button)
+		roster.buttons[id] = button
+		var row := _menu._button_content(button)
+		row.add_child(Art.portrait(id, 90))
+		var labels := _menu._column(row, 1, 3)
+		labels.mouse_filter = MOUSE_FILTER_IGNORE
+		labels.alignment = BoxContainer.ALIGNMENT_CENTER
+		var name_label := _menu._label(enemy.name_zh, 26, Ink.GOLD if enemy.is_boss else Ink.TEXT)
+		labels.add_child(name_label)
+		var place: String = _placed[id].location if _placed.has(id) else "仅预览"
+		var detail := "%s   ·   %s" % [STYLES[enemy.archetype], place]
+		labels.add_child(_menu._label(detail, 20, Ink.QUIET))
+		button.accessibility_name = "%s %s 等级 %d" % [enemy.name_zh, detail, enemy.level]
+		if enemy.element != EBTypes.Element.NONE:
+			row.add_child(Glyph.new(Glyph.Kind.ELEMENT, enemy.element, 28))
+		row.add_child(_menu._label("Lv.%d" % enemy.level, 22, Ink.QUIET))
+	var count := _menu._label("装备收集  %d / %d     ·     已精通  %d" % [
+		profile.owned_items.size(), EBItemCatalog.all_items().size(), profile.mastered_items.size()], 21, Ink.QUIET)
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	parent.add_child(count)
+
+func _build_viewer(parent: VBoxContainer) -> void:
+	_stage = _menu._make_stage(parent)
+	preview.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_stage.add_child(preview)
+	_caption = _menu._label("", 23, Ink.QUIET)
+	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_caption.set_anchors_and_offsets_preset(PRESET_TOP_WIDE)
+	_caption.offset_top = 14
+	_stage.add_child(_caption)
+	_progress.show_percentage = false
+	_progress.custom_minimum_size.y = 6
+	_progress.max_value = 1.0
+	_progress.step = 0.0
+	_progress.add_theme_stylebox_override("background", _menu._box(_menu.STEEL, _menu.STEEL, 0))
+	_progress.add_theme_stylebox_override("fill", _menu._box(Ink.GOLD, Ink.GOLD, 0))
+	parent.add_child(_progress)
+	var controls := _menu._row(parent, 8)
+	play = _menu._action(controls, "演示连招", _menu.BRASS)
+	play.size_flags_stretch_ratio = 1.3
+	play.pressed.connect(_toggle_play)
+	half_speed = _menu._action(controls, "慢放  0.5×", _menu.STEEL, true)
+	half_speed.toggled.connect(func(enabled: bool): preview.slow = enabled)
+	reset = _menu._action(controls, "复位", _menu.STEEL)
+	reset.pressed.connect(_reset)
+	preview.phase_changed.connect(_refresh_state)
+	preview.progress_changed.connect(func(value: float): _progress.value = value)
+
+func _build_details() -> void:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
+	panel.size_flags_stretch_ratio = 31
+	panel.add_theme_stylebox_override("panel", _menu._box(_menu.INK, Color("#38444e"), 22))
+	add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 10)
+	panel.add_child(stack)
+	_info.add_theme_constant_override("separation", 8)
+	stack.add_child(_info)
+	var line := ColorRect.new()
+	line.color = Color("#425162")
+	line.custom_minimum_size.y = 1
+	stack.add_child(line)
+	var header := _menu._row(stack, 6)
+	for i in range(1, 4):
+		var button := _menu._action(header, "阶段 %d" % i, _menu.STEEL, true)
+		button.custom_minimum_size.y = 60
+		button.pressed.connect(_select_stage.bind(i))
+		stages.append(button)
+	_chain_bar = _menu._row(stack, 6)
+	stepback = _menu._action(_chain_bar, "后撤起手", _menu.STEEL, true)
+	stepback.custom_minimum_size.y = 60
+	stepback.pressed.connect(_refresh_moves)
+	_moves.add_theme_constant_override("separation", 6)
+	stack.add_child(_moves)
+
+func _filter(index: int, focus := "") -> void:
+	roster.cancel_scroll()
+	for i in filters.size():
+		filters[i].set_pressed_no_signal(i == index)
+	var first := ""
+	for id in roster.buttons:
+		var visible_row := index == 0 or _placed.has(id) == (index == 1)
+		roster.buttons[id].visible = visible_row
+		if visible_row and first.is_empty():
+			first = id
+	roster.scroll_vertical = 0
+	var wanted := focus if not focus.is_empty() else roster.selected_id
+	if not roster.buttons.has(wanted) or not roster.buttons[wanted].visible:
+		wanted = first
+	select_enemy(wanted, true)
+
+func select_enemy(id: String, reveal := false) -> void:
+	if not is_visible_in_tree() or not roster.buttons.has(id) or not roster.buttons[id].visible:
+		return
+	roster.select_item(id, reveal)
+	if selected.get("id") == id:
+		return
+	selected = _entries[id]
+	preview.show_enemy(selected)
+	var hue := Color("#7097aa").lerp(Glyph.COLORS[selected.element], 0.36)
+	(_stage.material as ShaderMaterial).set_shader_parameter("light_color", hue)
+	_show_profile()
+	for button in sequences:
+		button.free()
+	sequences.clear()
+	if selected.chains.size() > 1:
+		for i in selected.chains.size():
+			var button := _menu._action(_chain_bar, "连招 %d" % (i + 1), _menu.STEEL, true)
+			button.custom_minimum_size.y = 60
+			button.pressed.connect(_select_chain.bind(i))
+			sequences.append(button)
+		_chain_bar.move_child(stepback, -1)
+	chain_index = 0
+	_select_stage(1)
+
+func _show_profile() -> void:
+	for node in _info.get_children():
+		node.free()
+	var heading := _menu._row(_info, 12)
+	var title := _menu._label(selected.name_zh, 36, Ink.GOLD)
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	heading.add_child(title)
+	heading.add_child(_menu._label(("首领   " if selected.is_boss else "") + "Lv.%d" % selected.level, 26, Ink.GOLD))
+	var location := "仅预览，尚未开放"
+	if _placed.has(selected.id):
+		var data: Dictionary = _placed[selected.id]
+		location = data.location + (" · 已击败" if data.defeated else (" · 门已锁" if data.locked else ""))
+	_info.add_child(_menu._label("%s    /    %s" % [selected.name_en, location], 22, Ink.QUIET))
+	_info.add_child(_menu._label("生命  %d      攻击  %d" % [selected.max_hp, selected.attack], 26))
+	var style := EBAssetRegistry.enemy_visual_profile(selected.id, selected.archetype)
+	var weapon: String = EBAssetRegistry.ARMAMENTS[style.weapon]
+	if not style.shield.is_empty():
+		weapon += "   /   " + EBAssetRegistry.ARMAMENTS[style.shield]
+	elif selected.archetype == Family.DUAL_BLADE:
+		weapon += "  × 2"
+	_detail("持械", [], weapon)
+	_detail("属性", [selected.element])
+	if selected.has("random_resistance_count") and not _placed.has(selected.id):
+		_detail("抗性", [], "每战随机 %d 种" % selected.random_resistance_count)
+	else:
+		_detail("抗性", selected.resistances)
+	_detail("弱点", EBEnemyCatalog.weaknesses(selected))
+
+func _detail(title: String, elements: Array, fallback := "无") -> void:
+	var row := _menu._row(_info, 9)
+	var label := _menu._label(title, 22, Ink.QUIET)
+	label.custom_minimum_size.x = 94
+	row.add_child(label)
+	if elements.is_empty():
+		row.add_child(_menu._label(fallback, 23))
+	for el in elements:
+		row.add_child(Glyph.new(Glyph.Kind.ELEMENT, el, 28))
+		row.add_child(_menu._label(EBTypes.element_name_zh(el), 23, Glyph.COLORS[el]))
+
+func _select_stage(number: int) -> void:
+	stage = number
+	for i in stages.size():
+		stages[i].set_pressed_no_signal(i + 1 == stage)
+	_select_chain(chain_index)
+
+func _select_chain(index: int) -> void:
+	chain_index = index
+	for i in sequences.size():
+		sequences[i].set_pressed_no_signal(i == index)
+	stepback.visible = EBEnemyCatalog.allows_stepback(selected.chains[index], stage)
+	if not stepback.visible:
+		stepback.set_pressed_no_signal(false)
+	_chain_bar.visible = not sequences.is_empty() or stepback.visible
+	_refresh_moves()
+
+func _refresh_moves() -> void:
+	preview.stop()
+	for child in _moves.get_children():
+		child.free()
+	strikes.clear()
+	moves = EBEnemyCatalog.stage_chain(selected.chains[chain_index], stage, stepback.button_pressed)
+	var compact := moves.size() > 4
+	for move: Dictionary in moves:
+		var button := _menu._btn("", Vector2(0, 72 if compact else 91), _menu.STEEL, true)
+		button.pressed.connect(_play_one.bind(strikes.size()))
+		strikes.append(button)
+		_moves.add_child(button)
+		var row := _menu._button_content(button)
+		var labels := _menu._column(row, 1, 0 if compact else 3)
+		labels.mouse_filter = MOUSE_FILTER_IGNORE
+		labels.alignment = BoxContainer.ALIGNMENT_CENTER
+		var name_label := _menu._label(_move_name(move), 25, EBSkinnedRig.tell_color(move).lightened(0.32))
+		labels.add_child(name_label)
+		var advice := _defense(move)
+		labels.add_child(_menu._label(advice, 20, Ink.QUIET))
+		var time := "蓄力 %.2f 秒" % move.windup
+		row.add_child(_menu._label(time, 21, Ink.QUIET))
+		button.accessibility_name = "演示 %s，%s，%s" % [name_label.text, time, advice]
+	_refresh_state()
+
+func _move_name(move: Dictionary) -> String:
+	match int(move.kind):
+		Kind.SLASH: return DIRECTIONS[move.dir] + "斩击"
+		Kind.TITAN_SMASH: return DIRECTIONS[move.dir] + "重砸"
+		Kind.BASH: return "盾击" if preview._rig._has_shield else "肘击"
+		Kind.KICK: return "踢击"
+		Kind.THRUST: return "正面突刺"
+		Kind.STEPBACK_CHARGE: return "后撤冲撞"
+	return ""
+
+static func _defense(move: Dictionary) -> String:
+	if move.kind == Kind.STEPBACK_CHARGE:
+		return ("可格挡" if move.blockable else "只能闪避") + "   ·   闪避后可突刺"
+	if not move.blockable and not move.parryable and move.dodge_safe == EBTypes.DodgeSide.EITHER:
+		return "只能闪避   ·   左右均可"
+	var actions := PackedStringArray()
+	if move.parryable:
+		if EBTypes.same_axis(move.dir, EBTypes.Dir8.RIGHT):
+			actions.append("横向招架")
+		elif EBTypes.same_axis(move.dir, EBTypes.Dir8.DOWN):
+			actions.append("纵向招架")
+		else:
+			actions.append("斜向招架")
+	else:
+		actions.append("不可招架")
+	if move.blockable:
+		actions.append("可格挡")
+	if not move.dodgeable:
+		actions.append("不可闪避")
+	elif move.dodge_safe == EBTypes.DodgeSide.EITHER:
+		actions.append("左右均可闪")
+	else:
+		actions.append("向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪")
+	return "   ·   ".join(actions)
+
+func _play_one(index: int) -> void:
+	preview.play_moves(moves, index)
+
+func _toggle_play() -> void:
+	if preview.phase == Preview.Phase.IDLE:
+		preview.play_moves(moves)
+	else:
+		preview.paused = not preview.paused
+		_refresh_state()
+
+func _reset() -> void:
+	preview.stop()
+	preview.reset_view(preview._home)
+
+func _refresh_state() -> void:
+	if not is_visible_in_tree():
+		return
+	for i in strikes.size():
+		strikes[i].set_pressed_no_signal(preview.move_index == i)
+	if preview.phase == Preview.Phase.IDLE:
+		play.text = "演示连招"
+		_caption.text = "拖动旋转   ·   点招式看单招"
+		_caption.add_theme_color_override("font_color", Ink.QUIET)
+	else:
+		play.text = "继续" if preview.paused else "暂停"
+		var move: Dictionary = moves[preview.move_index]
+		var state: String = ["", "蓄力", "出招", "收招"][preview.phase]
+		_caption.text = ("已暂停   ·   " if preview.paused else "") + _move_name(move) + "   /   " + state
+		_caption.add_theme_color_override("font_color", Ink.GOLD)

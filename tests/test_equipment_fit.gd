@@ -18,6 +18,7 @@ static func run(t: RefCounted, stage: Node) -> bool:
 	stage.add_child(rig)
 	_check_player_cuts(t, rig, stage)
 	_check_melee_spacing(t, rig, stage)
+	_check_guard_contacts(t, rig, stage)
 	_check_clash(t, rig, stage)
 	for id: String in EBAssetRegistry.WEAPONS:
 		rig._mount_weapon(id)
@@ -195,10 +196,65 @@ static func _bind_end(rig: EBSkinnedRig) -> Vector3:
 	# diagonal from the grip to the crescent's far tip.
 	return rig.blade_base.global_position if rig._weapon_key == "scythe" else rig.blade_tip.global_position
 
+static func _check_guard_contacts(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void:
+	var kits := [
+		["wpn_oathborn", "shd_wooden", "arm_leather"],
+		["wpn_winged_lance", "shd_crusader", "arm_iron"],
+		["wpn_poison_scythe", "shd_night_ward", "arm_adamant"],
+	]
+	var worst := 0.0
+	for id in ["iron_guard", "assassin", "horned_guardian", "iron_golem", "iron_warden", "feral_troll",
+			"skeleton_knight", "inferno_paladin", "the_dark_knight", "the_god_king"]:
+		var enemy := EBEnemyCatalog.build_enemy(id)
+		var foe := EBSkinnedRig.new()
+		foe.apply_enemy_style(enemy)
+		stage.add_child(foe)
+		for kit in kits:
+			var slots := EBTypes.EquipSlot
+			hero.apply_player_loadout({slots.WEAPON: kit[0], slots.SHIELD: kit[1], slots.ARMOR: kit[2]})
+			var gap := EBCameraDirector.measure_spacing(hero, foe)
+			hero.position.z = gap
+			hero.rotation.y = PI
+			hero.duel_spacing = gap
+			foe.duel_spacing = gap
+			hero.duel_opponent_height = foe.rig_height
+			foe.duel_opponent_height = hero.rig_height
+			hero.play_pose("block")
+			hero.advance_pose(0.3)
+			var plate := hero.shield_contact()
+			var error := 0.0
+			var worst_case := ""
+			for chain in enemy.chains:
+				for move: Dictionary in chain:
+					if not move.blockable:
+						continue
+					for rate: int in [30, 60, 120]:
+						foe.begin_windup(move)
+						foe.advance_pose(move.windup)
+						foe.begin_strike(move)
+						foe.guard_target = plate
+						for i in ceili(move.active * 0.55 * rate):
+							foe.advance_pose(1.0 / rate)
+						var closest := Geometry3D.get_closest_point_to_segment(plate, _bind_start(foe), _bind_end(foe))
+						if closest.distance_to(plate) > error:
+							error = closest.distance_to(plate)
+							worst_case = "%s dir %d at %d Hz; plate %s, nearest %s" % [
+								foe._pose, move.dir, rate, plate, closest]
+			t.expect(error < 0.025, "%s / %s: guard contact missed by %.1f mm (%s)" % [id, kit[1], error * 1000, worst_case])
+			worst = maxf(worst, error)
+		foe.free()
+	print("Raised shield: 10 opponents × 3 kits at 30/60/120 Hz; maximum axis error %.2f mm" % (worst * 1000))
+	hero.transform = Transform3D.IDENTITY
+	hero.duel_spacing = 0.0
+	hero.duel_opponent_height = 0.0
+	hero.play_pose("idle")
+	hero.advance_pose(0.30)
+
 static func _check_clash(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void:
 	for id in ["iron_guard", "assassin", "horned_guardian", "skeleton_knight", "inferno_paladin", "iron_warden", "the_dark_knight", "the_god_king"]:
 		var foe := EBSkinnedRig.new()
-		foe.apply_enemy_style(EBEnemyCatalog.build_enemy(id))
+		var enemy := EBEnemyCatalog.build_enemy(id)
+		foe.apply_enemy_style(enemy)
 		stage.add_child(foe)
 		for weapon in ["wpn_oathborn", "wpn_ember", "wpn_broad_mace", "wpn_winged_lance", "wpn_poison_scythe"]:
 			var items := EBItemCatalog.starter_loadout()
@@ -223,12 +279,39 @@ static func _check_clash(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void
 						_bind_start(hero), _bind_end(hero), _bind_start(foe), _bind_end(foe))
 					worst = maxf(worst, contact[0].distance_to(contact[1]))
 			t.expect(worst < 0.025, "%s / %s: settled clash centre lines separated by %.3f m" % [id, weapon, worst])
+			_check_parry_contact(t, hero, foe, enemy, weapon)
 		foe.free()
 	hero.transform = Transform3D.IDENTITY
 	hero.duel_spacing = 0.0
 	hero.duel_opponent_height = 0.0
 	hero.play_pose("idle")
 	hero._process(0.30)
+
+## A brief deflection has no time to settle for the 15 frames allowed to a
+## sustained bind. Start from a real windup, including a two-handed thrust.
+static func _check_parry_contact(t: RefCounted, hero: EBSkinnedRig, foe: EBSkinnedRig, enemy: Dictionary, weapon: String) -> void:
+	var attacks: Array = enemy.chains[0].filter(func(move: Dictionary): return move.parryable)
+	for rate: int in [30, 60, 120]:
+		var dt := 1.0 / rate
+		var worst := 0.0
+		for move: Dictionary in attacks:
+			hero.play_pose("block" if rate == 60 else "idle")
+			hero.advance_pose(0.3)
+			foe.begin_windup(move)
+			_advance(foe, move.windup - 0.1)
+			hero.play_pose("parry", 0.34, move.dir)
+			hero.advance_pose(dt) # The touch may precede the physics event.
+			foe.play_pose("deflected", 0.20, move.dir)
+			for frame in range(1, roundi(rate * 0.10) + 1):
+				hero.advance_pose(dt)
+				foe.advance_pose(dt)
+				if frame * dt < 0.066:
+					continue
+				var center := hero.clash_contact()
+				for actor: EBSkinnedRig in [hero, foe]:
+					var point := Geometry3D.get_closest_point_to_segment(center, _bind_start(actor), _bind_end(actor))
+					worst = maxf(worst, point.distance_to(center))
+		t.expect(worst < 0.025, "%s / %s at %d Hz: early parry %.1f mm from sparks" % [enemy.id, weapon, rate, worst * 1000])
 
 static func _windup(rig: EBSkinnedRig, kind: int, dir := EBTypes.Dir8.DOWN) -> void:
 	rig.incoming_kind = kind

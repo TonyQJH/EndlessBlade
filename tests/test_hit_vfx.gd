@@ -1,10 +1,8 @@
 extends SceneTree
 
 ## Standalone: godot --headless --fixed-fps 60 --script res://tests/test_hit_vfx.gd
-const Spell := preload("res://src/core/types.gd").SpellId
-
 # The dummy renderer has no GPU readback. Observe the same centre lines sent
-# to the real batch; neither tint nor material participates in the signature.
+# to the real batch. The separate casting layer is tested in test_spell_vfx.gd.
 class Probe:
 	extends "res://src/combat/hit_vfx.gd"
 	var points := PackedVector3Array()
@@ -32,12 +30,17 @@ func _run() -> void:
 	var batch: WeakRef = weakref(fx.multimesh)
 	var mesh: WeakRef = weakref(fx.multimesh.mesh)
 	var mat: WeakRef = weakref(fx.material_override)
-	fx.spawn_spell_burst(Vector3.ZERO, Spell.NONE)
 	fx.spawn_sparks(Vector3.ZERO, Color.WHITE, 0)
 	_expect(fx._active_fx.is_empty() and not fx.is_processing(), "No work for empty emissions")
 	fx.spawn_sparks(Vector3.ZERO, Color.WHITE)
 	fx._process(0.03)
 	_expect(fx.is_processing() and fx.multimesh.visible_instance_count == 16, "Default sparks without a camera")
+	fx.clear_effects()
+	fx.spawn_sparks(Vector3.ZERO, Color.WHITE, 20, 8.2, 0.05)
+	fx._process(0.04)
+	_expect(fx.is_processing() and fx.multimesh.visible_instance_count == 0, "No parry flash before the weapons approach")
+	fx._process(0.03)
+	_expect(fx.multimesh.visible_instance_count == 20, "The contact sparks are visible as hit stop begins")
 	fx.clear_effects()
 
 	var camera := Camera3D.new()
@@ -48,26 +51,18 @@ func _run() -> void:
 	for distance: float in [0.5, 6.0]:
 		camera.fov = 42.0 if distance < 1.0 else 56.0
 		var origin := camera.to_global(Vector3(distance * 0.13, 0, -distance))
-		var signatures := {}
-		for spell in range(Spell.FIRE, Spell.DARK + 1):
-			fx.points.clear()
-			fx.spawn_spell_burst(origin, spell)
-			_expect(fx._active_fx.size() == 1 and fx.is_processing(), "One live spell %d" % spell)
-			var life: float = fx._active_fx[0].life
-			fx._process(0.30 * life)
-			var lines := PackedVector2Array()
-			var radius := 0.0
-			for p in fx.points:
-				var offset := camera.unproject_position(fx.to_global(p)) - camera.unproject_position(origin)
-				radius = maxf(radius, offset.length() / root.get_visible_rect().size.y)
-				lines.append(offset.round())
-			signatures[hash(lines)] = true
-			_expect(radius > 0.05 and radius < 0.18, "Spell %d at %.1fm: projected radius %.3f" % [spell, distance, radius])
-			_expect(fx.multimesh.visible_instance_count * 2 == lines.size(), "All facets batched")
-			fx._process(0.41)
-			_expect(fx._active_fx.is_empty() and fx.multimesh.visible_instance_count == 0 and not fx.is_processing(),
-				"Spell %d expires and stops processing" % spell)
-		_expect(signatures.size() == 8, "Eight distinct colour-independent line patterns")
+		fx.points.clear()
+		fx.spawn_super_flash(origin)
+		fx._process(0.08)
+		var radius := 0.0
+		for p in fx.points:
+			var offset := camera.unproject_position(fx.to_global(p)) - camera.unproject_position(origin)
+			radius = maxf(radius, offset.length() / root.get_visible_rect().size.y)
+		_expect(radius > 0.05 and radius < 0.18, "Super at %.1fm: projected radius %.3f" % [distance, radius])
+		_expect(fx.multimesh.visible_instance_count == 8 and fx.points.size() == 16, "All super facets batched")
+		fx._process(0.19)
+		_expect(fx._active_fx.is_empty() and fx.multimesh.visible_instance_count == 0 and not fx.is_processing(),
+			"Super expires and stops processing")
 
 	var target := camera.to_global(Vector3(0, 0, -3))
 	for i in range(32):
@@ -77,9 +72,9 @@ func _run() -> void:
 		"Rapid hits stay within both burst and spark budgets")
 	_expect(fx.get_child_count() == 0 and batch.get_ref() == fx.multimesh and mesh.get_ref() == fx.multimesh.mesh
 		and mat.get_ref() == fx.material_override, "No per-hit nodes or replacement resources")
-	fx.spawn_spell_burst(target, Spell.HEAL)
+	fx.spawn_super_flash(target)
 	fx._process(0.23)
-	_expect(fx._active_fx.size() == 1 and fx._active_fx[0].spell_id == Spell.HEAL, "Overlapping lifetimes expire independently")
+	_expect(fx._active_fx.size() == 1 and fx.multimesh.visible_instance_count == 8, "Overlapping lifetimes expire independently")
 	fx.clear_effects()
 	fx.clear_effects()
 	_expect(fx._active_fx.is_empty() and fx.multimesh.visible_instance_count == 0 and not fx.is_processing(), "Immediate restart clear")

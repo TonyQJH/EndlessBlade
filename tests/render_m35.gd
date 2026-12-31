@@ -2,7 +2,7 @@ extends SceneTree
 
 ## GPU inspection using the real HUD, 3D previews and encounter rigs. This is
 ## a deterministic test profile, not a playthrough or a frame-rate benchmark.
-## --script res://tests/render_m35.gd -- /tmp/eb-review [ui|rooms|duels]
+## --script res://tests/render_m35.gd -- /tmp/eb-review [ui|rooms|duels|codex]
 const Main := preload("res://src/main.gd")
 const S := EBTypes.EquipSlot
 const A := EBTypes.AttackKind
@@ -45,6 +45,8 @@ func _run() -> void:
 	await _capture("entry")
 	if args.has("rooms") or args.has("duels"):
 		await _rooms(args.has("duels"))
+	elif args.has("codex"):
+		await _codex()
 	else:
 		await _menus()
 		if not args.has("ui"):
@@ -62,12 +64,61 @@ func _capture(label: String, frames := 4) -> void:
 	if image.save_png(output.path_join(label + ".png")) != OK:
 		failed = true
 	captures += 1
-	if menu.visible and menu._gear_page.visible:
+	if menu.visible and menu._gear_page and menu._gear_page.visible:
 		var bounds := root.get_visible_rect().grow(1.0)
 		for button in [menu._potion_btn, menu._store_equip, menu._owned_equip, menu._switch_inventory]:
 			if button.is_visible_in_tree() and not bounds.encloses(button.get_global_rect()):
 				push_error("%s: off-screen control %s: %s" % [label, button.text, button.get_global_rect()])
 				failed = true
+
+func _codex() -> void:
+	game._on_scout_tapped()
+	await _capture("scout")
+	game.hud._scout_inspect.pressed.emit()
+	await process_frame
+	var book := menu._codex
+	if not book:
+		push_error("Scouting did not open the move viewer")
+		failed = true
+		return
+	book.preview.set_process(false)
+	for id in book.roster.buttons:
+		book.select_enemy(id, true)
+		await _capture(id + "_idle", 3)
+		# Select a signature move from the actual list where possible.
+		if book.sequences.size() > 1:
+			book.sequences.back().pressed.emit()
+		var moves := book.moves
+		var index := 0
+		for i in moves.size():
+			if moves[i].kind != A.SLASH:
+				index = i
+				break
+		book.strikes[index].pressed.emit()
+		book.preview._process(moves[index].windup * 0.88)
+		await _capture(id + "_tell", 3)
+		if id in ["assassin", "executioner", "iron_warden", "rookbane", "plated_golem", "zero_mech"]:
+			book.preview._process(moves[index].windup * 0.12 + moves[index].active * 0.55)
+			await _capture(id + "_strike", 2)
+			book.preview._process(moves[index].active * 0.45 + moves[index].recovery * 0.75)
+			await _capture(id + "_recover", 2)
+	book.select_enemy("assassin", true)
+	book.stages[2].pressed.emit()
+	book.stepback.button_pressed = true
+	book.stepback.pressed.emit()
+	book.half_speed.button_pressed = true
+	book.play.pressed.emit()
+	book.preview._process(book.moves[0].windup * 1.20)
+	book.play.pressed.emit()
+	await _capture("stepback_paused", 4)
+	# Side-on, both ends of the charge must still land over the turntable.
+	book.preview._turntable.rotation.y = PI * 0.5
+	book.play.pressed.emit()
+	book.preview._process(book.moves[0].windup * 0.80)
+	await _capture("stepback_landing", 2)
+	book.preview._process(book.moves[0].active * EBCombatEngine.IMPACT_FRACTION * 2.0)
+	await _capture("stepback_contact", 2)
+	menu.closed.emit()
 
 func _menus() -> void:
 	var p := game.progression
@@ -198,13 +249,19 @@ func _effects_and_receipt() -> void:
 	await _capture("stab", 18)
 	for id in range(EBTypes.SpellId.FIRE, EBTypes.SpellId.DARK + 1):
 		game.vfx.clear_effects()
+		game.spell_fx.clear_effects()
+		game.player_rig.play_pose("idle")
+		game._active_enemy_rig.play_pose("idle")
 		duel.restart_battle()
 		duel.player_spells = [{"id": id, "level": 1}]
 		duel.player_hp -= 120
 		duel.player_shield_hp -= 4
 		duel.cast_spell(id)
 		game._step_combat(DT)
-		await _capture("spell_%d" % id, 7)
+		# Retain the old frame-seven sample for comparisons, then the full bloom.
+		await _capture("spell_%d_contact" % id, 7)
+		await _capture("spell_%d" % id, 8)
+	game.spell_fx.clear_effects()
 	var prog := game.progression
 	prog.item_xp.wpn_ember = prog.required_mastery_xp("wpn_ember") - 28
 	prog.char_xp = prog.xp_for_next_level() - 60
@@ -217,3 +274,6 @@ func _effects_and_receipt() -> void:
 	await _capture("reward", 14)
 	game.hud._victory_stats.pressed.emit()
 	await _capture("after_reward")
+	for key in ["health", "attack", "shield", "magic"]:
+		menu._stats.plus[key].pressed.emit()
+	await _capture("stat_preview")

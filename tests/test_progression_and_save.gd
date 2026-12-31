@@ -150,9 +150,23 @@ static func _test_settlement(t: RefCounted) -> void:
 	t.expect(res.char_xp_gained == 0 and res.newly_mastered.is_empty() and p.skill_points == 11, "All mastered slots stop XP and mastery points")
 	t.expect(res.mastery_points_gained == 0 and res.level_points_gained == 0, "Receipts report only this battle's credits")
 	t.expect(p.owned_items.count(reward.drop_item) == 1, "Repeated drops do not duplicate inventory")
+	t.expect(p.mastery_alternative() == reward.drop_item, "A usable owned alternative precedes any paid recommendation")
 	reward.drop_item = "not_an_item"
 	res = p.apply_battle_rewards(reward)
 	t.expect(res.dropped_item == "" and not p.owned_items.has(reward.drop_item) and not p.unlocked_store_items.has(reward.drop_item), "Unknown drops cannot pollute inventory, unlocks or the summary")
+	p.reset_new_character()
+	t.expect(p.mastery_alternative().is_empty(), "No diversion when all slots can still absorb XP")
+	p.apply_battle_rewards({"base_xp": 980, "bonus_xp_total": 0, "base_gold": 0})
+	var option := EBItemCatalog.get_item(p.mastery_alternative())
+	t.expect(option.get("slot") == EBTypes.EquipSlot.HELM and option.cost <= p.gold and option.unlock == "store",
+		"The first capped slot offers an affordable, unlocked helmet")
+	p.gold = 0
+	t.expect(p.mastery_alternative().is_empty(), "A character with no affordable or owned choice has no offer")
+	p.gold = 50000
+	t.expect(p.buy_item(option.id) and p.instant_master_item(option.id) and p.sell_item(option.id)
+		and p.mastery_alternative() != option.id, "Sold, mastered gear cannot earn mastery again")
+	p.bloodline = -1
+	t.expect(p.mastery_alternative().is_empty(), "No recommendation when changes are locked")
 
 static func _test_loot(t: RefCounted) -> void:
 	var p := EBProgression.new()
@@ -186,9 +200,15 @@ static func _test_loot(t: RefCounted) -> void:
 		total += amount
 	t.expect(r.xp_by_item.size() == 5 and total == r.char_xp_gained and total < r.total_xp_pool,
 		"Five mastery bars account for awarded XP, not overflow")
-	t.expect(r.dropped_item == "rng_dragoor_scale", "A random drop never displaces guaranteed gear")
+	t.expect(r.dropped_item == "rng_dragoor_scale" and not r.item_pool_empty, "A random drop never displaces guaranteed gear")
 	var next := p.apply_battle_rewards({"base_xp": 1000, "bonus_xp_total": 0, "base_gold": 0})
 	t.expect(next.xp_by_item.values().count(0) == 5, "Fully mastered items remain visible with zero awarded XP")
+	for item in EBItemCatalog.all_items().values():
+		if item.unlock == "store" and item.cost <= 500 and not p.owned_items.has(item.id):
+			p.buy_item(item.id)
+	var empty := p.apply_loot(80, "chest_entry_tree")
+	t.expect(empty.item_pool_empty and empty.dropped_item.is_empty() and not p.apply_loot(80, "").item_pool_empty,
+		"An exhausted price band is reported only for eligible loot sources")
 
 static func _test_stats(t: RefCounted) -> void:
 	var p := EBProgression.new()

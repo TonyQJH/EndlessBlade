@@ -166,7 +166,7 @@ func _build_zone_entry(prog: EBProgression) -> void:
 	_add_chest("chest_entry_tree", Vector3(-4.2, 0, -4.2), 220, prog)
 	_add_gold_bag("gold_entry_1", Vector3(5.2, 0, -3.2), 85, prog)
 	_add_potion("pot_entry_1", Vector3(5.6, 0, -9.2), prog)
-	_add_enemy("enc_entry_guard", "iron_guard", Vector3(0, 0, -10.5), 0.0, "gate_entry", prog)
+	_add_enemy("enc_entry_guard", "iron_guard", "城门", Vector3(0, 0, -10.5), 0.0, "gate_entry", prog)
 
 # ==================== ZONE 1: STATUE COURTYARD + BALCONY 1 ====================
 func _build_zone_courtyard_and_balcony1(prog: EBProgression) -> void:
@@ -214,9 +214,9 @@ func _build_zone_courtyard_and_balcony1(prog: EBProgression) -> void:
 
 	_add_gold_bag("gold_court_1", Vector3(-7.6, 0, -23.5), 140, prog)
 	_add_chest("chest_court_side", Vector3(-8.2, 0, -31.0), 340, prog)
-	_add_enemy("enc_balcony1", "horned_guardian", Vector3(14.8, 0, -24.0), -PI * 0.5, "", prog)
+	_add_enemy("enc_balcony1", "horned_guardian", "庭院阳台", Vector3(14.8, 0, -24.0), -PI * 0.5, "", prog)
 	_add_chest("chest_balcony1", Vector3(17.4, 0, -24.0), 520, prog)
-	_add_enemy("enc_courtyard", "assassin", Vector3(0, 0, -31.2), 0.0, "gate_courtyard", prog)
+	_add_enemy("enc_courtyard", "assassin", "雕像庭院", Vector3(0, 0, -31.2), 0.0, "gate_courtyard", prog)
 
 # ==================== ZONE 1B: DUNGEON CELLS (UNDER THE WELL) ====================
 func _build_zone_dungeon_cells(prog: EBProgression) -> void:
@@ -244,8 +244,8 @@ func _build_zone_dungeon_cells(prog: EBProgression) -> void:
 		_add_firelight(base + Vector3.UP * 0.67, Color(0.29, 0.64, 1.0), 2.3, 6.8)
 
 	_add_gold_bag("gold_dungeon_1", Vector3(-21.2, y, -14.0), 210, prog)
-	_add_enemy("enc_dungeon_1", "iron_golem", Vector3(-18.0, y, -18.5), 0.0, "", prog)
-	_add_enemy("enc_dungeon_2", "skeleton_knight", Vector3(-18.0, y, -28.0), 0.0, "", prog)
+	_add_enemy("enc_dungeon_1", "iron_golem", "井底地牢", Vector3(-18.0, y, -18.5), 0.0, "", prog)
+	_add_enemy("enc_dungeon_2", "skeleton_knight", "地牢深处", Vector3(-18.0, y, -28.0), 0.0, "", prog)
 	_add_chest("chest_dungeon_cell", Vector3(-21.4, y, -31.0), 680, prog)
 	_add_portal("portal_dungeon_up", "地牢出口 · 前往升降梯大厅", Vector3(-18.0, y + 0.2, -33.2), CHECKPOINTS.elevator_room, "elevator_room")
 
@@ -276,7 +276,7 @@ func _build_zone_long_bridge(prog: EBProgression) -> void:
 
 	_add_gold_bag("gold_bridge_1", Vector3(-2.6, 0, -39.0), 190, prog)
 	_add_potion("pot_bridge_1", Vector3(2.7, 0, -48.5), prog)
-	_add_enemy("enc_bridge_titan", "feral_troll", Vector3(0, 0, -45.0), 0.0, "gate_bridge", prog)
+	_add_enemy("enc_bridge_titan", "feral_troll", "长桥", Vector3(0, 0, -45.0), 0.0, "gate_bridge", prog)
 
 # ==================== ZONE 3: SMOOTH SLOPE STAIRCASE + BALCONY 2 ====================
 func _build_zone_staircase_and_balcony2(prog: EBProgression) -> void:
@@ -304,7 +304,7 @@ func _build_zone_staircase_and_balcony2(prog: EBProgression) -> void:
 	Dressing.watch_pier(self, Vector3(14.8, b2_y + 2.4, -60.0))
 	_add_torch(Vector3(13.85, b2_y + 2.3, -60.0), -PI / 2)
 
-	_add_enemy("enc_balcony2", "inferno_paladin", Vector3(9.6, b2_y, -60.0), -PI * 0.5, "", prog)
+	_add_enemy("enc_balcony2", "inferno_paladin", "石梯阳台", Vector3(9.6, b2_y, -60.0), -PI * 0.5, "", prog)
 	_add_chest("chest_balcony2", Vector3(12.6, b2_y, -60.0), 950, prog)
 	_add_gold_bag("gold_stairs_1", Vector3(-3.2, 2.25, -60.0), 260, prog)
 
@@ -337,7 +337,7 @@ func _build_zone_elevator_and_altar(prog: EBProgression) -> void:
 
 	# Keep the persistent encounter key, but give the lift its own shield
 	# and hammer pattern instead of repeating the first dungeon opponent.
-	_add_enemy("enc_elevator_golem", "iron_warden", Vector3(0, y, -74.5), 0.0, "gate_elevator", prog)
+	_add_enemy("enc_elevator_golem", "iron_warden", "升降厅", Vector3(0, y, -74.5), 0.0, "gate_elevator", prog)
 	_flanks(Vector3(0, y, -78.2), 3.2, 9.4, 7.0, wall_m)
 	_solid_box(Vector3(0, y + 6.1, -78.2), Vector3(6.4, 1.8, 1.0), EBMaterialsLib.castle_pillar())
 	for x in [-7.35, 7.35]:
@@ -385,8 +385,9 @@ func _build_zone_throne_room(prog: EBProgression) -> void:
 	for pz in [-92.0, -99.0, -106.0, -113.0]:
 		for sx in [-8.2, 8.2]:
 			_solid_box(Vector3(sx, y + 4.5, pz), Vector3(1.5, 9.0, 1.5), wall_m)
-			_solid_box(Vector3(sx, y + 0.6, pz), Vector3(1.9, 1.2, 1.9), gold_m)
-			_solid_box(Vector3(sx * 0.9, y + 5.2, pz), Vector3(0.08, 4.4, 1.2), banner_m)
+			_solid_box(Vector3(sx, y + 0.6, pz), Vector3(1.9, 1.2, 1.9), marb)
+			Dressing.pier_bands(self, Vector3(sx, y, pz))
+			_spawn_prop("banner", Vector3(sx * 0.89, y + 4.2, pz), 2.0, -signf(sx) * PI / 2)
 		_add_torch(Vector3(-7.2, y + 3.4, pz), PI / 2)
 		_add_torch(Vector3(7.2, y + 3.4, pz), -PI / 2)
 
@@ -400,13 +401,13 @@ func _build_zone_throne_room(prog: EBProgression) -> void:
 	_add_torch(Vector3(-3.8, y + 2.4, -119.45))
 	_add_torch(Vector3(3.8, y + 2.4, -119.45))
 
-	_add_enemy("enc_dark_knight", "the_dark_knight", Vector3(0, y, -97.5), 0.0, "gate_throne_inner", prog)
+	_add_enemy("enc_dark_knight", "the_dark_knight", "王座外场", Vector3(0, y, -97.5), 0.0, "gate_throne_inner", prog)
 	_flanks(Vector3(0, y, -101.8), 3.8, 11.4, 10.0, wall_m)
 	_solid_box(Vector3(0, y + 8.0, -101.8), Vector3(7.6, 4.0, 1.0), gold_m)
 	_add_portcullis("gate_throne_inner", Vector3(0, y, -101.8), 7.6, 6.0, prog)
 	_add_chest("chest_throne", Vector3(6.4, y, -104.5), 2500, prog)
 	_add_potion("pot_throne", Vector3(-6.4, y, -104.5), prog)
-	_add_enemy("enc_god_king", "the_god_king", Vector3(0, y + 0.6, -113.2), 0.0, "", prog)
+	_add_enemy("enc_god_king", "the_god_king", "王座内殿", Vector3(0, y + 0.6, -113.2), 0.0, "", prog)
 
 # ==================== HELPERS ====================
 func _floor(room: String, pos: Vector3, sz: Vector3, mat: Material, rot := Vector3.ZERO) -> void:
@@ -456,29 +457,7 @@ func _add_portcullis(gate_id: String, pos: Vector3, width: float, height: float,
 	col.position = Vector3(0, height * 0.5, 0)
 	gate_root.add_child(col)
 
-	var iron := EBMaterialsLib.forged_iron()
-	var bars: int = maxi(4, int(width / 0.85))
-	for i in range(bars):
-		var x: float = -width * 0.45 + float(i) * (width * 0.9 / float(bars - 1))
-		var mi := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.07
-		cm.bottom_radius = 0.07
-		cm.height = height
-		mi.mesh = cm
-		mi.material_override = iron
-		mi.position = Vector3(x, height * 0.5, 0)
-		gate_root.add_child(mi)
-	# Crossbars
-	for hy in [height * 0.25, height * 0.65]:
-		var cb := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(width, 0.16, 0.16)
-		cb.mesh = bm
-		cb.material_override = iron
-		cb.position = Vector3(0, hy, 0)
-		gate_root.add_child(cb)
-
+	Dressing.portcullis(gate_root, width, height, gate_id == "gate_throne_inner")
 	add_child(gate_root)
 	gates[gate_id] = gate_root
 	if defeated.has(gate_id):
@@ -694,7 +673,19 @@ func _add_firelight(pos: Vector3, color: Color, energy: float, radius: float) ->
 	add_child(light)
 	_torches.append({"light": light, "pos": pos, "base_e": energy, "phase": randf() * TAU})
 
-func _add_enemy(id: String, enemy_id: String, pos: Vector3, yaw: float, unlocks_gate: String, prog: EBProgression) -> void:
+## A fresh, detached view of this run. The codex must not keep references to
+## live actors or roll a second version of an already placed opponent.
+func encounter_snapshot() -> Dictionary:
+	var result := {}
+	for point in interactables:
+		if point.kind == EBInteractable.Kind.ENEMY:
+			result[point.payload.enemy_id] = {
+				"enemy": point.payload.enemy_def.duplicate(true), "location": point.payload.location,
+				"defeated": point.consumed, "locked": point.locked,
+			}
+	return result
+
+func _add_enemy(id: String, enemy_id: String, location: String, pos: Vector3, yaw: float, unlocks_gate: String, prog: EBProgression) -> void:
 	var defeated: Array = prog.castle_state.get("defeated_rooms", [])
 	var def: Dictionary = EBEnemyCatalog.build_enemy(enemy_id, prog.bloodline, prog.god_king_kills, prog.level)
 	var rig := EBSkinnedRig.new()
@@ -713,7 +704,7 @@ func _add_enemy(id: String, enemy_id: String, pos: Vector3, yaw: float, unlocks_
 	it.marker_offset = Vector3(0, rig.rig_height * 0.72, 0)
 	it.position = pos
 	it.visual_node = rig
-	it.payload = {"enemy_id": enemy_id, "enemy_def": def, "unlocks_gate": unlocks_gate}
+	it.payload = {"enemy_id": enemy_id, "enemy_def": def, "location": location, "unlocks_gate": unlocks_gate}
 	if defeated.has(id):
 		it.mark_consumed()
 	add_child(it)

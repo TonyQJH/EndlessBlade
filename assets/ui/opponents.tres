@@ -1,0 +1,4 @@
+[gd_resource type="Resource" format=3]
+
+[resource]
+metadata/items = PackedStringArray("iron_guard", "hedge_knight", "cavalier", "rogue_knight", "knight_templar", "warden", "inferno_paladin", "frost_paladin", "storm_paladin", "venom_paladin", "sun_champion", "skeleton_knight", "assassin", "wood_jester", "marrow_fiend", "shadow_reaver", "void_stalker", "horned_guardian", "rookbane", "plated_sorok", "blood_sentinel", "brute", "executioner", "iron_warden", "feral_troll", "iron_golem", "plated_golem", "stone_titan", "the_dark_knight", "the_god_king", "kuero", "gortoel", "ealoseum", "zero_mech", "archarin")

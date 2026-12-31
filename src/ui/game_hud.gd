@@ -19,9 +19,11 @@ signal magic_pressed
 signal clash_tapped
 signal stab_tapped
 signal reward_gear_requested(item_id: String)
+signal mastery_preview_requested
 signal stats_requested
 signal interact_tapped(interact_id: String)
 signal scout_tapped
+signal inspect_opponent_requested(id: String)
 signal menu_toggled
 signal overlay_changed
 signal combat_resume_pressed
@@ -58,6 +60,8 @@ var _p_meta_lbl: Label
 var _e_hp_box: Control
 var _e_hp_fill: ColorRect
 var _e_hp_lbl: Label
+var _e_chill_lbl: Label
+var _e_dot_lbl: Label
 var _e_name_lbl: Label
 var _e_stun_lbl: Label
 var _hit_result: Label
@@ -100,8 +104,11 @@ var _rune_pad: Control
 var _rune_guides: HBoxContainer
 var _rune_stroke: PackedVector2Array = PackedVector2Array()
 var _rune_finger: int = -1
+var _pen_time := 0.0
 
 # Virtual joystick visual overlay
+const JOY_RIM := 110.0
+const JOY_KNOB := 38.0
 var _joy_canvas: Control
 var _joy_active: bool = false
 var _joy_origin: Vector2 = Vector2.ZERO
@@ -110,9 +117,12 @@ var _joy_sprint: bool = false
 
 var _scout_body: Label
 var _scout_effects: GridContainer
+var _scout_id := ""
+var _scout_inspect: Button
 var _victory_title: Label
 var _victory_body: Label
 var _victory_stats: Button
+var _victory_alternative: Button
 var _victory_level: Label
 var _victory_loot: Label
 var _victory_items: VBoxContainer
@@ -127,10 +137,15 @@ func _ready() -> void:
 		_fit_safe_area()
 
 func _fit_safe_area() -> void:
-	var pixels := Vector2(DisplayServer.window_get_size())
-	var safe := Rect2(DisplayServer.get_display_safe_area()).intersection(Rect2(Vector2.ZERO, pixels))
-	if not safe.has_area():
+	_apply_safe_area(Vector2(DisplayServer.window_get_size()), Rect2(DisplayServer.get_display_safe_area()))
+
+func _apply_safe_area(pixels: Vector2, safe: Rect2) -> void:
+	if pixels.x <= 0.0 or pixels.y <= 0.0:
 		return
+	var window := Rect2(Vector2.ZERO, pixels)
+	safe = safe.intersection(window)
+	if not safe.has_area():
+		safe = window
 	var scale := get_viewport().get_visible_rect().size / pixels
 	for node in [_top_bar, _combat_root, _explore_root, _cutscene_root, armory_menu]:
 		node.offset_left = safe.position.x * scale.x
@@ -308,6 +323,17 @@ func _build_ui() -> void:
 	_e_hp_lbl.add_theme_constant_override("outline_size", 4)
 	e_frame.add_child(_e_hp_lbl)
 
+	# Use the first two health-bar segments, clear of the HP value, the
+	# incoming-attack warning and the charged spell button below it.
+	_e_chill_lbl = _hint_label("", 21)
+	_e_dot_lbl = _hint_label("", 21)
+	for status in [_e_chill_lbl, _e_dot_lbl]:
+		status.position = Vector2(4, 4)
+		status.size = Vector2(184, 32)
+		status.hide()
+		e_frame.add_child(status)
+	_e_chill_lbl.modulate = Glyph.rune_color(EBTypes.SpellId.ICE).lightened(0.35)
+
 	_e_name_lbl = Label.new()
 	_e_name_lbl.position = Vector2(0, 44)
 	_e_name_lbl.size = Vector2(560, 26)
@@ -320,7 +346,8 @@ func _build_ui() -> void:
 
 	_e_stun_lbl = Label.new()
 	_e_stun_lbl.position = Vector2(0, 72)
-	_e_stun_lbl.size = Vector2(560, 28)
+	# Keep both warning lines clear of the charged spell button and its halo.
+	_e_stun_lbl.size = Vector2(430, 28)
 	_e_stun_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_e_stun_lbl.add_theme_font_size_override("font_size", 22)
 	_e_stun_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0))
@@ -330,7 +357,7 @@ func _build_ui() -> void:
 	_e_hp_box.add_child(_e_stun_lbl)
 	_hit_result = _hint_label("", 26)
 	_hit_result.position = Vector2(0, 106)
-	_hit_result.size = Vector2(430, 42)
+	_hit_result.size = Vector2(_e_stun_lbl.size.x, 42)
 	_hit_result.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hit_result.hide()
 	_e_hp_box.add_child(_hit_result)
@@ -530,13 +557,27 @@ func _build_ui() -> void:
 	root.add_child(_rune_pad)
 	# The pad captures the open arena, but not pause, dodge or guard.
 	root.move_child(_rune_pad, _top_bar.get_index())
+	# Back only the equipped runes. Bright blades can cross them mid-stroke.
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.anchor_left = 0.12
+	center.anchor_right = 0.88
+	center.anchor_top = 0.096
+	center.anchor_bottom = 0.096
+	_rune_pad.add_child(center)
+	var strip := PanelContainer.new()
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var backing := StyleBoxFlat.new()
+	backing.bg_color = Color(0.015, 0.032, 0.055, 0.76)
+	backing.set_corner_radius_all(6)
+	backing.set_content_margin_all(8)
+	backing.content_margin_left = 20
+	backing.content_margin_right = 20
+	strip.add_theme_stylebox_override("panel", backing)
+	center.add_child(strip)
 	var hints := VBoxContainer.new()
 	hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hints.anchor_left = 0.12
-	hints.anchor_right = 0.88
-	hints.anchor_top = 0.115
-	hints.anchor_bottom = 0.115
-	_rune_pad.add_child(hints)
+	strip.add_child(hints)
 	_rune_guides = HBoxContainer.new()
 	_rune_guides.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rune_guides.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -591,7 +632,7 @@ func _steel_frame_style(border_col: Color) -> StyleBoxFlat:
 	return sb
 
 func _build_scout_panel(root: Control) -> void:
-	_scout_panel = _make_modal_box(root, Vector2(560, 380))
+	_scout_panel = _make_modal_box(root, Vector2(610, 428))
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vb.add_theme_constant_override("separation", 12)
@@ -617,9 +658,17 @@ func _build_scout_panel(root: Control) -> void:
 	phases.add_theme_font_size_override("font_size", 19)
 	phases.add_theme_color_override("font_color", Color("#c0cfe9"))
 	vb.add_child(phases)
-	var close := _make_text_btn("关闭", Vector2(180, 48), Color(0.28, 0.30, 0.38))
-	close.pressed.connect(func(): _scout_panel.visible = false)
-	vb.add_child(close)
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 12)
+	vb.add_child(buttons)
+	var close := _make_text_btn("关闭", Vector2(0, 76), Color("#243444"))
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	close.pressed.connect(_scout_panel.hide)
+	buttons.add_child(close)
+	_scout_inspect = _make_text_btn("查看招式", Vector2(0, 76), Color("#765123"))
+	_scout_inspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scout_inspect.pressed.connect(func(): inspect_opponent_requested.emit(_scout_id))
+	buttons.add_child(_scout_inspect)
 
 func _build_god_king_modal(root: Control) -> void:
 	_god_king_modal = _make_modal_box(root, Vector2(720, 340))
@@ -680,6 +729,10 @@ func _build_victory_panel(root: Control) -> void:
 	equip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	equip.pressed.connect(func(): reward_gear_requested.emit(_reward_item))
 	buttons.add_child(equip)
+	_victory_alternative = _make_text_btn("", Vector2(0, 82), Color("#254150"))
+	_victory_alternative.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_victory_alternative.pressed.connect(mastery_preview_requested.emit)
+	buttons.add_child(_victory_alternative)
 	_victory_stats = _make_text_btn("分配属性点", Vector2(0, 82), Color("#765123"))
 	_victory_stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_victory_stats.pressed.connect(stats_requested.emit)
@@ -790,6 +843,8 @@ func set_mode_combat(in_combat: bool) -> void:
 	_btn_clash.visible = false
 	_btn_stab.visible = false
 	_e_stun_lbl.visible = false
+	_e_chill_lbl.hide()
+	_e_dot_lbl.hide()
 	_hit_result.hide()
 	_hit_left = 0.0
 	update_guides(PackedVector2Array(), PackedInt32Array(), "")
@@ -878,22 +933,27 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression) -> void:
 	_e_hp_fill.size.x = 552.0 * er
 	_e_hp_lbl.text = "%d / %d" % [eng.enemy_hp, eng.enemy_max_hp]
 	_e_name_lbl.text = "%s   Lv.%d    ·    阶段 %d" % [str(eng.enemy.get("name_zh", "泰坦")), int(eng.enemy.get("level", 1)), eng.enemy_stage]
+	_update_enemy_effects(eng)
 
 	# Convey exceptional attack properties with words as well as light.
 	_e_stun_lbl.hide()
 	if eng.phase == EBTypes.CombatPhase.BREAK_WINDOW:
 		_e_stun_lbl.show()
 		_e_stun_lbl.add_theme_color_override("font_color", Color("#93e3ff"))
-		_e_stun_lbl.text = "反击窗口  %.1f 秒" % maxf(0.0, eng.phase_timer)
+		var label := "麻痹 · 可反击" if eng.break_kind == EBTypes.BreakKind.SHOCK else "反击窗口"
+		_e_stun_lbl.text = "%s  %.1f 秒" % [label, maxf(0.0, eng.phase_timer)]
 	elif eng.phase in [EBTypes.CombatPhase.ENEMY_WINDUP, EBTypes.CombatPhase.ENEMY_ACTIVE]:
 		var move := eng.current_move
 		var warning := ""
 		if not move.dodgeable:
-			warning = "无法闪避"
+			warning = "无法闪避" if eng.player_shield_hp > 0 else "盾已破，必须招架"
 		elif not move.blockable:
-			warning = "破盾重击"
+			warning = "破盾重击   ·   只能闪避"
 		elif not move.parryable:
-			warning = "可格挡，无法招架"
+			var evade := "闪避"
+			if move.dodge_safe != EBTypes.DodgeSide.EITHER:
+				evade = "向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪"
+			warning = ("无法招架   ·   格挡或" if eng.player_shield_hp > 0 else "盾已破，") + evade
 		_e_stun_lbl.text = warning
 		_e_stun_lbl.add_theme_color_override("font_color", Color("#ffd087") if move.blockable else Color("#ff9586"))
 		_e_stun_lbl.visible = not warning.is_empty()
@@ -918,6 +978,31 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression) -> void:
 
 	if eng.phase != EBTypes.CombatPhase.STAB_QTE:
 		hide_stab()
+
+func _update_enemy_effects(eng: EBCombatEngine) -> void:
+	var chill := eng.chilled_moves_left()
+	_e_chill_lbl.visible = chill > 0
+	if chill > 0:
+		_e_chill_lbl.text = "减速  %d 招" % chill
+	_e_dot_lbl.visible = not eng.active_dots.is_empty()
+	if not _e_dot_lbl.visible:
+		return
+	var title := "持续伤害"
+	var color := Color.WHITE
+	var ticks := 0
+	for dot in eng.active_dots:
+		ticks += int(dot.ticks_left)
+	if eng.active_dots.size() == 1:
+		var el: int = eng.active_dots[0].element
+		color = Glyph.COLORS[el]
+		match el:
+			EBTypes.Element.FIRE: title = "灼烧"
+			EBTypes.Element.SHOCK: title = "感电"
+			EBTypes.Element.POISON: title = "中毒"
+			_: title = EBTypes.element_name_zh(el)
+	_e_dot_lbl.position.x = 188 if chill > 0 else 4
+	_e_dot_lbl.modulate = color.lightened(0.45)
+	_e_dot_lbl.text = "%s  ×%d" % [title, ticks]
 
 func show_hit_result(text: String) -> void:
 	_hit_result.text = text
@@ -957,6 +1042,9 @@ func update_interact_prompt(it: EBInteractable, screen_pos: Vector2, on_screen: 
 	_interact_ring_btn.accent_color = Color(1.0, 0.36, 0.32) if it.kind == EBInteractable.Kind.ENEMY else Color(0.50, 0.88, 1.0)
 	var local := screen_pos - _explore_root.global_position
 	var center := local.clamp(Vector2(62, 140), _explore_root.size - Vector2(62, 94))
+	# Both the action and its caption must clear the independently tappable scout.
+	if can_scout and center.x + _interact_lbl.size.x * 0.5 >= _btn_scout.position.x:
+		center.y = minf(center.y, _btn_scout.position.y - 94.0)
 	_interact_ring_btn.position = center - _interact_ring_btn.size * 0.5
 	_interact_lbl.visible = true
 	_interact_lbl.text = it.label_zh
@@ -971,12 +1059,9 @@ func show_callout(text: String, col: Color = Color(1.0, 0.90, 0.45), dur: float 
 	_callout_timer = dur
 
 func show_scout_info(enemy_def: Dictionary) -> void:
+	_scout_id = enemy_def.id
 	var el_id: int = int(enemy_def.get("element", EBTypes.Element.NONE))
 	var resistances: Array = enemy_def.get("resistances", [])
-	var weaknesses := []
-	for el in range(EBTypes.Element.FIRE, EBTypes.Element.DARK + 1):
-		if EBTypes.element_strong_against(el, el_id) and not EBTypes.element_is_resisted(el, resistances):
-			weaknesses.append(el)
 	_scout_body.text = "%s   Lv.%d\n生命 %d      攻击 %d" % [
 		str(enemy_def.get("name_zh", "")), int(enemy_def.get("level", 1)),
 		int(enemy_def.get("max_hp", 0)), int(enemy_def.get("attack", 0)),
@@ -985,7 +1070,7 @@ func show_scout_info(enemy_def: Dictionary) -> void:
 		child.free()
 	_scout_row("武器属性", [el_id])
 	_scout_row("元素抗性", resistances)
-	_scout_row("元素弱点", weaknesses)
+	_scout_row("元素弱点", EBEnemyCatalog.weaknesses(enemy_def))
 	_scout_panel.visible = true
 
 func _scout_row(title: String, elements: Array) -> void:
@@ -1016,6 +1101,8 @@ func loot_text(receipt: Dictionary) -> String:
 		parts.append("药水 +%d" % receipt.potions_gained)
 	if not receipt.dropped_item.is_empty():
 		parts.append(EBItemCatalog.get_item(receipt.dropped_item).name_zh)
+	elif receipt.get("item_pool_empty", false):
+		parts.append("此处可掉落的装备均已拥有")
 	return "   ·   ".join(parts)
 
 func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProgression, new_cycle := false) -> void:
@@ -1067,7 +1154,16 @@ func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProg
 	_victory_level.text = "角色经验  +%d    ·    Lv.%d %s    ·    距升级还差 %d" % [
 		receipt.char_xp_gained, prog.level, level_up, prog.xp_for_next_level() - prog.char_xp]
 	if receipt.char_xp_gained == 0 and share > 0:
-		_victory_level.text = "角色经验 +0    ·    请换上未精通的装备继续获取经验"
+		_victory_level.text = "角色经验 +0    ·    现装均已精通，换装后可继续获取经验"
+		if prog.is_negative_bloodline():
+			_victory_level.text = "角色经验 +0    ·    现装均已精通，负轮回期间无法换装"
+	var alternative := prog.mastery_alternative()
+	_victory_alternative.visible = not alternative.is_empty()
+	if _victory_alternative.visible:
+		var item := EBItemCatalog.get_item(alternative)
+		var source := "背包已有" if prog.owned_items.has(alternative) else "铁匠铺 · %d G" % item.cost
+		var verb := "比较" if item.slot == EBTypes.EquipSlot.RING else "试装"
+		_victory_alternative.text = "%s%s\n%s" % [verb, item.name_zh, source]
 	var sources := PackedStringArray()
 	if receipt.mastery_points_gained:
 		sources.append("装备精通 +%d" % receipt.mastery_points_gained)
@@ -1097,10 +1193,21 @@ func open_rune_pad(spells: Array) -> void:
 		var choice := HBoxContainer.new()
 		choice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		choice.add_theme_constant_override("separation", 10)
-		choice.add_child(Glyph.new(Glyph.Kind.RUNE, sid, 54))
-		choice.add_child(_hint_label("%s %d级" % [EBTypes.spell_name_zh(sid), sp.get("level", 1)], 24))
+		choice.add_child(Glyph.new(Glyph.Kind.RUNE, sid, 64))
+		var info := VBoxContainer.new()
+		info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		info.add_theme_constant_override("separation", 0)
+		choice.add_child(info)
+		var title := _hint_label("%s %d级" % [EBTypes.spell_name_zh(sid), sp.get("level", 1)], 25)
+		title.add_theme_color_override("font_color", Glyph.rune_color(sid).lightened(0.25))
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		info.add_child(title)
+		var detail := _hint_label(Glyph.rune_effect(sid), 21)
+		detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		info.add_child(detail)
 		_rune_guides.add_child(choice)
 	_rune_stroke.clear()
+	_pen_time = 0.0
 	_rune_finger = -1
 	_rune_pad.visible = true
 	_rune_pad.queue_redraw()
@@ -1126,8 +1233,12 @@ func is_dialog_open() -> bool:
 
 func set_joystick_visual(active: bool, origin: Vector2, cur: Vector2, sprinting: bool) -> void:
 	_joy_active = active
-	_joy_origin = origin
-	_joy_pos = cur
+	# Shift the drawing only. The first touch remains the movement origin,
+	# so touching a corner never makes the player move before a drag.
+	var margin := maxf(JOY_RIM + 2.0, EBInputRouter.JOY_MAX_RADIUS + JOY_KNOB)
+	var bounds := _explore_root.get_global_rect().grow(-margin)
+	_joy_origin = origin.clamp(bounds.position, bounds.end) if active and bounds.has_area() else origin
+	_joy_pos = _joy_origin + (cur - origin)
 	_joy_sprint = sprinting
 	_joy_canvas.queue_redraw()
 
@@ -1135,14 +1246,27 @@ func _draw_joystick() -> void:
 	if not _joy_active:
 		return
 	var rim_col := Color(1.0, 0.78, 0.36, 0.75) if _joy_sprint else Color(0.85, 0.90, 0.96, 0.45)
-	_joy_canvas.draw_arc(_joy_origin, 110.0, 0.0, TAU, 48, rim_col, 3.0)
-	_joy_canvas.draw_circle(_joy_pos, 38.0, Color(0.95, 0.88, 0.72, 0.55))
+	_joy_canvas.draw_arc(_joy_origin, JOY_RIM, 0.0, TAU, 48, rim_col, 3.0)
+	_joy_canvas.draw_circle(_joy_pos, JOY_KNOB, Color(0.95, 0.88, 0.72, 0.55))
 
 func _draw_rune_pad() -> void:
-	_rune_pad.draw_rect(Rect2(Vector2.ZERO, _rune_pad.size), Color(0.03, 0.05, 0.12, 0.50), true)
+	# Keep the windup visible: time still advances underneath the stroke.
+	_rune_pad.draw_rect(Rect2(Vector2.ZERO, _rune_pad.size), Color(0.02, 0.04, 0.09, 0.24), true)
+	if _rune_stroke.is_empty():
+		return
 	if _rune_stroke.size() >= 2:
-		_rune_pad.draw_polyline(_rune_stroke, Color(0.45, 0.88, 1.0, 0.95), 9.0, true)
-		_rune_pad.draw_polyline(_rune_stroke, Color(1.0, 1.0, 1.0, 0.92), 3.5, true)
+		_rune_pad.draw_polyline(_rune_stroke, Color(0.13, 0.49, 1.0, 0.18), 36.0, true)
+		_rune_pad.draw_polyline(_rune_stroke, Color(0.21, 0.71, 1.0, 0.40), 19.0, true)
+		_rune_pad.draw_polyline(_rune_stroke, Color(0.45, 0.88, 1.0, 0.98), 10.0, true)
+		_rune_pad.draw_polyline(_rune_stroke, Color.WHITE, 4.0, true)
+	var nib := _rune_stroke[-1]
+	for i in 5:
+		_rune_pad.draw_circle(nib, 13.0 + 6.0 * i, Color(0.35, 0.80, 1.0, 0.24 - 0.043 * i))
+	for i in 9:
+		var u := fposmod(_pen_time * 2.8 + i * 0.42, 1.0)
+		var dir := Vector2.from_angle(i * 2.4 + 0.48 * _pen_time)
+		_rune_pad.draw_circle(nib + dir * (14.0 + u * 40.0), 3.3 - 2.0 * u, Color(0.78, 0.96, 1, 1.0 - u))
+	_rune_pad.draw_circle(nib, 8.0, Color.WHITE, true, -1.0, true)
 
 func _on_rune_pad_input(event: InputEvent) -> void:
 	if not _rune_pad.visible or is_any_overlay_open() or not can_process():
@@ -1165,6 +1289,9 @@ func _on_rune_pad_input(event: InputEvent) -> void:
 	_rune_pad.queue_redraw()
 
 func _process(delta: float) -> void:
+	if _rune_pad.visible and _rune_finger != -1:
+		_pen_time += delta
+		_rune_pad.queue_redraw()
 	if _hit_left > 0.0:
 		_hit_left -= delta
 		_hit_result.visible = _hit_left > 0.0

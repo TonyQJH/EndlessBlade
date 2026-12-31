@@ -1,0 +1,37 @@
+M3.5 · 第 1 轮回，等级 1。战点 / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体）/ 动作→出招音源
+由 tests/test_enemy_codex.gd -- --record 生成。核对骨架动作、发声事件和音源映射，不代表剧情通关或真机听感。
+锈甲卫兵 iron_guard · 城门 / captain / longsword / knight_shield / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+角盔守卫 horned_guardian · 庭院阳台 / dragonkin / halberd / 同握长柄 / — / 1 / 17 / swing→slash, thrust→stab, charge→charge_rush
+暗影刺客 assassin · 雕像庭院 / inquisitor / chaos_katana / chaos_katana / — / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+黑铁魔像 iron_golem · 井底地牢 / stone_golem / boss_war_hammer / — / — / 1 / 17 / smash→heavy_slash, charge→charge_rush
+白骨武士 skeleton_knight · 地牢深处 / skeleton_warrior / dragon_fossil_blade / buckler / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+狂暴巨魔 feral_troll · 长桥 / brute / battle_axe / — / — / 1 / 17 / smash→heavy_slash, charge→charge_rush
+炼狱圣骑 inferno_paladin · 石梯阳台 / armored_knight_gold / chaos_katana / heraldic_shield / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+玄铁堡垒 iron_warden · 升降厅 / stone_golem / boss_war_hammer / tower_shield / — / 1 / 17 / bash→shield_rush, swing→slash, charge→charge_rush
+暗黑骑士 the_dark_knight · 王座外场 / knight / crimson_greatsword / black_knight_shield / knight_visored_helmet / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+不死之王 the_god_king · 王座内殿 / knight / moonlight_greatsword / heraldic_shield / great_helm+sunburst / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+雇佣骑士 hedge_knight · 仅预览 / man_at_arms / medieval_arming_sword / viking_round_shield / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+皇家轻骑 cavalier · 仅预览 / captain / viking_sword / heraldic_shield / knight_helmet / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+叛逃骑士 rogue_knight · 仅预览 / knight / tomb_lord_sword / black_knight_shield / viking_helmet / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+圣殿骑士 knight_templar · 仅预览 / armored_knight_gold / golden_dragon_slayer / medieval_kite_shield / knight_great_helm+wings / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+古堡典狱官 warden · 仅预览 / knight / inquisitor_mace / black_knight_shield / great_helm / 1 / 17 / bash→shield_rush, swing→slash, charge→charge_rush
+极冰圣骑 frost_paladin · 仅预览 / armored_knight_gold / runic_fantasy_sword / medieval_kite_shield / dwarven_hammered_helm+shards / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+雷霆圣骑 storm_paladin · 仅预览 / knight / medieval_longsword / heraldic_shield / knight_great_helm+comb / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+剧毒圣骑 venom_paladin · 仅预览 / knight / tomb_lord_sword / viking_round_shield / knight_visored_helmet+swept / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+烈阳冠军 sun_champion · 仅预览 / armored_knight_gold / golden_dragon_slayer / heraldic_shield / great_helm_brown_silver+sunburst / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
+木面弄臣 wood_jester · 仅预览 / inquisitor / cutlass / cutlass / wings / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+蚀骨魔灵 marrow_fiend · 仅预览 / skeleton_warrior / tomb_lord_sword / tomb_lord_sword / crown / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+暗夜收割者 shadow_reaver · 仅预览 / inquisitor / absolute_shadow_sword / absolute_shadow_sword / shards / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+虚空潜行者 void_stalker · 仅预览 / wraith / void_shadow_greatsword / void_shadow_greatsword / — / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+破城长戟手 rookbane · 仅预览 / knight / dark_knight_halberd / 同握长柄 / — / 1 / 17 / swing→slash, thrust→stab, charge→charge_rush
+重甲索洛克 plated_sorok · 仅预览 / dragonkin / divine_lightning_spear / 同握长柄 / comb / 1 / 17 / swing→slash, thrust→stab, charge→charge_rush
+血誓龙卫 blood_sentinel · 仅预览 / dragonkin / dark_knight_halberd / 同握长柄 / swept / 1 / 17 / swing→slash, thrust→stab, charge→charge_rush
+狂战重锤手 brute · 仅预览 / dragonkin / boss_war_hammer / viking_round_shield / — / 1 / 17 / bash→shield_rush, swing→slash, charge→charge_rush
+地牢处决者 executioner · 仅预览 / brute / colossal_rusted_greatsword / black_knight_shield / — / 1 / 17 / bash→shield_rush, swing→slash, charge→charge_rush
+晶核石魔像 plated_golem · 仅预览 / stone_golem / holy_war_halberd / — / shards / 1 / 17 / smash→heavy_slash, charge→charge_rush
+远古巨像 stone_titan · 仅预览 / stone_golem / colossal_rusted_greatsword / — / wings / 1 / 17 / smash→heavy_slash, charge→charge_rush
+库埃罗 kuero · 仅预览 / dragonkin / chaos_katana / chaos_katana / crown / 1 / 22 / swing→slash, kick→grunt_attack, charge→charge_rush
+戈托尔 gortoel · 仅预览 / stone_golem / war_hammer / — / sunburst / 1 / 17 / smash→heavy_slash, charge→charge_rush
+埃洛修姆 ealoseum · 仅预览 / wraith / dragon_fossil_blade / black_knight_shield / — / 1 / 17 / bash→shield_rush, swing→slash, charge→charge_rush
+零号机甲 zero_mech · 仅预览 / robot_mech / void_shadow_greatsword / — / warlord_draconic_helm / 2 / 20 / smash→heavy_slash, charge→charge_rush
+先祖阿卡林 archarin · 仅预览 / knight / void_shadow_greatsword / black_knight_shield / great_helm_brown_silver+crown / 3 / 41 / swing→slash, kick→grunt_attack, bash→shield_rush, charge→charge_rush

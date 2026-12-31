@@ -18,6 +18,33 @@ static func all_standard_enemy_ids() -> Array[String]:
 static func all_boss_ids() -> Array[String]:
 	return ["the_dark_knight", "the_god_king", "kuero", "gortoel", "ealoseum", "zero_mech", "archarin"]
 
+static func weaknesses(enemy: Dictionary) -> Array[int]:
+	var result: Array[int] = []
+	for el in range(EBTypes.Element.FIRE, EBTypes.Element.DARK + 1):
+		if EBTypes.element_strong_against(el, enemy.element) and not EBTypes.element_is_resisted(el, enemy.resistances):
+			result.append(el)
+	return result
+
+static func allows_stepback(chain: Array, stage: int) -> bool:
+	return stage > 1 and chain.size() >= 2 and chain[0].kind != EBTypes.AttackKind.STEPBACK_CHARGE
+
+## Both the duel and the inspector derive their timings from this copy.
+## Only the duel rolls whether to prefix the optional, blockable charge.
+static func stage_chain(chain: Array, stage: int, with_stepback := false) -> Array:
+	var speed := 1.0 if stage == 1 else (0.92 if stage == 2 else 0.85)
+	var result := []
+	if with_stepback and allows_stepback(chain, stage):
+		result.append(make_move(
+			EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE,
+			0.72 * speed, 0.22, 0.22, 1.15, EBTypes.DodgeSide.EITHER,
+			{"parryable": false, "blockable": true, "stab_chance": 0.45}))
+	for move: Dictionary in chain:
+		var copy := move.duplicate(true)
+		copy.windup = maxf(0.28, float(move.get("windup", 0.55)) * speed)
+		copy.recovery = maxf(0.16, float(move.get("recovery", 0.24)) * speed)
+		result.append(copy)
+	return result
+
 static func make_move(
 	dir: int,
 	kind: int,
@@ -227,6 +254,7 @@ static func build_enemy(
 			e = _pack(enemy_id, "零号机甲", "Zero Mech", A.GIANT_TITAN, lv,
 				12500 + lv * 155, 260 + lv * 7, E.DRAIN, picked,
 				_giant_titan_chains(1.22, E.DRAIN, true), 120000, 55000, true, "#63788a")
+			e["random_resistance_count"] = picked.size()
 			e["follow_up_enemy"] = "archarin"
 		"archarin":
 			var lv: int = maxi(1, player_level)

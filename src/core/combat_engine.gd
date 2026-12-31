@@ -6,6 +6,7 @@ extends RefCounted
 ## emitting structured events for 3D rigs, VFX, audio, HUD, and headless tests.
 
 const TIME_EPS: float = 1e-9
+const IMPACT_FRACTION := 0.55
 const DODGE_WINDOW_BASE: float = 0.38
 const DODGE_WINDOW_HOLD_MAX: float = 0.58
 const BREAK_DURATIONS := {
@@ -15,9 +16,16 @@ const BREAK_DURATIONS := {
 	EBTypes.BreakKind.SUPER: 4.8,
 	EBTypes.BreakKind.CLASH: 3.4,
 	EBTypes.BreakKind.STAB: 2.4,
+	EBTypes.BreakKind.SHOCK: 0.9,
 }
 const DOT_INTERVAL: float = 1.0 / 3.0
 const DOT_TOTAL_TICKS: int = 10
+const BURN_INTERVAL := 0.5
+const BURN_TICKS := 3
+const BURN_TICK_RATIO := 0.20
+const CHILL_MOVES := 2
+const CHILL_SPEED := 0.70
+const DARK_DRAIN_RATIO := 0.30
 const CLASH_DURATION: float = 2.6
 const CLASH_TAPS_NEEDED: int = 8
 const STAB_DURATION: float = 1.8
@@ -79,8 +87,9 @@ var stab_targets_left: int = 0
 var break_kind: int = EBTypes.BreakKind.NONE
 var combo_tracker: EBGestureDetector.ComboTracker = EBGestureDetector.ComboTracker.new()
 
-# Active sustained DoT effects on enemy: [{element, per_tick, ticks_left, timer}]
+# One damage schedule per element, with its own tick interval.
 var active_dots: Array[Dictionary] = []
+var _pending_chill := 0
 
 # Snapshot for exact "Restart Battle"
 var _initial_player: Dictionary = {}
@@ -171,6 +180,7 @@ func _apply_enemy(e: Dictionary) -> void:
 	_fury_stab_offered = false
 	_clear_actions()
 	active_dots.clear()
+	_pending_chill = 0
 
 func _reset_telemetry() -> void:
 	stats = {
@@ -216,6 +226,7 @@ func _can_act() -> bool:
 func _finish_battle(result: int) -> void:
 	_clear_actions()
 	active_dots.clear()
+	_pending_chill = 0
 	active_cutscene_style = ""
 	phase = result
 	phase_timer = 0.0
@@ -230,7 +241,7 @@ func step(dt: float) -> void:
 		var previous_phase := phase
 		var boundary := 0.0
 		if phase == EBTypes.CombatPhase.ENEMY_ACTIVE and not move_resolved:
-			boundary = float(current_move.get("active", 0.22)) * 0.45
+			boundary = float(current_move.get("active", 0.22)) * (1.0 - IMPACT_FRACTION)
 		var elapsed := minf(remaining, maxf(0.0, phase_timer - boundary))
 		for dot in active_dots:
 			elapsed = minf(elapsed, maxf(0.0, float(dot["timer"])))
@@ -312,24 +323,12 @@ func _begin_next_chain() -> void:
 		return
 	var idx: int = _rng.randi_range(0, chains.size() - 1)
 	var base_chain: Array = chains[idx]
-	current_chain = []
-	# Stage 1: slightly shorter opening rhythm; Stage 2/3: full speed + Stepback Fury Chains!
-	var speed_mult: float = 1.0 if enemy_stage == 1 else (0.92 if enemy_stage == 2 else 0.85)
+	# Preserve the draw order, including the zero-chance roll in stage one.
 	var fury_chance: float = 0.0 if enemy_stage == 1 else (0.22 if enemy_stage == 2 else 0.48)
-	var do_stepback: bool = (base_chain.size() >= 2 and _rng.randf() < fury_chance and int(base_chain[0].get("kind", 0)) != EBTypes.AttackKind.STEPBACK_CHARGE)
-	if do_stepback:
-		# Enemy leaps back out of sword reach (swipes MISS!), then unleashes rapid Fury Chain!
-		current_chain.append(EBEnemyCatalog.make_move(
-			EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE,
-			0.72 * speed_mult, 0.22, 0.22, 1.15, EBTypes.DodgeSide.EITHER,
-			{"parryable": false, "blockable": true, "stab_chance": 0.45}
-		))
+	var stepback := base_chain.size() >= 2 and _rng.randf() < fury_chance
+	current_chain = EBEnemyCatalog.stage_chain(base_chain, enemy_stage, stepback)
+	if current_chain.size() > base_chain.size():
 		_emit("stepback_started", {"stage": enemy_stage})
-	for m_raw in base_chain:
-		var m: Dictionary = (m_raw as Dictionary).duplicate(true)
-		m["windup"] = maxf(0.28, float(m.get("windup", 0.55)) * speed_mult)
-		m["recovery"] = maxf(0.16, float(m.get("recovery", 0.24)) * speed_mult)
-		current_chain.append(m)
 	chain_index = 0
 	consecutive_dodges = 0
 	consecutive_blocks = 0
@@ -337,11 +336,28 @@ func _begin_next_chain() -> void:
 	_fury_stab_offered = false
 	_start_move(current_chain[0])
 
+## Include the current swing until its recovery ends. A new cast refreshes
+## the next two attacks; time in a break or cutscene spends no charges.
+func chilled_moves_left() -> int:
+	if phase in [EBTypes.CombatPhase.ENEMY_WINDUP, EBTypes.CombatPhase.ENEMY_ACTIVE, EBTypes.CombatPhase.ENEMY_RECOVERY] \
+			and current_move.get("chilled", false):
+		return mini(CHILL_MOVES, _pending_chill + 1)
+	return _pending_chill
+
 func _start_move(move: Dictionary) -> void:
 	current_move = move
+	if _pending_chill > 0:
+		# Scale the staged move once. Both animation events and the impact
+		# boundary now use the same durations, without slowing the player.
+		_pending_chill -= 1
+		current_move = move.duplicate()
+		current_move.chilled = true
+		current_move.windup = float(move.get("windup", 0.55)) / CHILL_SPEED
+		current_move.active = float(move.get("active", 0.22)) / CHILL_SPEED
+		current_move.recovery = float(move.get("recovery", 0.24)) / CHILL_SPEED
 	move_resolved = false
 	phase = EBTypes.CombatPhase.ENEMY_WINDUP
-	phase_timer = float(move.get("windup", 0.55))
+	phase_timer = float(current_move.get("windup", 0.55))
 	_emit("enemy_windup", {
 		"dir": move["dir"],
 		"kind": move["kind"],
@@ -478,11 +494,12 @@ func _on_parry_success() -> Dictionary:
 	consecutive_dodges = 0
 	consecutive_parries += 1
 	super_charge = minf(100.0, super_charge + 14.0)
-	_emit("parry_success", {"consecutive": consecutive_parries, "dir": current_move["dir"]})
 
 	var is_chain_end: bool = (chain_index >= current_chain.size() - 1)
 	var clash_roll: float = _rng.randf()
-	if is_chain_end and clash_roll < float(current_move.get("clash_chance", 0.28)):
+	var starts_clash := is_chain_end and clash_roll < float(current_move.get("clash_chance", 0.28))
+	_emit("parry_success", {"consecutive": consecutive_parries, "dir": current_move["dir"], "starts_clash": starts_clash})
+	if starts_clash:
 		phase = EBTypes.CombatPhase.CLASH_QTE
 		phase_timer = CLASH_DURATION
 		clash_taps = 0
@@ -524,7 +541,7 @@ func tap_stab() -> int:
 		return 0
 	stab_targets_left -= 1
 	stats["stabs"] += 1
-	var dmg: int = _apply_player_strike(EBTypes.HitQuality.FULL, 2.0, EBTypes.ComboKind.NONE, "STAB!")
+	var dmg: int = _apply_player_strike(EBTypes.HitQuality.FULL, 2.0, EBTypes.ComboKind.NONE, "STAB!", "stab")
 	if stab_targets_left <= 0 and phase == EBTypes.CombatPhase.STAB_QTE:
 		_enter_break(EBTypes.BreakKind.STAB)
 	return dmg
@@ -620,12 +637,33 @@ func cast_spell(spell_id: int) -> Dictionary:
 	var dmg: int = maxi(1, player_magic_stat) if resisted else int(round(raw_power))
 	dmg = _damage_enemy(dmg, el, "spell")
 
-	# Shock / Poison / Light also inflict sustained DoT (10 ticks @ 1/3s) if not resisted
-	if not resisted and EBTypes.element_is_sustained(el) and phase != EBTypes.CombatPhase.VICTORY:
-		_apply_or_refresh_dot(el, maxf(1.0, raw_power * 0.5))
+	var result := {"spell": spell_id, "level": spell_level, "damage": dmg, "resisted": resisted}
+	if spell_id == EBTypes.SpellId.DARK:
+		# The last blow can heal, but neither overkill nor resisted chip damage can.
+		var healed := 0 if resisted else mini(player_max_hp - player_hp, roundi(dmg * DARK_DRAIN_RATIO))
+		player_hp += healed
+		result.healed = healed
+	elif not resisted and enemy_hp > 0:
+		_apply_spell_status(el, raw_power)
+	_emit("spell_cast", result)
+	return result.merged({"cast": true})
 
-	_emit("spell_cast", {"spell": spell_id, "level": spell_level, "damage": dmg, "resisted": resisted})
-	return {"cast": true, "spell": spell_id, "damage": dmg, "resisted": resisted}
+## Secondary spell effects are not weapon enchantments.
+func _apply_spell_status(el: int, power: float) -> void:
+	if EBTypes.element_is_sustained(el):
+		_apply_or_refresh_dot(el, power * 0.5)
+	match el:
+		EBTypes.Element.FIRE:
+			_apply_or_refresh_dot(el, power * BURN_TICK_RATIO * BURN_TICKS, BURN_TICKS, BURN_INTERVAL)
+		EBTypes.Element.ICE:
+			_pending_chill = CHILL_MOVES
+		EBTypes.Element.SHOCK:
+			# A threshold crossed by the hit owns the cinematic. A longer
+			# existing break keeps its combo and time instead of being replaced.
+			if phase == EBTypes.CombatPhase.BREAK_WINDOW:
+				phase_timer = maxf(phase_timer, BREAK_DURATIONS[EBTypes.BreakKind.SHOCK])
+			elif phase in [EBTypes.CombatPhase.NEUTRAL, EBTypes.CombatPhase.ENEMY_RECOVERY]:
+				_enter_break(EBTypes.BreakKind.SHOCK)
 
 ## God King 66% HP "Join Me" vs "Grab Sword & Fight" choice.
 func choose_god_king_offer(join_him: bool) -> void:
@@ -641,30 +679,31 @@ func choose_god_king_offer(join_him: bool) -> void:
 		phase_timer = 0.75
 		_emit("god_king_refused", {})
 
+func dodging_current_move() -> bool:
+	var safe: int = int(current_move.get("dodge_safe", EBTypes.DodgeSide.EITHER))
+	return dodge_side != EBTypes.DodgeSide.NONE and current_move.get("dodgeable", true) \
+		and (safe == EBTypes.DodgeSide.EITHER or safe == dodge_side)
+
 func _resolve_enemy_impact() -> void:
 	move_resolved = true
 	consecutive_parries = 0
 	var kind: int = int(current_move.get("kind", EBTypes.AttackKind.SLASH))
-	var safe_side: int = int(current_move.get("dodge_safe", EBTypes.DodgeSide.EITHER))
 	var move_el: int = int(current_move.get("element", enemy.get("element", EBTypes.Element.NONE)))
 	var base_dmg: float = float(enemy.get("attack", 20)) * float(current_move.get("damage_mult", 1.0))
 
 	# 1) Dodge check
-	if dodge_side != EBTypes.DodgeSide.NONE and bool(current_move.get("dodgeable", true)):
-		var dodged: bool = (safe_side == EBTypes.DodgeSide.EITHER) or (dodge_side == safe_side)
-		if dodged:
-			stats["dodges"] += 1
-			consecutive_blocks = 0
-			consecutive_dodges += 1
-			super_charge = minf(100.0, super_charge + 8.0)
-			_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges})
-			# Stepback charge (Zero Mech!) dodged -> instant free Stab QTE!
-			if kind == EBTypes.AttackKind.STEPBACK_CHARGE:
-				phase = EBTypes.CombatPhase.STAB_QTE
-				phase_timer = STAB_DURATION
-				stab_targets_left = 1
-				_emit("stab_started", {"targets": 1, "duration": STAB_DURATION})
-			return
+	if dodging_current_move():
+		stats["dodges"] += 1
+		consecutive_blocks = 0
+		consecutive_dodges += 1
+		super_charge = minf(100.0, super_charge + 8.0)
+		_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges})
+		if kind == EBTypes.AttackKind.STEPBACK_CHARGE:
+			phase = EBTypes.CombatPhase.STAB_QTE
+			phase_timer = STAB_DURATION
+			stab_targets_left = 1
+			_emit("stab_started", {"targets": 1, "duration": STAB_DURATION})
+		return
 
 	# 2) Shield Block check
 	consecutive_dodges = 0
@@ -693,7 +732,7 @@ func _resolve_enemy_impact() -> void:
 			if player_shield_hp == 0:
 				is_blocking = false
 				stats["shield_broken"] = true
-			_emit("shield_pierced", {"kind": kind})
+			_emit("shield_pierced", {"kind": kind, "shield_hp": player_shield_hp})
 
 	# 3) Direct hit: shield investment still reduces damage.
 	consecutive_blocks = 0
@@ -725,7 +764,7 @@ func _apply_damage_to_player(dmg: int, el: int, reason: String) -> void:
 		_finish_battle(EBTypes.CombatPhase.DEFEAT)
 		_emit("battle_defeat", {"enemy_id": enemy.get("id", "")})
 
-func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String) -> int:
+func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String, source := "slash") -> int:
 	var phys: float = float(player_attack) * mult
 	var total: int = maxi(1, int(round(phys)))
 	var el_dmg: int = 0
@@ -748,8 +787,13 @@ func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: Str
 			el_dmg = int(round(raw_el))
 
 	super_charge = minf(100.0, super_charge + (8.0 if quality == EBTypes.HitQuality.FULL else 3.0))
-	var combined := _damage_enemy(total + el_dmg, player_element if el_dmg > 0 else EBTypes.Element.NONE, "slash")
+	# tap_stab already consumed this target. Snapshot it before crossing
+	# an HP threshold or accepting another tap in the same input batch.
+	var weak_point := stab_targets_left + 1 if source == "stab" else 0
+	var combined := _damage_enemy(total + el_dmg, player_element if el_dmg > 0 else EBTypes.Element.NONE, source)
 	_emit("player_strike", {
+		"source": source,
+		"weak_point": weak_point,
 		"quality": quality,
 		"damage": combined,
 		"combo": combo_kind,
@@ -758,22 +802,21 @@ func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: Str
 	})
 	return combined
 
-func _apply_or_refresh_dot(el: int, total_amount: float) -> void:
-	var per_tick: float = maxf(1.0, total_amount * 0.10)
+func _apply_or_refresh_dot(el: int, total_amount: float, ticks := DOT_TOTAL_TICKS, interval := DOT_INTERVAL) -> void:
+	var schedule := {}
 	for d in active_dots:
 		if int(d["element"]) == el:
 			# Carry unspent damage into the refreshed duration.
-			var remaining: float = float(d["per_tick"]) * float(d["ticks_left"])
-			d["per_tick"] = maxf(1.0, (remaining + total_amount) * 0.10)
-			d["ticks_left"] = DOT_TOTAL_TICKS
-			d["timer"] = DOT_INTERVAL
-			return
-	active_dots.append({
-		"element": el,
-		"per_tick": per_tick,
-		"ticks_left": DOT_TOTAL_TICKS,
-		"timer": DOT_INTERVAL,
-	})
+			total_amount += float(d.per_tick) * int(d.ticks_left)
+			schedule = d
+			break
+	if schedule.is_empty():
+		schedule = {"element": el}
+		active_dots.append(schedule)
+	schedule.per_tick = maxf(1.0, total_amount / ticks)
+	schedule.ticks_left = ticks
+	schedule.interval = interval
+	schedule.timer = interval
 
 func _step_dots(dt: float) -> void:
 	var ticked := false
@@ -782,7 +825,7 @@ func _step_dots(dt: float) -> void:
 		var d: Dictionary = active_dots[i]
 		d["timer"] = float(d["timer"]) - dt
 		if float(d["timer"]) <= TIME_EPS:
-			d["timer"] = float(d["timer"]) + DOT_INTERVAL
+			d["timer"] = float(d["timer"]) + float(d["interval"])
 			d["ticks_left"] = int(d["ticks_left"]) - 1
 			var tick_dmg: int = maxi(1, int(round(float(d["per_tick"]))))
 			# All ticks at this instant share one stage check; death takes priority.

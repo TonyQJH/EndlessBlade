@@ -5,6 +5,7 @@ extends Control
 ## Only main.gd can settle a transaction or change the active save slot.
 signal closed
 signal selection_pressed
+signal demo_strike(kind: int)
 signal equip_requested(item_id: String)
 signal sell_requested(item_id: String)
 signal buy_requested(item_id: String, auto_equip: bool)
@@ -23,8 +24,8 @@ signal setting_changed(key: String, value: Variant)
 const Art := preload("res://src/ui/gear_art.gd")
 const Readout := preload("res://src/ui/gear_readout.gd")
 const Glyph := preload("res://src/ui/effect_glyph.gd")
-const TouchScroll := preload("res://src/ui/touch_scroll.gd")
 const StatAllocation := preload("res://src/ui/stat_allocation.gd")
+const EnemyCodex := preload("res://src/ui/enemy_codex.gd")
 const Stage := preload("res://src/ui/armory_stage.gdshader")
 const S := EBTypes.EquipSlot
 const SLOT_NAMES := {S.WEAPON: "武器", S.SHIELD: "盾牌", S.HELM: "头盔", S.ARMOR: "盔甲", S.RING: "戒指"}
@@ -40,42 +41,11 @@ const BRASS := Color("#785022")
 const DANGER := Color("#592e2c")
 
 class GearList:
-	extends TouchScroll
-	var column := VBoxContainer.new()
-	var buttons: Dictionary[String, Button] = {}
+	extends "res://src/ui/catalog_list.gd"
 	var badges: Dictionary[String, Label] = {}
-	var selected_id := ""
 	var equipped_id := ""
 
-	func _init() -> void:
-		size_flags_vertical = SIZE_EXPAND_FILL
-		horizontal_scroll_mode = SCROLL_MODE_DISABLED
-		follow_focus = true
-		column.size_flags_horizontal = SIZE_EXPAND_FILL
-		column.add_theme_constant_override("separation", 4)
-		add_child(column)
-
-	func _button_at(point: Vector2) -> Button:
-		for button in buttons.values():
-			if button.visible and button.get_global_rect().has_point(point):
-				return button
-		return null
-
-	func select_item(id: String, reveal: bool) -> void:
-		if buttons.has(selected_id):
-			buttons[selected_id].set_pressed_no_signal(false)
-		selected_id = id
-		if not buttons.has(id):
-			return
-		buttons[id].set_pressed_no_signal(true)
-		if reveal:
-			await get_tree().process_frame
-			if is_visible_in_tree() and selected_id == id and buttons.has(id):
-				var item := buttons[id]
-				if item.position.y < scroll_vertical or item.position.y + item.size.y > scroll_vertical + size.y:
-					var pitch := item.size.y + column.get_theme_constant("separation")
-					scroll_vertical = maxi(0, roundi(item.position.y - floorf(size.y * 0.5 / pitch) * pitch))
-
+var encounter_source: Callable
 var _prog: EBProgression
 var _settings: Dictionary = {}
 var _active_tab := "character"
@@ -86,6 +56,8 @@ var _balance: Label
 var _tab_btns: Dictionary[String, Button] = {}
 var _other_page: VBoxContainer
 var _stats: StatAllocation
+var _codex: EnemyCodex
+var _scouted_id := ""
 var _pending := ""
 
 # Navigation and scroll positions are independent for each page and slot.
@@ -166,8 +138,9 @@ func _build_shell() -> void:
 	_page_host.size_flags_vertical = SIZE_EXPAND_FILL
 	stack.add_child(_page_host)
 
-func open_menu(prog: EBProgression, settings: Dictionary, start_tab := "character") -> void:
+func open_menu(prog: EBProgression, settings: Dictionary, start_tab := "character", scouted_id := "") -> void:
 	_set_profile(prog, settings)
+	_scouted_id = scouted_id
 	show()
 	_change_tab(start_tab if TABS.has(start_tab) else "character")
 
@@ -180,6 +153,8 @@ func _set_profile(prog: EBProgression, settings: Dictionary) -> void:
 	_pending = ""
 	if _stats:
 		_stats.hide() # Invalidate the old controls even on a refresh while closed.
+	if _codex:
+		_codex.hide()
 	if _prog != prog or _settings.get("slot_idx", 0) != settings.get("slot_idx", 0):
 		_equip_slot_filter = S.WEAPON
 		_store_slot_filter = S.WEAPON
@@ -197,8 +172,8 @@ func _set_profile(prog: EBProgression, settings: Dictionary) -> void:
 	_settings.merge(settings, true)
 
 func _change_tab(key: String) -> void:
-	if key == "stats" and _stats and _stats.is_visible_in_tree():
-		_tab_btns.stats.set_pressed_no_signal(true)
+	if (key == "stats" and _stats and _stats.is_visible_in_tree()) or (key == "codex" and _codex and _codex.is_visible_in_tree()):
+		_tab_btns[key].set_pressed_no_signal(true)
 		return
 	_pending = ""
 	_active_tab = key
@@ -220,6 +195,7 @@ func _rebuild_page() -> void:
 		_other_page.queue_free()
 		_other_page = null
 		_stats = null
+		_codex = null
 	var browsing := _active_tab in ["character", "store"]
 	if _gear_page:
 		_gear_page.visible = browsing
@@ -313,15 +289,19 @@ func _build_workbench() -> void:
 	right.add_child(_quote)
 	_build_actions(right)
 
-func _build_stage(parent: VBoxContainer) -> void:
-	_stage = ColorRect.new()
-	_stage.size_flags_vertical = SIZE_EXPAND_FILL
+func _make_stage(parent: VBoxContainer) -> ColorRect:
+	var stage := ColorRect.new()
+	stage.size_flags_vertical = SIZE_EXPAND_FILL
 	var surface := ShaderMaterial.new()
 	surface.shader = Stage
 	surface.set_shader_parameter("masonry", EBMaterialsLib.castle_wall().albedo_texture)
-	_stage.material = surface
-	_stage.resized.connect(func(): surface.set_shader_parameter("aspect", _stage.size.x / maxf(1, _stage.size.y)))
-	parent.add_child(_stage)
+	stage.material = surface
+	stage.resized.connect(func(): surface.set_shader_parameter("aspect", stage.size.x / maxf(1, stage.size.y)))
+	parent.add_child(stage)
+	return stage
+
+func _build_stage(parent: VBoxContainer) -> void:
+	_stage = _make_stage(parent)
 	_char_preview = EBCharacterPreview3D.new()
 	_store_preview = EBItemPreview3D.new()
 	for preview in [_char_preview, _store_preview]:
@@ -424,6 +404,17 @@ func inspect_owned(item_id: String) -> void:
 	_equip_slot_filter = EBItemCatalog.get_item(item_id).slot
 	_selected_owned_id = item_id
 	_change_tab("character")
+
+func preview_alternative(item_id: String) -> void:
+	if _prog.owned_items.has(item_id):
+		_modes.character = "try"
+		inspect_owned(item_id)
+	else:
+		_filters.store = 0
+		_store_slot_filter = EBItemCatalog.get_item(item_id).slot
+		_selected_store_id = item_id
+		_modes.store = "try"
+		_change_tab("store")
 
 func _switch_source() -> void:
 	if _active_tab == "store":
@@ -723,31 +714,12 @@ func _build_stats_page() -> void:
 	_stats.setup(self, _prog)
 
 func _build_codex_page() -> void:
-	_other_page.add_child(_label("装备收集  %d / %d     ·     精通  %d    ·    敌人资料（含尚未开放的遭遇）" % [
-		_prog.owned_items.size(), EBItemCatalog.all_items().size(), _prog.mastered_items.size()], 25, GOLD))
-	var list := TouchScroll.new()
-	list.size_flags_vertical = SIZE_EXPAND_FILL
-	_other_page.add_child(list)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.size_flags_horizontal = SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 10)
-	list.add_child(grid)
-	var ids := EBEnemyCatalog.all_standard_enemy_ids() + EBEnemyCatalog.all_boss_ids()
-	for id in ids:
-		var enemy := EBEnemyCatalog.build_enemy(id, _prog.bloodline, _prog.god_king_kills, _prog.level)
-		var pane := PanelContainer.new()
-		pane.size_flags_horizontal = SIZE_EXPAND_FILL
-		pane.add_theme_stylebox_override("panel", _box(INK, Color("#876536") if enemy.is_boss else STEEL, 18))
-		grid.add_child(pane)
-		var resists: Array[String] = []
-		for el in enemy.resistances:
-			resists.append(EBTypes.element_name_zh(el))
-		var text := "%s    Lv.%d     %s\n攻击属性   %s       抗性   %s" % [
-			enemy.name_zh, enemy.level, enemy.name_en, EBTypes.element_name_zh(enemy.element),
-			"无" if resists.is_empty() else "、".join(resists)]
-		pane.add_child(_label(text, 23, GOLD if enemy.is_boss else Readout.TEXT))
+	_codex = EnemyCodex.new()
+	_other_page.add_child(_codex)
+	var placed: Dictionary = encounter_source.call() if encounter_source.is_valid() else {}
+	_codex.setup(self, _prog, placed, _scouted_id)
+	_codex.preview.strike_started.connect(demo_strike.emit)
+	_scouted_id = ""
 
 func _build_options_page() -> void:
 	_setting_buttons.clear()

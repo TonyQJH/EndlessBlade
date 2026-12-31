@@ -74,6 +74,100 @@ static func _test_spell_scaling(t: RefCounted) -> void:
 				"Spell %d rank %d increases its own effect once per stroke" % [spell, rank])
 			previous = value
 
+static func _test_spell_effects(t: RefCounted, move: Dictionary) -> void:
+	var spells := EBTypes.SpellId
+	var elements := EBTypes.Element
+	var player := {"magic": 10, "hp": 800, "element": elements.NONE, "spells": []}
+	for id in [spells.FIRE, spells.ICE, spells.SHOCK, spells.DARK]:
+		player.spells.append({"id": id, "level": 1})
+
+	for dt in [1.0 / 30, 1.0 / 60, 1.0 / 120, 5.0]:
+		var fire := _battle([], player)
+		fire.cast_spell(spells.FIRE)
+		_tick(fire, 1.5, dt)
+		var damage := _events(fire, "enemy_damaged")
+		t.expect(damage.size() == 4 and damage[0].damage == 100 and damage[1].damage == 20
+			and is_equal_approx(damage[1].time, 0.5) and is_equal_approx(damage[2].time, 1.0)
+			and is_equal_approx(damage[3].time, 1.5) and fire.enemy_hp == 1840 and fire.active_dots.is_empty(),
+			"Burn lands three times at half-second intervals, dt=%s" % dt)
+
+		var ice := _battle([[move, move, move]], player)
+		ice.step(0.90)
+		ice.cast_spell(spells.ICE)
+		ice.step(0.75)
+		t.expect(ice.chilled_moves_left() == 2 and is_equal_approx(ice.magic_charge, 7.5)
+			and is_equal_approx(ice.phase_timer, 0.60 / 0.70) and ice.current_chain[0] == move,
+			"Interrupt costs no chill charge; player clock and source moves unchanged, dt=%s" % dt)
+		# This fixture has 0.60 windup, 0.22 active and 0.24 recovery.
+		var slow_duration := 1.06 / 0.70
+		_tick(ice, slow_duration * 2.0 + 0.90, dt)
+		var impacts := _events(ice, "player_damaged")
+		t.expect(impacts.size() == 3 and is_equal_approx(impacts[0].time, 1.65 + 0.721 / 0.70)
+			and is_equal_approx(impacts[1].time, 1.65 + slow_duration + 0.721 / 0.70)
+			and is_equal_approx(impacts[2].time, 1.65 + slow_duration * 2.0 + 0.721)
+			and ice.chilled_moves_left() == 0 and ice.current_move == move, "Two slower attacks, then normal, dt=%s" % dt)
+
+	var frost := _battle([[move]], player, {"max_hp": 250})
+	frost.cast_spell(spells.ICE)
+	frost.step(2.0) # Stage-two cutaway and return to stance.
+	t.expect(frost.enemy_stage == 2 and frost.chilled_moves_left() == 2
+		and is_equal_approx(frost.phase_timer, 0.60 * 0.92 / 0.70), "Chill stacks with stage speed, not cutscene time")
+	frost.step(frost.phase_timer - 0.16)
+	t.expect(frost.submit_slash(EBTypes.Dir8.RIGHT, 0.0).get("parry", false) and frost.chilled_moves_left() == 1,
+		"Parry window follows the slower windup; a parried attack still spends a charge")
+	frost.transition_follow_up_enemy(_dummy_enemy([[move]]))
+	t.expect(frost.chilled_moves_left() == 0, "Chill cannot follow a different opponent")
+
+	var shock := _battle([[move]], player)
+	shock.step(1.47)
+	shock.cast_spell(spells.SHOCK)
+	t.expect(shock.break_kind == EBTypes.BreakKind.SHOCK and shock.active_dots.size() == 1
+		and shock.submit_slash(EBTypes.Dir8.RIGHT, 0.0).hit == EBTypes.HitQuality.FULL,
+		"Shock interrupts a live strike and allows a full counter, alongside its original damage ticks")
+	shock.step(0.90)
+	t.expect(shock.player_hp == 800 and shock.phase == EBTypes.CombatPhase.NEUTRAL
+		and shock.submit_slash(EBTypes.Dir8.LEFT, PI).hit == EBTypes.HitQuality.BLOCKED,
+		"Shock expires after 0.9 s, without replaying the interrupted blow")
+	var combo := _battle([], player.merged({"super_charge": 100.0}))
+	combo.activate_super()
+	combo.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	combo.cast_spell(spells.SHOCK)
+	combo.submit_slash(EBTypes.Dir8.LEFT, PI)
+	t.expect(combo.break_kind == EBTypes.BreakKind.SUPER and combo.phase_timer == 4.8
+		and combo.submit_slash(EBTypes.Dir8.RIGHT, 0.0).combo == EBTypes.ComboKind.HUGE,
+		"Shock neither shortens a stronger break nor resets an in-progress combo")
+
+	for sample in [[800, 2000, 30], [1196, 2000, 4], [1200, 2000, 0], [800, 40, 12]]:
+		var dark := _battle([], player.merged({"hp": sample[0]}, true), {"max_hp": sample[1]})
+		var cast := dark.cast_spell(spells.DARK)
+		t.expect(cast.healed == sample[2] and dark.player_hp == sample[0] + sample[2]
+			and _events(dark, "spell_cast")[0].healed == sample[2] and dark.stats.damage_taken == 0,
+			"Dark reports effective healing, capped by missing HP and actual damage: %s" % [sample])
+
+	for spell in player.spells:
+		for resistance in [EBTypes.spell_to_element(spell.id), elements.SPECTRUM]:
+			var guarded := _battle([[move]], player, {"resistances": [resistance]})
+			guarded.step(0.95)
+			var cast := guarded.cast_spell(spell.id)
+			t.expect(cast.resisted and cast.damage == 10 and guarded.phase == EBTypes.CombatPhase.NEUTRAL
+				and guarded.active_dots.is_empty() and guarded.chilled_moves_left() == 0 and guarded.player_hp == 800,
+				"Resistance allows interrupt but no spell bonus: %d vs %d" % [spell.id, resistance])
+
+	var weapon := _battle([], {"super_charge": 100.0})
+	weapon.activate_super()
+	weapon.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	t.expect(weapon.enemy_hp == 1920 and weapon.active_dots.is_empty(), "A fire blade still deals instant damage only")
+
+	var mixed := _battle([], player.merged({"element": elements.POISON, "super_charge": 100.0}, true))
+	mixed.activate_super()
+	mixed.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+	mixed.cast_spell(spells.FIRE)
+	mixed.step(1.5)
+	t.expect(mixed.enemy_hp == 2000 - 50 - 100 - 3 * 20 - 4 * 3 and mixed.active_dots.size() == 1
+		and mixed.active_dots[0].ticks_left == 6, "Burn expires while weapon poison keeps its own cadence")
+	mixed.step(2.0)
+	t.expect(mixed.enemy_hp == 1760 and mixed.active_dots.is_empty(), "All ten weapon ticks still land")
+
 static func _test_timing(t: RefCounted, move: Dictionary) -> void:
 	# 0.85 neutral + 0.60 windup + 55% of 0.22 active. Recovery ends at 1.91.
 	for dt in [1.0 / 120.0, 1.0 / 30.0, 0.117, 2.0]:
@@ -383,4 +477,5 @@ static func run(t: RefCounted) -> void:
 	_test_damage_order(t)
 	_test_rewards(t, slash_move)
 	_test_spell_scaling(t)
+	_test_spell_effects(t, slash_move)
 	print("PASS: TestCombatEngine (combat, frame timing, interrupts, damage ordering and rewards)")

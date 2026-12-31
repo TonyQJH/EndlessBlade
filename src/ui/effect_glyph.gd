@@ -28,7 +28,7 @@ func _init(kind: Kind, id: int, extent := 30.0) -> void:
 	if kind == Kind.ELEMENT:
 		accessibility_name = EBTypes.element_name_zh(id)
 	elif kind == Kind.RUNE:
-		accessibility_name = EBTypes.spell_name_zh(id)
+		accessibility_name = EBTypes.spell_name_zh(id) + "，" + rune_effect(id)
 
 func _draw() -> void:
 	var factor := minf(size.x, size.y) / 32.0
@@ -88,6 +88,29 @@ func _element(ink: Color) -> void:
 				var u := Vector2.UP.rotated(i * TAU / 6.0)
 				draw_line(CENTER + 4 * u, CENTER + 14 * u, COLORS[i + 1], 5, true)
 
+static func rune_color(id: int) -> Color:
+	match id:
+		EBTypes.SpellId.HEAL: return Color("#79e5a6")
+		EBTypes.SpellId.SHIELD: return BLUE
+		EBTypes.SpellId.SHOCK: return Color("#a7b7ff")
+		_: return COLORS[EBTypes.spell_to_element(id)]
+
+## The ring comparison and the in-fight prompt share the combat tuning.
+static func rune_effect(id: int) -> String:
+	match id:
+		EBTypes.SpellId.FIRE:
+			return "灼烧 %d 次，每次 %d%%" % [EBCombatEngine.BURN_TICKS, roundi(100 * EBCombatEngine.BURN_TICK_RATIO)]
+		EBTypes.SpellId.ICE:
+			return "后 %d 招减速 %d%%" % [EBCombatEngine.CHILL_MOVES, roundi(100 * (1.0 - EBCombatEngine.CHILL_SPEED))]
+		EBTypes.SpellId.SHOCK:
+			return "麻痹 %.1f 秒并感电" % EBCombatEngine.BREAK_DURATIONS[EBTypes.BreakKind.SHOCK]
+		EBTypes.SpellId.POISON: return "持续毒伤"
+		EBTypes.SpellId.HEAL: return "恢复生命"
+		EBTypes.SpellId.SHIELD: return "修复盾牌"
+		EBTypes.SpellId.LIGHT: return "持续光伤"
+		EBTypes.SpellId.DARK: return "吸血 %d%%" % roundi(100 * EBCombatEngine.DARK_DRAIN_RATIO)
+	return ""
+
 func _rune() -> void:
 	var pts := _runes.guide_stroke(_id)
 	if pts.is_empty():
@@ -97,10 +120,7 @@ func _rune() -> void:
 		bounds = bounds.expand(p)
 	for i in pts.size():
 		pts[i] = CENTER + (pts[i] - bounds.get_center()) * (22.0 / EBRuneRecognizer.SQUARE_SIZE)
-	var color: Color = COLORS[EBTypes.spell_to_element(_id)]
-	if _id == EBTypes.SpellId.HEAL: color = Color("#79e5a6")
-	if _id == EBTypes.SpellId.SHIELD: color = BLUE
-	draw_polyline(pts, color, 3.0, true)
+	draw_polyline(pts, rune_color(_id), 3.0, true)
 	draw_circle(pts[0], 2.7, Color.WHITE, true, -1, true)
 
 func _bonus() -> void:

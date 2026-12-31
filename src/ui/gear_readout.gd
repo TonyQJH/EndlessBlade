@@ -2,6 +2,7 @@ extends VBoxContainer
 
 ## Item contribution and full-loadout comparison are deliberately separate:
 ## two pieces granting the same resistance do not make it twice as strong.
+const Glyph := preload("res://src/ui/effect_glyph.gd")
 const GOLD := Color("#f5d492")
 const TEXT := Color("#f2f0e9")
 const QUIET := Color("#afbeca")
@@ -123,7 +124,7 @@ static func _modifiers(data: Dictionary) -> Dictionary:
 		if EBTypes.element_is_resisted(el, data.get("resistances", [])):
 			result[EBTypes.element_name_zh(el) + "抗性"] = [1, ""]
 	for spell in data.get("spells", []):
-		result[EBTypes.spell_name_zh(spell.id) + "术"] = [int(spell.level), "级"]
+		result[EBTypes.spell_name_zh(spell.id) + "术"] = [int(spell.level), "级", spell.id]
 	for key in data.get("bonuses", {}):
 		var tier := int(data.bonuses[key])
 		var amount := EBProgression.loot_percent(key, tier)
@@ -154,7 +155,12 @@ static func _effect_changes(before: Dictionary, after: Dictionary, previous: Dic
 			continue
 		var unit: String = affected[key][1]
 		var value := " %d%s" % [maxi(was, now), unit]
-		if now == was:
+		if unit == "级" and now > 0:
+			var rank := "%d级" % now if was == 0 or was == now else "%d级 → %d级" % [was, now]
+			var ink := TEXT if was == now else (GAIN if now > was else LOSS)
+			changes.append("[color=#%s]%s%s %s[/color]    %s" % [
+				ink.to_html(false), "获得   " if was == 0 else "", key, rank, Glyph.rune_effect(affected[key][2])])
+		elif now == was:
 			changes.append(key + value)
 		elif now == 0:
 			removed.append(key + value)

@@ -7,6 +7,8 @@ extends Node3D
 ##  - Seamless Camera Transitions + 2/3 & 1/3 HP Cutscenes + 0 HP Death Execution (EBCameraDirector)
 ##  - Duel engine, recorded and synthesized sound, and HUD (EBGameHud)
 
+const SpellVfx := preload("res://src/combat/spell_vfx.gd")
+
 var progression: EBProgression = EBProgression.new()
 var save_manager: EBSaveManager = EBSaveManager.new()
 var combat: EBCombatEngine = EBCombatEngine.new()
@@ -20,6 +22,8 @@ var input_router: EBInputRouter
 var hud: EBGameHud
 var sfx: EBSfxSynth
 var vfx: EBHitVfx
+var spell_fx: SpellVfx
+var _cast_stroke := PackedVector2Array()
 var player_trail: EBBladeTrail
 var enemy_trail: EBBladeTrail
 
@@ -49,8 +53,11 @@ func _ready() -> void:
 
 	vfx = EBHitVfx.new()
 	add_child(vfx)
+	spell_fx = SpellVfx.new()
+	spell_fx.impact.connect(_on_spell_impact)
+	add_child(spell_fx)
 
-	# Visual frame order: animate rigs (0), sample sockets (1), draw ribbons (2).
+	# Visual frame order: animate rigs (0), sample sockets (1), draw ribbons and spells (2).
 	process_priority = 1
 	player_trail = EBBladeTrail.new()
 	player_trail.process_priority = 2
@@ -100,9 +107,11 @@ func _ready() -> void:
 	hud.clash_tapped.connect(_on_clash_tapped)
 	hud.stab_tapped.connect(_on_stab_tapped)
 	hud.reward_gear_requested.connect(_on_reward_gear)
+	hud.mastery_preview_requested.connect(_on_mastery_preview)
 	hud.stats_requested.connect(_on_stats_requested)
 	hud.interact_tapped.connect(_on_interact_by_id)
 	hud.scout_tapped.connect(_on_scout_tapped)
+	hud.inspect_opponent_requested.connect(_on_inspect_opponent)
 	hud.menu_toggled.connect(_on_menu_toggled)
 	hud.overlay_changed.connect(_on_overlay_changed)
 	hud.combat_resume_pressed.connect(_on_combat_resume)
@@ -113,7 +122,9 @@ func _ready() -> void:
 	hud.rune_stroke_completed.connect(_on_rune_stroke_finished)
 
 	# Wire Non-Combat 5-Page Armory & Character Suite signals (strictly unreachable during combat!)
+	hud.armory_menu.encounter_source = castle.encounter_snapshot
 	hud.armory_menu.closed.connect(_on_armory_closed)
+	hud.armory_menu.demo_strike.connect(sfx.play_attack)
 	hud.armory_menu.selection_pressed.connect(sfx.play.bind("ui_click", -13.0, 0.02))
 	hud.armory_menu.equip_requested.connect(_on_equip_item)
 	hud.armory_menu.sell_requested.connect(_on_sell_item)
@@ -162,10 +173,26 @@ func _exit_tree() -> void:
 	if _combat_paused:
 		get_tree().paused = false
 
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_APPLICATION_PAUSED and not (what == NOTIFICATION_APPLICATION_FOCUS_OUT and OS.has_feature("mobile")):
+		return
+	if not is_node_ready():
+		return
+	# A task switch may swallow every pointer-up. Focus loss and suspension
+	# can arrive together; neither event should ever toggle a pause back off.
+	if not _in_combat:
+		_stop_movement()
+		hud._cancel_presses()
+	elif not _combat_paused and not hud.is_dialog_open():
+		_set_combat_paused(true)
+
 func _physics_process(dt: float) -> void:
 	if _combat_paused or hud.is_any_overlay_open():
 		return
 	if _hit_stop_timer > 0.0 and _impact_delay <= 0.0:
+		# Keyboard release edges last for only one physics tick. A frozen
+		# impact must not leave a dodge or shield held after the key is up.
+		_release_combat_keys()
 		_freeze_impact(true)
 		_hit_stop_timer -= dt
 		return
@@ -206,7 +233,7 @@ func _freeze_impact(frozen: bool) -> void:
 	if frozen == _impact_frozen:
 		return
 	_impact_frozen = frozen
-	for node in [player_rig, _active_enemy_rig, player_trail, enemy_trail, cam_director, vfx]:
+	for node in [player_rig, _active_enemy_rig, player_trail, enemy_trail, cam_director, vfx, spell_fx]:
 		if node != null:
 			node.process_mode = Node.PROCESS_MODE_DISABLED if frozen else Node.PROCESS_MODE_INHERIT
 
@@ -240,8 +267,9 @@ func _sample_blade(rig: EBCharacterRig, trail: EBBladeTrail) -> void:
 func _can_explore() -> bool:
 	return not _in_combat and player.exploration_enabled and not hud.is_any_overlay_open()
 
-func _can_use_armory() -> bool:
-	return not _in_combat and hud.armory_menu.visible and not hud.is_dialog_open()
+func _can_use_armory(allow_codex := false) -> bool:
+	return not _in_combat and hud.armory_menu.visible and not hud.is_dialog_open() \
+		and (allow_codex or hud.armory_menu._active_tab != "codex")
 
 func _duel_active() -> bool:
 	return _in_combat and not _combat_paused and not _in_execution and not hud.is_any_overlay_open()
@@ -274,6 +302,14 @@ func _update_explore_hud() -> void:
 	else:
 		hud.update_interact_prompt(null, Vector2.ZERO, false, nearest_enemy != null)
 
+func _release_combat_keys() -> void:
+	if Input.is_action_just_released("dodge_left"):
+		_on_dodge_released(EBTypes.DodgeSide.LEFT)
+	if Input.is_action_just_released("dodge_right"):
+		_on_dodge_released(EBTypes.DodgeSide.RIGHT)
+	if Input.is_action_just_released("shield_block"):
+		_on_shield_hold(false)
+
 func _step_combat(dt: float) -> void:
 	if not _in_combat or _combat_paused or hud.is_any_overlay_open():
 		return
@@ -287,14 +323,9 @@ func _step_combat(dt: float) -> void:
 		_on_dodge_pressed(EBTypes.DodgeSide.LEFT)
 	elif Input.is_action_just_pressed("dodge_right"):
 		_on_dodge_pressed(EBTypes.DodgeSide.RIGHT)
-	if Input.is_action_just_released("dodge_left"):
-		_on_dodge_released(EBTypes.DodgeSide.LEFT)
-	if Input.is_action_just_released("dodge_right"):
-		_on_dodge_released(EBTypes.DodgeSide.RIGHT)
 	if Input.is_action_just_pressed("shield_block"):
 		_on_shield_hold(true)
-	elif Input.is_action_just_released("shield_block"):
-		_on_shield_hold(false)
+	_release_combat_keys()
 	if Input.is_action_just_pressed("super_attack"):
 		_on_super_clicked()
 	if Input.is_action_just_pressed("cast_magic"):
@@ -306,6 +337,11 @@ func _step_combat(dt: float) -> void:
 	cam_director.cutscene_speed = rate
 	if _active_enemy_rig:
 		_active_enemy_rig.cutscene_speed = rate
+		# Sample the actual raised plate until the decision. A late release
+		# frees the swing; releasing after contact cannot undo its recoil.
+		if combat.phase == EBTypes.CombatPhase.ENEMY_ACTIVE and not combat.move_resolved:
+			var guarding: bool = combat.is_blocking and combat.current_move.blockable and not combat.dodging_current_move()
+			_active_enemy_rig.guard_target = player_rig.shield_contact() if guarding else Vector3.INF
 	player_rig.extend_dodge(combat.hold_dodge_extend(dt))
 	combat.step(dt + (rate - 1.0) * minf(dt, combat.phase_timer / rate))
 	cam_director.duel_stage = combat.enemy_stage
@@ -364,6 +400,7 @@ func _on_interact(it: EBInteractable) -> void:
 	hud.update_explore_status(progression)
 
 func _stop_movement() -> void:
+	input_router.cancel_contacts()
 	player.velocity = Vector3.ZERO
 	player.move_speed_ratio = 0.0
 	player_rig.set_locomotion(0.0)
@@ -384,6 +421,7 @@ func _clear_duel_controls(next_mode: int) -> void:
 	input_router.set_mode(next_mode)
 	_release_defenses()
 	combat.cancel_magic_draw()
+	_end_channel()
 	hud.close_rune_pad()
 	if player_rig._pose == "clash":
 		player_rig.play_pose("idle")
@@ -399,6 +437,8 @@ func _reset_duel_state(in_duel: bool) -> void:
 	_execution_left = 0.0
 	_pending_rewards = {}
 	vfx.clear_effects()
+	spell_fx.clear_effects()
+	_cast_stroke.clear()
 	_step_sound_timer = 0.0
 	_god_king_stage2_zoom = false
 	cam_director.duel_stage = 1
@@ -413,6 +453,7 @@ func _reset_duel_state(in_duel: bool) -> void:
 		player_rig.duel_spacing = 0.0
 	player_rig.play_pose("idle")
 	if _active_enemy_rig != null:
+		_active_enemy_rig.guard_target = Vector3.INF
 		_active_enemy_rig.duel_opponent_height = player_rig.rig_height if in_duel else 0.0
 		if not in_duel:
 			_active_enemy_rig.duel_spacing = 0.0
@@ -459,6 +500,7 @@ func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 		return
 	var dir: int = int(sw["dir"])
 	var res: Dictionary = combat.submit_slash(dir, float(sw["angle"]))
+	input_router.cancel_shield_gesture()
 	var combo_kind: int = int(res.get("combo", EBTypes.ComboKind.NONE))
 	if bool(res.get("parry", false)):
 		_play_swing(player_rig, player_trail, "parry", 0.34, dir)
@@ -482,6 +524,7 @@ func _on_clash_tapped() -> void:
 
 func _on_dodge_pressed(side: int) -> void:
 	if _can_fight(true) and combat.press_dodge(side):
+		input_router.cancel_shield_gesture()
 		_close_finished_rune()
 		player_rig.play_pose("dodge_l" if side == EBTypes.DodgeSide.LEFT else "dodge_r", combat.dodge_timer)
 		sfx.play("dodge")
@@ -497,7 +540,9 @@ func _on_shield_hold(active: bool) -> void:
 	_close_finished_rune()
 	if combat.is_blocking:
 		player_rig.play_pose("block", 0.55)
-	elif player_rig._pose in ["block", "block_hit"]:
+	elif player_rig._pose == "block":
+		# Drop guard immediately, but let recoil from a resolved hit finish.
+		# A new slash or dodge can still replace it on the very next input.
 		player_rig.play_pose("idle", 0.20)
 
 func _on_super_clicked() -> void:
@@ -507,17 +552,26 @@ func _on_super_clicked() -> void:
 		sfx.play("super")
 		cam_director.add_shake(0.65)
 		if _active_enemy_rig != null:
-			vfx.spawn_spell_burst(_active_enemy_rig.global_position + Vector3(0, 1.4, 0), EBTypes.SpellId.LIGHT)
+			vfx.spawn_super_flash(_active_enemy_rig.spell_target())
 
 func _on_magic_clicked() -> void:
 	if _can_fight() and combat.begin_magic_draw():
 		_release_defenses()
 		input_router.set_mode(EBInputRouter.Mode.RUNE_DRAW)
+		player_rig.play_pose("channel")
+		spell_fx.channel(player_rig)
+		sfx.play("rune_gather", -11.0, 0.025)
 		hud.open_rune_pad(combat.player_spells)
+
+func _end_channel() -> void:
+	spell_fx.cancel_channel()
+	if player_rig._pose == "channel":
+		player_rig.play_pose("idle")
 
 func _close_finished_rune() -> void:
 	# The engine also cancels drawing on a successful dodge, block or super.
 	if input_router.mode == EBInputRouter.Mode.RUNE_DRAW and not combat.magic_drawing:
+		_end_channel()
 		hud.close_rune_pad()
 		input_router.set_mode(EBInputRouter.Mode.COMBAT)
 
@@ -525,10 +579,49 @@ func _on_rune_stroke_finished(points: PackedVector2Array) -> void:
 	if not _duel_active() or not combat.magic_drawing:
 		return
 	var res: Dictionary = combat.submit_magic_stroke(points, rune_recognizer)
-	if not bool(res.get("cast", false)):
+	if res.cast:
+		_cast_stroke = points
+	else:
 		combat.cancel_magic_draw()
 		hud.show_callout("符文未识别，再画一次！", Color(0.95, 0.65, 0.58), 0.9)
 	_close_finished_rune()
+
+func _show_spell(ev: Dictionary) -> void:
+	var id: int = ev.spell
+	var heal := id == EBTypes.SpellId.HEAL
+	var repair := id == EBTypes.SpellId.SHIELD
+	var resisted: bool = ev.get("resisted", false)
+	sfx.play_spell(id, resisted)
+	spell_fx.cast(player_rig, _active_enemy_rig, ev, _cast_stroke)
+	_cast_stroke = PackedVector2Array()
+	# An input, transition or execution in the same tick owns its pose.
+	if combat.phase in [EBTypes.CombatPhase.VICTORY, EBTypes.CombatPhase.GOD_KING_CHOICE, EBTypes.CombatPhase.PHASE_TRANSITION]:
+		return
+	if player_rig._pose == "idle" and not combat.is_blocking:
+		player_rig.play_pose("mend" if heal else ("reforge" if repair else "cast"), 0.56 if repair else 0.40)
+	if _active_enemy_rig:
+		var attacking := _active_enemy_rig._pose in ["windup", "stepback", "swing", "thrust", "smash", "kick", "bash", "charge"]
+		if heal or repair:
+			# Defensive casts interrupt too, but do not suggest the enemy took damage.
+			if attacking:
+				_active_enemy_rig.play_pose("idle")
+		elif attacking or _active_enemy_rig._pose == "idle":
+			_active_enemy_rig.play_pose("hit_react", 0.23 if resisted else 0.32)
+	var amount := "−%d" % int(ev.get("damage", 0))
+	if heal or repair:
+		amount = "+%d" % int(ev.healed if heal else ev.shield_restored)
+	elif resisted:
+		amount += "  抵抗"
+	elif id == EBTypes.SpellId.DARK and ev.get("healed", 0) > 0:
+		amount += "   吸血 +%d" % ev.healed
+	var tint: Color = SpellVfx.HUES[id]
+	hud.show_callout("%s  %s" % [EBTypes.spell_name_zh(id), amount], tint.linear_to_srgb().lightened(0.45), 0.70)
+
+func _on_spell_impact() -> void:
+	# Presentation only. A finisher or stage change has its own sound and camera.
+	if _duel_active() and combat.phase in [EBTypes.CombatPhase.NEUTRAL, EBTypes.CombatPhase.ENEMY_RECOVERY, EBTypes.CombatPhase.BREAK_WINDOW]:
+		sfx.play("spell_impact", -9.0)
+		cam_director.add_shake(0.34)
 
 func _on_stab_tapped() -> void:
 	if not _can_fight() or combat.phase != EBTypes.CombatPhase.STAB_QTE or not hud.stab_visible():
@@ -536,10 +629,6 @@ func _on_stab_tapped() -> void:
 	var dmg: int = combat.tap_stab()
 	if dmg > 0:
 		player_rig.play_pose("exec_stab", 0.34, EBTypes.Dir8.UP)
-		sfx.play("stab")
-		sfx.play("hit_heavy")
-		cam_director.add_shake(0.58)
-		_schedule_impact(0.055, 0.09)
 		_project_stab()
 
 func _project_stab() -> void:
@@ -561,6 +650,12 @@ func _on_scout_tapped() -> void:
 	if e != null:
 		hud.show_scout_info(e.payload["enemy_def"])
 
+func _on_inspect_opponent(id: String) -> void:
+	if _in_combat or not hud._scout_panel.visible or id != hud._scout_id:
+		return
+	hud._scout_panel.hide()
+	hud.armory_menu.open_menu(progression, _settings, "codex", id)
+
 func _on_god_king_choice(join_him: bool) -> void:
 	if not _in_combat or _combat_paused or _in_execution or combat.phase != EBTypes.CombatPhase.GOD_KING_CHOICE:
 		return
@@ -574,40 +669,33 @@ func _process_combat_events() -> void:
 	if not _duel_active():
 		return
 	var victory := {}
+	var clash_sounded := false
 	for ev in combat.pop_events():
 		var e_pos: Vector3 = _active_enemy_rig.global_position if _active_enemy_rig != null else player.global_position
 		var e_h: float = _active_enemy_rig.rig_height if _active_enemy_rig != null else 2.1
 		var mid_pos: Vector3 = player.global_position.lerp(e_pos, 0.55) + Vector3(0, 1.35, 0)
 		match String(ev["type"]):
 			"enemy_windup":
+				spell_fx.yield_to_windup()
 				if _active_enemy_rig != null:
-					_active_enemy_rig.incoming_kind = int(ev["kind"])
-					var tele_col := Color("#dcf5ff")
-					if not ev.blockable:
-						tele_col = Color("#ff4033")
-					elif not ev.parryable:
-						tele_col = Color("#ffb349")
-					var pose := "stepback" if int(ev["kind"]) == EBTypes.AttackKind.STEPBACK_CHARGE else "windup"
-					_active_enemy_rig.play_pose(pose, float(ev["windup"]), int(ev["dir"]), tele_col)
+					_active_enemy_rig.begin_windup(ev)
 			"stepback_started":
 				hud.show_callout("敌人后撤", Color(1.0, 0.74, 0.42), 0.6)
 			"enemy_strike_active":
 				if _active_enemy_rig != null:
 					var m: Dictionary = ev["move"]
-					var pose: String = EBSkinnedRig.ATTACK_POSES.get(m.kind, "swing")
-					if pose in ["bash", "kick", "charge"]:
-						enemy_trail.clear_trail()
-						enemy_trail.emitting = false
-						_active_enemy_rig.play_pose(pose, m.active + 0.15, m.dir)
-						sfx.play("grunt_attack", -8.0)
-					else:
-						_play_swing(_active_enemy_rig, enemy_trail, pose, m.active + 0.15, m.dir)
-						sfx.play("heavy_slash" if pose == "smash" else ("stab" if pose == "thrust" else "slash"))
+					_active_enemy_rig.begin_strike(m)
+					enemy_trail.clear_trail()
+					enemy_trail.emitting = _active_enemy_rig._pose in ["swing", "smash", "thrust"]
+					sfx.play_attack(m.kind)
 			"parry_success":
-				sfx.play("parry")
+				if not ev.starts_clash:
+					sfx.play("parry")
+					if _active_enemy_rig:
+						_active_enemy_rig.play_pose("deflected", 0.20, ev.dir)
 				_schedule_impact(0.062, 0.07)
 				cam_director.add_shake(0.58)
-				vfx.spawn_sparks(mid_pos, Color(1.0, 0.90, 0.45), 28, 8.2)
+				vfx.spawn_sparks(player_rig.clash_contact(), Color(1.0, 0.90, 0.45), 20, 8.2, 0.05)
 				Input.vibrate_handheld(38)
 				hud.show_callout("招架", Color(1.0, 0.92, 0.45), 0.55)
 			"dodge_success":
@@ -616,17 +704,29 @@ func _process_combat_events() -> void:
 				sfx.play("shield_block", -5.0)
 				sfx.play("impact", -9.0)
 				player_rig.play_pose("block_hit", 0.24)
-				vfx.spawn_sparks(mid_pos, Color(0.85, 0.88, 1.0), 14, 5.2)
+				vfx.spawn_sparks(player_rig.shield_contact(), Color(0.85, 0.88, 1.0), 14, 5.2)
 				cam_director.add_shake(0.32)
 			"shield_broken", "shield_pierced":
-				if combat.player_shield_hp <= 0:
+				var broken: bool = ev.type == "shield_broken" or ev.shield_hp == 0
+				if broken:
 					_on_shield_hold(false)
-				sfx.play("shield_crack")
-				cam_director.add_shake(0.78)
-				vfx.spawn_sparks(mid_pos, Color(1.0, 0.25, 0.18), 24, 6.8)
-				hud.show_callout("盾牌破碎" if combat.player_shield_hp <= 0 else "防御被击穿", Color(1.0, 0.40, 0.31), 1.0)
+					sfx.play("shield_crack")
+				else:
+					# The direct hit has its own impact. Don't signal a broken
+					# shield or stack two full camera kicks on a surviving guard.
+					sfx.play("impact", -7.0)
+				if ev.type == "shield_broken":
+					cam_director.add_shake(0.78)
+				vfx.spawn_sparks(player_rig.shield_contact(), Color(1.0, 0.25, 0.18), 20, 6.8)
+				hud.show_callout("盾牌破碎" if broken else "防御被击穿", Color(1.0, 0.40, 0.31), 1.0)
+			"shield_cracked_refuse":
+				hud.show_hit_result("盾已破，无法格挡")
 			"enemy_broken":
-				if _active_enemy_rig != null:
+				if ev.break_kind == EBTypes.BreakKind.SHOCK:
+					# Let the spell land first. The vulnerable pose takes over
+					# after recoil, without replacing the damage callout.
+					continue
+				if _active_enemy_rig and not (ev.break_kind == EBTypes.BreakKind.PARRY and _active_enemy_rig._pose == "deflected"):
 					_active_enemy_rig.play_pose("staggered", float(ev["duration"]))
 				var lbl := "破防"
 				match int(ev["break_kind"]):
@@ -642,18 +742,31 @@ func _process_combat_events() -> void:
 				if _active_enemy_rig != null:
 					_active_enemy_rig.play_pose("clash", 2.6)
 				sfx.play("clash")
+				clash_sounded = true
 			"clash_tap":
-				sfx.play("parry", -2.0, 0.14)
-				vfx.spawn_sparks(player_rig.clash_contact(), Color(1.0, 0.84, 0.36), 12, 6.0)
+				if not clash_sounded:
+					sfx.play("clash_tap", -6.0, 0.07)
+					vfx.spawn_sparks(player_rig.clash_contact(), Color(1.0, 0.84, 0.36), 12, 6.0)
+					clash_sounded = true
 			"clash_won":
 				hud.show_callout("拼刀成功", Color(1.0, 0.88, 0.38), 0.6)
 			"stab_started":
-				if _active_enemy_rig:
+				if _active_enemy_rig and _active_enemy_rig._pose != "deflected":
 					_active_enemy_rig.play_pose("staggered", EBCombatEngine.STAB_DURATION)
 				hud.show_callout("点击破绽", Color("#8deaff"), 0.68)
 			"player_strike":
 				var q: int = int(ev["quality"])
-				if q == EBTypes.HitQuality.FULL:
+				# Execution supplies its own stab and heavy hit on a lethal blow.
+				if ev.enemy_hp <= 0:
+					continue
+				if ev.source == "stab":
+					sfx.play("stab")
+					sfx.play("hit_heavy")
+					cam_director.add_shake(0.58)
+					_schedule_impact(0.055, 0.09)
+					var spot := _active_enemy_rig.stab_target(ev.weak_point) if _active_enemy_rig else mid_pos
+					vfx.spawn_sparks(spot, Color("#8deaff"), 14, 6.5, 0.055)
+				elif q == EBTypes.HitQuality.FULL:
 					var is_combo: bool = int(ev["combo"]) != EBTypes.ComboKind.NONE
 					sfx.play("hit_heavy" if is_combo else "hit_light")
 					_schedule_impact(0.062 if is_combo else 0.045, 0.16 if is_combo else 0.095)
@@ -672,6 +785,13 @@ func _process_combat_events() -> void:
 			"player_hit_missed":
 				hud.show_hit_result("落空")
 			"player_damaged":
+				if ev.reason == "elemental_bleed":
+					# Successful block: keep its recoil instead of replacing it
+					# with a full hit reaction, even when some damage got through.
+					sfx.play("guard_bleed", -6.0)
+					hud.show_hit_result("%s穿盾  −%d" % [EBTypes.element_name_zh(ev.element), ev.damage])
+					Input.vibrate_handheld(20)
+					continue
 				sfx.play("hit_heavy")
 				sfx.play("grunt_pain", -9.0)
 				cam_director.add_shake(0.55)
@@ -680,30 +800,17 @@ func _process_combat_events() -> void:
 			"magic_draw_interrupted":
 				_close_finished_rune()
 				hud.show_callout("施法被打断！", Color(1.0, 0.38, 0.32), 1.0)
+			"enemy_damaged":
+				if ev.source == "dot" and ev.hp > 0:
+					spell_fx.damage_tick(_active_enemy_rig, ev.element)
 			"spell_cast":
-				var sp_id: int = int(ev["spell"])
-				sfx.play_spell(sp_id)
-				if _active_enemy_rig and _active_enemy_rig._pose in ["windup", "stepback", "swing", "thrust", "smash", "kick", "bash", "charge"]:
-					_active_enemy_rig.play_pose("hit_react", 0.26)
-				var target_pos: Vector3 = player.global_position + Vector3(0, 1.2, 0) if (sp_id == EBTypes.SpellId.HEAL or sp_id == EBTypes.SpellId.SHIELD) else (e_pos + Vector3.UP * e_h * 0.60)
-				vfx.spawn_spell_burst(target_pos, sp_id)
-				var effect := "−%d" % int(ev.get("damage", 0))
-				if ev.has("healed") or ev.has("shield_restored"):
-					effect = "+%d" % int(ev.get("healed", ev.get("shield_restored", 0)))
-				elif ev.get("resisted", false):
-					effect += "  抵抗"
-				hud.show_callout("%s  %s" % [EBTypes.spell_name_zh(sp_id), effect], Color(0.62, 0.92, 1.0), 0.8)
+				_show_spell(ev)
 			"mid_battle_cutscene":
 				_clear_duel_controls(EBInputRouter.Mode.MENU)
 				var stage_n: int = int(ev.get("stage", 2))
 				var style: String = str(ev.get("style", "retreat"))
 				var dur: float = float(ev.get("duration", 1.5))
-				if _active_enemy_rig and _active_enemy_rig._model_key in ["wraith", "skeleton_warrior"]:
-					sfx.play("demon_howl", -5.0)
-				elif style == "roar" or style == "fury_roar":
-					sfx.play("demon_roar", -2.0)
-				else:
-					sfx.play("phase_horn", -4.0)
+				sfx.play_phase(_active_enemy_rig._model_key if _active_enemy_rig else "", style)
 				cam_director.enter_mid_battle_cutscene(e_pos, e_h)
 				cam_director.add_shake(0.55)
 				if _active_enemy_rig != null:
@@ -865,7 +972,7 @@ func _on_menu_toggled() -> void:
 		hud.armory_menu.open_menu(progression, _settings, "character")
 
 func _on_armory_closed() -> void:
-	if _can_use_armory():
+	if _can_use_armory(true):
 		hud.armory_menu.visible = false
 		hud.update_explore_status(progression)
 
@@ -875,6 +982,16 @@ func _on_reward_gear(item_id: String) -> void:
 	hud._victory_panel.hide()
 	hud.armory_menu.open_menu(progression, _settings)
 	hud.armory_menu.inspect_owned(item_id)
+
+func _on_mastery_preview() -> void:
+	if _in_combat or not hud._victory_panel.visible:
+		return
+	var id := progression.mastery_alternative()
+	if id.is_empty():
+		return
+	hud._victory_panel.hide()
+	hud.armory_menu.open_menu(progression, _settings)
+	hud.armory_menu.preview_alternative(id)
 
 func _on_stats_requested() -> void:
 	if _in_combat or progression.skill_points <= 0 or not (hud._victory_panel.visible or _can_explore()):

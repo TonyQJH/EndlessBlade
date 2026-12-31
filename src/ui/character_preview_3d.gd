@@ -7,6 +7,7 @@ extends "res://src/ui/preview_orbit.gd"
 ## Drag horizontally to inspect your knight from every angle!
 
 var _rig: EBSkinnedRig
+var _plinth: MeshInstance3D
 var _equipped := {}
 
 func _ready() -> void:
@@ -36,15 +37,15 @@ func _ready() -> void:
 	reset_view(0.22)
 
 	# Carved circular stone armory plinth
-	var plinth := MeshInstance3D.new()
+	_plinth = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.72
 	cm.bottom_radius = 0.82
 	cm.height = 0.16
-	plinth.mesh = cm
-	plinth.material_override = EBMaterialsLib.stone_floor()
-	plinth.position = Vector3(0, -0.08, 0)
-	_turntable.add_child(plinth)
+	_plinth.mesh = cm
+	_plinth.material_override = EBMaterialsLib.stone_floor()
+	_plinth.position = Vector3(0, -0.08, 0)
+	_turntable.add_child(_plinth)
 
 	_rig = EBSkinnedRig.new()
 	_turntable.add_child(_rig)

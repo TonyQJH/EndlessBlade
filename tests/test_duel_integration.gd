@@ -67,12 +67,16 @@ func _run() -> void:
 	_test_dodges()
 	_test_guard()
 	await _test_trail_and_pause()
+	_test_guard_feedback()
+	_test_early_parry()
+	_test_spell_feedback()
 	_test_rune_and_qte()
 	_test_choice()
 	_test_cutscene_and_impact()
 	_test_execution()
 	await _test_profiles()
 	await _test_stat_flow()
+	await _test_mastery_preview()
 	game.free()
 	print("Duel integration: %d checks, %d failed" % [checks, failed])
 	quit(0 if failed == 0 else 1)
@@ -93,6 +97,10 @@ func _test_asset_bindings() -> void:
 		var cue: AudioStream = game.sfx._streams[EBSfxSynth.SPELL_SFX[spell]]
 		cues[cue] = true
 	_expect(cues.size() == 8, "Each spell has a distinct audio cue")
+	cues.clear()
+	for kind in EBSfxSynth.ATTACK_SFX:
+		cues[game.sfx._streams[EBSfxSynth.ATTACK_SFX[kind]]] = true
+	_expect(cues.size() == EBTypes.AttackKind.size(), "Six attacks use different motion cues before the impact")
 	var ranks := {}
 	var normal_ranks := {}
 	var origins := {}
@@ -269,6 +277,11 @@ func _test_armory() -> void:
 				matches = matches and menu._readout.rows[key][2].text == str(predicted[key])
 			if matches:
 				matching += 1
+			if id == "rng_elements":
+				var details := menu._readout.effects.text
+				_expect("灼烧" in details and "减速" in details and "麻痹" in details, "Ring comparison describes each spell")
+			if id == "rng_shadow_band":
+				_expect("吸血 30%" in menu._readout.effects.text, "Dark ring explains the return on damage")
 			if slot == EBTypes.EquipSlot.ARMOR:
 				var model := preview._turntable.get_child(0) as EBSkinnedRig
 				# The captain's arms are shorter. Measure the pose relative to
@@ -518,6 +531,178 @@ func _test_trail_and_pause() -> void:
 	game.hud.restart_battle_pressed.emit()
 	_expect(game.player_trail._samples.is_empty() and game.enemy_trail._samples.is_empty() and not game.enemy_trail.emitting, "Restart clears both ribbons")
 
+## The dummy driver cannot prove a mix sounds good. Inspect the actual
+## stream assignments to catch dropped triggers and duplicate transients.
+func _issued_cues(start: int, keys: Array) -> bool:
+	var players := game.sfx._players
+	if game.sfx._next_player != (start + keys.size()) % players.size():
+		return false
+	for i in keys.size():
+		if players[(start + i) % players.size()].stream != game.sfx._streams[keys[i]]:
+			return false
+	return true
+
+func _test_guard_feedback() -> void:
+	var c := game.combat
+	game.sfx.muted = false
+	for kind in [EBTypes.AttackKind.SLASH, EBTypes.AttackKind.KICK, EBTypes.AttackKind.TITAN_SMASH]:
+		var move := EBEnemyCatalog.make_move(EBTypes.Dir8.RIGHT, kind, 0.5, 0.22, 0.2, 1.0, EBTypes.DodgeSide.RIGHT)
+		if kind == EBTypes.AttackKind.SLASH:
+			move.element = EBTypes.Element.FIRE
+		c.enemy.chains = [[move]]
+		c.player_resistances = []
+		c.player_shield_hp = 1 if kind == EBTypes.AttackKind.TITAN_SMASH else 6
+		game._step_combat(c.phase_timer)
+		game._step_combat(c.phase_timer)
+		game._on_shield_hold(true)
+		var cursor := game.sfx._next_player
+		game._step_combat(0.03)
+		_expect(game._active_enemy_rig.guard_target.is_finite() == move.blockable, "Only blockable strikes target the guard")
+		if kind == EBTypes.AttackKind.SLASH:
+			game._on_shield_hold(false)
+			game._step_combat(0.01)
+			_expect(not game._active_enemy_rig.guard_target.is_finite(), "A pre-impact release frees the swing")
+			game._on_shield_hold(true)
+		game._step_combat(0.10)
+		match kind:
+			EBTypes.AttackKind.SLASH:
+				_expect(c.stats.blocks == 1 and c.stats.damage_taken > 0 and game.player_rig._pose == "block_hit"
+					and "烈焰穿盾" in game.hud._hit_result.text and _issued_cues(cursor, ["shield_block", "impact", "guard_bleed"]),
+					"Elemental bleed retains guard recoil without a second full hit")
+				game._on_shield_hold(false)
+				game.player_rig.advance_pose(0.10)
+				_expect(not c.is_blocking and game.player_rig._pose == "block_hit",
+					"Releasing on impact lowers the logical guard but preserves the recoil")
+				game._on_combat_swipe(Vector2.ZERO, Vector2(180, 0))
+				_expect(game.player_rig._pose == "swing", "Recoil does not delay a new swipe")
+			EBTypes.AttackKind.KICK:
+				_expect(c.player_shield_hp == 3 and game.hud._callout_lbl.text == "防御被击穿"
+					and _issued_cues(cursor, ["impact", "hit_heavy", "grunt_pain"]), "Piercing a shield is not a break")
+			EBTypes.AttackKind.TITAN_SMASH:
+				_expect(c.player_shield_hp == 0 and not c.is_blocking and _issued_cues(cursor, ["shield_crack"])
+					and "向右闪" in game.hud._e_stun_lbl.text and "格挡" not in game.hud._e_stun_lbl.text,
+					"Only a broken shield cracks and the warning no longer recommends guard")
+		game._on_menu_toggled()
+		game.hud.restart_battle_pressed.emit()
+	game.sfx.muted = true
+
+func _test_early_parry() -> void:
+	var c := game.combat
+	var dt := 1.0 / 60
+	var hero := game.player_rig
+	var foe := game._active_enemy_rig
+	for next_phase in [EBTypes.CombatPhase.ENEMY_RECOVERY, EBTypes.CombatPhase.BREAK_WINDOW, EBTypes.CombatPhase.STAB_QTE]:
+		var move := EBEnemyCatalog.make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.52)
+		move.clash_chance = 0.0
+		move.stab_chance = 1.0 if next_phase == EBTypes.CombatPhase.STAB_QTE else 0.0
+		c.enemy.chains = [[move, move]] if next_phase == EBTypes.CombatPhase.ENEMY_RECOVERY else [[move]]
+		game._step_combat(c.phase_timer)
+		game._step_combat(c.phase_timer - 0.1)
+		foe.advance_pose(0.42)
+		game._on_combat_swipe(Vector2.ZERO, Vector2(180, 0))
+		for frame in 8:
+			game._physics_process(dt)
+			if not game._impact_frozen:
+				hero.advance_pose(dt)
+				foe.advance_pose(dt)
+				game.vfx._process(dt)
+		var effects := game.vfx._active_fx
+		_expect(c.phase == next_phase and game._impact_frozen and hero.binding_blades() and foe.binding_blades()
+			and not foe._lit and effects.size() == 1 and effects[0].origin.is_equal_approx(hero.clash_contact())
+			and game.vfx.multimesh.visible_instance_count > 0, "Early parry binds and flashes before phase %d recoil" % next_phase)
+		for frame in 14:
+			game._physics_process(dt)
+			if not game._impact_frozen:
+				hero.advance_pose(dt)
+				foe.advance_pose(dt)
+		var expected := "windup" if next_phase == EBTypes.CombatPhase.ENEMY_RECOVERY else "staggered"
+		_expect(not game._impact_frozen and foe._pose == expected, "Releasing the bind resumes " + expected)
+		game._on_menu_toggled()
+		game.hud.restart_battle_pressed.emit()
+
+func _test_spell_feedback() -> void:
+	var c := game.combat
+	var fx := game.spell_fx
+	var was_muted := game.sfx.muted
+	game.sfx.muted = false
+	var shock := EBTypes.SpellId.SHOCK
+	for resisted in [false, true]:
+		c.player_spells = [{"id": shock, "level": 1}]
+		c.magic_charge = 100.0
+		c.player_magic_stat = 2
+		c.enemy.resistances = [EBTypes.Element.SHOCK] if resisted else []
+		game._step_combat(c.phase_timer)
+		var cursor := game.sfx._next_player
+		game.hud.magic_pressed.emit()
+		fx._process(0.02)
+		_expect(fx._drawing and fx._light.visible and game.player_rig._pose == "channel",
+			"Arming a rune gathers energy in the weapon hand")
+		game.hud.rune_stroke_completed.emit(game.rune_recognizer.guide_stroke(shock))
+		var hp := c.enemy_hp
+		game._step_combat(0.01)
+		_expect(c.stats.spells_cast == 1 and hp < c.enemy_max_hp and c.move_resolved and game.player_rig._pose == "cast"
+			and game._active_enemy_rig._pose == "hit_react" and fx.spell == shock and not fx._trace.is_empty(),
+			"Release interrupts and resolves immediately, keeping the accepted trace")
+		_expect((game.hud._e_stun_lbl.visible and "麻痹" in game.hud._e_stun_lbl.text) == (not resisted)
+			and game.hud._e_dot_lbl.visible == (not resisted), "Paralysis and damage indicators reflect the actual resistance")
+		_expect(_issued_cues(cursor, ["rune_gather", "spell_shock"]), "One gather and one school sound precede contact")
+		cursor = game.sfx._next_player
+		fx._process(0.16)
+		fx._process(0.10)
+		_expect(c.enemy_hp == hp and _issued_cues(cursor, [] if resisted else ["spell_impact"]),
+			"Visual contact never deals damage or doubles the impact accent")
+		cursor = game.sfx._next_player
+		game._step_combat(EBCombatEngine.DOT_INTERVAL)
+		_expect((c.enemy_hp < hp) == (not resisted) and fx._pulses.has(EBTypes.Element.SHOCK) == (not resisted)
+			and _issued_cues(cursor, []), "Only real damage ticks add a quiet status pulse")
+		game._on_menu_toggled()
+		_expect(not fx.can_process(), "Pausing also holds the spell's shader clock")
+		game.hud.restart_battle_pressed.emit()
+		_expect(not fx.is_processing() and not fx._light.visible and fx._pulses.is_empty(), "Restart drops ticks and charge")
+
+	for id in [EBTypes.SpellId.ICE, EBTypes.SpellId.FIRE, EBTypes.SpellId.DARK]:
+		c.player_spells = [{"id": id, "level": 1}]
+		c.magic_charge = 100.0
+		c.player_magic_stat = 2
+		c.player_hp = c.player_max_hp - 100
+		c.enemy.resistances = []
+		c.enemy.element = EBTypes.Element.NONE
+		game._step_combat(c.phase_timer)
+		game.hud.magic_pressed.emit()
+		game.hud.rune_stroke_completed.emit(game.rune_recognizer.guide_stroke(id))
+		game._step_combat(0.01)
+		match id:
+			EBTypes.SpellId.ICE:
+				game._step_combat(c.phase_timer)
+				var foe := game._active_enemy_rig
+				_expect(game.hud._e_chill_lbl.visible and "2 招" in game.hud._e_chill_lbl.text
+					and is_equal_approx(foe._pose_duration, c.current_chain[0].windup / 0.70),
+					"Chilled windup reaches the live rig and HUD")
+				game._step_combat(c.phase_timer)
+				_expect(is_equal_approx(foe._impact_time(), c.current_move.active * EBCombatEngine.IMPACT_FRACTION),
+					"Slower weapon and combat judgement still meet on the impact frame")
+			EBTypes.SpellId.FIRE:
+				game._step_combat(0.5)
+				_expect(fx._pulses.has(EBTypes.Element.FIRE) and "灼烧" in game.hud._e_dot_lbl.text
+					and "×2" in game.hud._e_dot_lbl.text, "Each real burn tick drives the flames and remaining count")
+			EBTypes.SpellId.DARK:
+				_expect(fx._draining and "吸血 +6" in game.hud._callout_lbl.text and c.player_hp == c.player_max_hp - 94,
+					"Drain feedback reports only actual HP received")
+		game._on_menu_toggled()
+		game.hud.restart_battle_pressed.emit()
+		_expect(c.active_dots.is_empty() and c.chilled_moves_left() == 0 and not fx._draining
+			and not game.hud._e_chill_lbl.visible and not game.hud._e_dot_lbl.visible, "No status left over after restart")
+
+	game.hud.magic_pressed.emit()
+	fx._process(0.05)
+	c._apply_damage_to_player(1, EBTypes.Element.NONE, "slash")
+	game._step_combat(0.01)
+	_expect(not fx.is_processing() and game.player_rig._pose == "hit_react" and not game.hud._rune_pad.visible
+		and c.stats.spells_cast == 0 and c.magic_charge == 100, "A hit extinguishes an unfinished cast without spending it")
+	game._on_menu_toggled()
+	game.hud.restart_battle_pressed.emit()
+	game.sfx.muted = was_muted
+
 func _test_rune_and_qte() -> void:
 	game.combat.magic_charge = 100.0
 	game.combat.player_spells = [{"id": EBTypes.SpellId.HEAL, "level": 1}]
@@ -530,7 +715,8 @@ func _test_rune_and_qte() -> void:
 	_touch(1, Vector2(400, 400), false)
 	_expect(game.combat.magic_drawing and game.hud._rune_stroke.is_empty() and game.input_router.mode == EBInputRouter.Mode.RUNE_DRAW, "Resume discards an unfinished rune and restores drawing mode")
 	_tap(game.hud._btn_dodge_l)
-	_expect(not game.combat.magic_drawing and not game.hud._rune_pad.visible and game.input_router.mode == EBInputRouter.Mode.COMBAT, "Engine cancellation also closes the rune overlay")
+	_expect(not game.combat.magic_drawing and not game.hud._rune_pad.visible and game.input_router.mode == EBInputRouter.Mode.COMBAT
+		and not game.spell_fx.is_processing() and game.player_rig._pose == "dodge_l", "Canceling a rune stops the charge and preserves the dodge")
 	game.hud.magic_pressed.emit()
 	var shield := game.hud.get_shield_rect().get_center()
 	_touch(8, shield, true)
@@ -545,6 +731,7 @@ func _test_rune_and_qte() -> void:
 	var slash := EBEnemyCatalog.make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH,
 			0.5, 0.22, 0.2, 1.0, EBTypes.DodgeSide.EITHER, {"clash_chance": 1.0})
 	game.combat.enemy["chains"] = [[slash]]
+	game.sfx.muted = false
 	for win in [true, false]:
 		# The second neutral interval is shorter than the duel introduction.
 		# Move to the real pre-impact instant, not 1.3 s past an arbitrary phase.
@@ -552,9 +739,12 @@ func _test_rune_and_qte() -> void:
 		game._step_combat(game.combat.phase_timer)
 		_expect(game.combat.phase == EBTypes.CombatPhase.ENEMY_WINDUP, "Reaching the neutral boundary starts a fresh windup")
 		game._step_combat(game.combat.phase_timer - 0.10)
+		var cursor := game.sfx._next_player
 		game._on_combat_swipe(Vector2.ZERO, Vector2(200, 0))
 		game._step_combat(0.01)
 		_expect(game.hud._btn_clash.visible and game.player_rig._pose == "clash", "Parry enters clash")
+		_expect(_issued_cues(cursor, ["clash"]) and game.sfx._players[cursor].pitch_scale < 0.90,
+			"Entering a bind fires one lowered ring, not two copies")
 		game.combat.super_charge = 100
 		game.hud.super_pressed.emit()
 		game.hud.magic_pressed.emit()
@@ -565,12 +755,17 @@ func _test_rune_and_qte() -> void:
 		game._on_combat_tap(Vector2.ZERO)
 		_expect(game.combat.clash_taps == 0, "Paused QTE taps cannot advance combat")
 		game.hud.combat_resume_pressed.emit()
+		cursor = game.sfx._next_player
+		var bursts := game.vfx._active_fx.size()
 		if win:
 			for _i in range(EBCombatEngine.CLASH_TAPS_NEEDED):
 				game.hud.clash_tapped.emit()
 		game._step_combat(0.01 if win else 2.7)
 		_expect(game.cam_director.mode == EBCameraDirector.CamMode.DUEL and game.player_rig._pose != "clash" and game._active_enemy_rig._pose != "clash", "Clash win and loss both restore poses and camera")
 		if win:
+			_expect(_issued_cues(cursor, ["clash_tap"]) and game.vfx._active_fx.size() == bursts + 1
+				and game.combat.clash_taps == EBCombatEngine.CLASH_TAPS_NEEDED,
+				"Count all simultaneous taps but issue only one accent and flash")
 			game.cam_director._process(1.0)
 			game._project_stab()
 			var target := game.hud._btn_stab.get_global_rect()
@@ -578,14 +773,21 @@ func _test_rune_and_qte() -> void:
 			game._on_combat_tap(Vector2.ZERO)
 			game._on_combat_tap(target.position + Vector2(3, 3))
 			_expect(game.combat.enemy_hp == hp and game.combat.stab_targets_left == 2, "Outside a circular weak spot, including its bounding-box corners, taps do nothing")
+			cursor = game.sfx._next_player
+			var spot := game._active_enemy_rig.stab_target(2)
 			_tap(game.hud._btn_stab)
 			_expect(game.combat.stab_targets_left == 1 and game.combat.enemy_hp < hp
 				and target.get_center().distance_to(game.hud._btn_stab.get_global_rect().get_center()) > 10.0,
 				"A real touch hits the moving target once and switches shoulders")
+			game._step_combat(0.01)
+			_expect(game.vfx._active_fx.back().origin.is_equal_approx(spot), "The burst follows the tapped shoulder, not the next target")
+			_expect(_issued_cues(cursor, ["stab", "hit_heavy"]) and is_equal_approx(game.cam_director._shake_trauma, 0.58),
+				"One weak point produces one thrust, one heavy hit and one camera kick")
 			game._step_combat(1.9)
 			_expect(game._active_enemy_rig._pose == "staggered", "Stab timeout enters break")
 			game._step_combat(2.5)
 			_expect(game._active_enemy_rig._pose == "idle", "Break end releases stagger")
+	game.sfx.muted = true
 
 func _test_choice() -> void:
 	game.combat.enemy["has_three_phases"] = true
@@ -615,10 +817,18 @@ func _test_cutscene_and_impact() -> void:
 	game.combat._enter_break(EBTypes.BreakKind.PARRY)
 	game._on_combat_swipe(Vector2.ZERO, Vector2(200, 0))
 	game._step_combat(0.01)
-	for i in 7:
+	for i in 5:
 		game._physics_process(1.0 / 60.0)
+	Input.action_press("shield_block")
+	game._physics_process(1.0 / 60.0)
+	_expect(game.combat.is_blocking, "Keyboard raises the guard during impact lead-in")
+	var held := game.combat.battle_time
+	Input.action_release("shield_block")
+	game._physics_process(1.0 / 60.0)
+	_expect(not game.combat.is_blocking and game.combat.battle_time == held, "Hit stop accepts key-up without advancing combat")
 	_expect(game._impact_frozen and not game.player_rig.can_process() and not game.enemy_trail.can_process()
-		and not game.cam_director.can_process() and not game.vfx.can_process(), "Impact holds both models, camera, effects and ribbons")
+		and not game.cam_director.can_process() and not game.vfx.can_process() and not game.spell_fx.can_process(),
+		"Impact holds both models, camera, effects and ribbons")
 	game._on_menu_toggled()
 	game.hud.restart_battle_pressed.emit()
 	_expect(not game._impact_frozen and game.player_rig.can_process() and game.vfx._active_fx.is_empty(), "Restart during hit stop releases the renderers and clears stale bursts")
@@ -626,10 +836,15 @@ func _test_cutscene_and_impact() -> void:
 	game.combat.player_spells = [{"id": EBTypes.SpellId.ICE, "level": 1}]
 	game.combat.cast_spell(EBTypes.SpellId.ICE)
 	game._step_combat(0.01)
-	_expect(game._in_execution and game._active_enemy_rig._pose == "death" and game.vfx._active_fx.any(
-		func(fx: Dictionary): return fx.spell_id == EBTypes.SpellId.ICE), "A lethal spell retains its own effect before the final pose")
+	_expect(game._in_execution and game._active_enemy_rig._pose == "death" and game.spell_fx.spell == EBTypes.SpellId.ICE,
+		"A lethal spell retains its own effect before the final pose")
+	game.spell_fx._process(0.24)
+	_expect(game.spell_fx._ice.multimesh.visible_instance_count > 0 and game.player_rig._pose == "exec_stab",
+		"The killing spell renders during execution without replacing the finisher")
 	game._on_menu_toggled()
 	game.hud.restart_battle_pressed.emit()
+	_expect(not game.spell_fx.is_processing() and not game.spell_fx._light.visible
+		and game.spell_fx._ice.multimesh.visible_instance_count == 0, "Restart removes all spell layers immediately")
 
 func _start_execution() -> void:
 	game.combat.enemy_hp = 1
@@ -779,3 +994,30 @@ func _test_stat_flow() -> void:
 		and menu._owned_master.disabled and ("获得 %d 属性点" % gain) in menu._quote.text and saves.slots[2] == prog.to_dict(),
 		"Confirming paid mastery preserves the selected item and reports the whole point grant")
 	menu.closed.emit()
+
+func _test_mastery_preview() -> void:
+	var hud := game.hud
+	var menu := hud.armory_menu
+	var p := EBProgression.new()
+	game.progression = p
+	var rewards := {"base_gold": 0, "base_xp": 980, "bonus_xp_total": 0, "shield_bonus_xp": 0,
+		"speed_bonus_xp": 0, "magic_bonus_xp": 0, "combo_bonus_xp": 0}
+	for owned in [false, true]:
+		if owned:
+			p.buy_item("hlm_iron_pot")
+		var receipt := p.apply_battle_rewards(rewards)
+		var baseline := p.to_dict()
+		var writes := saves.writes.size()
+		hud.show_victory_summary(rewards, receipt, p)
+		await process_frame
+		_expect(hud._victory_alternative.visible and "铁桶战盔" in hud._victory_alternative.text
+			and ("背包已有" if owned else "240 G") in hud._victory_alternative.text, "Quote the alternative and its source")
+		_tap(hud._victory_alternative)
+		await process_frame
+		var focused := menu._selected_owned_id if owned else menu._selected_store_id
+		_expect(focused == "hlm_iron_pot" and menu._active_tab == ("character" if owned else "store")
+			and menu._char_preview._equipped[EBTypes.EquipSlot.HELM] == focused and p.to_dict() == baseline
+			and saves.writes.size() == writes, "Try the unmastered helmet without spending, equipping or saving")
+		menu.closed.emit()
+		hud.mastery_preview_requested.emit()
+		_expect(not menu.visible, "A closed receipt cannot reopen the offer")

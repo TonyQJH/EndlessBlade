@@ -191,6 +191,23 @@ func get_bonus_tier(bonus_type: int) -> int:
 static func loot_percent(bonus_type: int, tier: int) -> int:
 	return clampi(tier * int(BONUS_RATES.get(bonus_type, 0)), 0, 75)
 
+## Find an XP-bearing alternative only for a capped slot. Inventory comes
+## before spending gold. A sold and mastered item is not a fresh XP source.
+func mastery_alternative() -> String:
+	if is_negative_bloodline():
+		return ""
+	var best := ""
+	var price := 0
+	for item in EBItemCatalog.all_items().values():
+		if not is_mastered(equipped.get(item.slot, "")) or is_mastered(item.id):
+			continue
+		if owned_items.has(item.id):
+			return item.id
+		if item.cost <= gold and (best.is_empty() or item.cost < price) and is_item_purchasable(item.id):
+			best = item.id
+			price = item.cost
+	return best
+
 ## One roll per opened chest / defeated encounter, independent of frame rate,
 ## attack RNG and visual effects. Reloading the same encounter cannot reroll it.
 func apply_loot(base_gold: int, source_id: String, guaranteed := "") -> Dictionary:
@@ -198,6 +215,7 @@ func apply_loot(base_gold: int, source_id: String, guaranteed := "") -> Dictiona
 	var earned := roundi(base_gold * (1.0 + int(bonuses.get(EBTypes.BonusType.GOLD, 0)) * 0.25))
 	var bag := 0
 	var vials := 0
+	var pool_empty := false
 	var drop := guaranteed if not EBItemCatalog.get_item(guaranteed).is_empty() else ""
 	if not source_id.is_empty():
 		var rolls := RandomNumberGenerator.new()
@@ -207,14 +225,16 @@ func apply_loot(base_gold: int, source_id: String, guaranteed := "") -> Dictiona
 			bag = roundi(base_gold * 0.5)
 		if rolls.randi_range(0, 99) < loot_percent(b.LIFE_DROP, int(bonuses.get(b.LIFE_DROP, 0))):
 			vials = 1
-		if drop.is_empty() and rolls.randi_range(0, 99) < loot_percent(b.ITEM_DROP, int(bonuses.get(b.ITEM_DROP, 0))):
+		var item_chance := loot_percent(b.ITEM_DROP, int(bonuses.get(b.ITEM_DROP, 0)))
+		if drop.is_empty() and item_chance > 0:
 			var pool: Array[String] = []
 			for item in EBItemCatalog.all_items().values():
 				# Never mint gated, unique or unaffordable endgame items from
 				# an early chest. A fixed encounter drop always takes priority.
 				if item.unlock == "store" and item.cost <= maxi(500, 4 * base_gold) and not owned_items.has(item.id):
 					pool.append(item.id)
-			if not pool.is_empty():
+			pool_empty = pool.is_empty()
+			if not pool_empty and rolls.randi_range(0, 99) < item_chance:
 				drop = pool[rolls.randi_range(0, pool.size() - 1)]
 	gold += earned + bag
 	potions += vials
@@ -224,7 +244,8 @@ func apply_loot(base_gold: int, source_id: String, guaranteed := "") -> Dictiona
 			owned_items.append(drop)
 		else:
 			drop = ""
-	return {"gold_gained": earned + bag, "bonus_bag": bag, "potions_gained": vials, "dropped_item": drop}
+	return {"gold_gained": earned + bag, "bonus_bag": bag, "potions_gained": vials,
+		"dropped_item": drop, "item_pool_empty": pool_empty}
 
 ## Post-battle reward settlement:
 ## - XP+ multiplies fixed base monster XP

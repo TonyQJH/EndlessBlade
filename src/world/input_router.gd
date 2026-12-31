@@ -48,13 +48,13 @@ func set_mode(new_mode: int) -> void:
 	# Retain that new contact so its release can still lower the shield.
 	var guard := _shield_finger if mode == Mode.RUNE_DRAW and new_mode == Mode.COMBAT else -1
 	mode = new_mode
-	_reset_pointers()
+	cancel_contacts()
 	_shield_finger = guard
 
 func set_shield_rect(r: Rect2) -> void:
 	_shield_rect = r
 
-func _reset_pointers() -> void:
+func cancel_contacts() -> void:
 	_joy_finger = -1
 	_look_finger = -1
 	_mouse_look_down = false
@@ -163,6 +163,11 @@ func end_shield_hold(finger_index: int) -> void:
 	if finger_index != -1 and _shield_finger == finger_index:
 		_shield_finger = -1
 		shield_hold_changed.emit(false)
+
+func cancel_shield_gesture() -> void:
+	# Another action already lowered the shield. A captured drag from that
+	# older contact must not turn into a new attack or release the next guard.
+	_shield_finger = -1
 
 func _start_swipe(finger: int, pos: Vector2) -> void:
 	_swipe_finger = finger

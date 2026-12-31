@@ -89,6 +89,7 @@ enum BreakKind {
 	SUPER = 4,
 	CLASH = 5,
 	STAB = 6,
+	SHOCK = 7,
 }
 
 enum ComboKind {
