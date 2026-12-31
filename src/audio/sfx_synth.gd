@@ -1,9 +1,9 @@
 class_name EBSfxSynth
 extends Node
 
-## Hybrid CC0 Real Medieval Audio + Procedural Fallback SFX & Dynamic Music Engine.
-## Uses CC0 studio-grade sword clash/parry/armor/whoosh MP3s and looping dark castle & battle BGM,
-## with procedural 16-bit PCM fallback for spells, coins, shield cracks, and footsteps.
+## Complete CC0 Real Medieval Audio + Orchestral Boss BGM + Procedural Complement Engine.
+## Uses VibeAssets CC0 studio-grade sword clash/parry/armor/whoosh/roar/fireball/thunder/grunts
+## and 3 dynamic looping BGM tracks (Dark Castle Explore, Regular Battle, Epic Boss Orchestral)!
 
 const SAMPLE_RATE := 22050
 var _streams: Dictionary = {}
@@ -18,19 +18,28 @@ const CC0_SFX_PATHS := {
 	"clash": "res://assets/audio/cc0/parry_ring.mp3",
 	"hit_heavy": "res://assets/audio/cc0/armor_hit.mp3",
 	"hit_light": "res://assets/audio/cc0/flesh_hit.mp3",
+	"armor_hit": "res://assets/audio/cc0/armor_hit.mp3",
 	"slash": "res://assets/audio/cc0/sword_whoosh.mp3",
 	"heavy_slash": "res://assets/audio/cc0/heavy_whoosh.mp3",
 	"stab": "res://assets/audio/cc0/stab_swish.mp3",
 	"victory": "res://assets/audio/cc0/sfx_victory.mp3",
+	"demon_roar": "res://assets/audio/cc0/demon_roar.mp3",
+	"demon_howl": "res://assets/audio/cc0/demon_howl.mp3",
+	"spell_fire": "res://assets/audio/cc0/spell_fire.mp3",
+	"spell_shock": "res://assets/audio/cc0/spell_shock.mp3",
+	"grunt_attack": "res://assets/audio/cc0/grunt_attack.mp3",
+	"grunt_pain": "res://assets/audio/cc0/grunt_pain.mp3",
+	"shield_block": "res://assets/audio/cc0/punch_thud.wav",
 }
 
 const CC0_BGM_PATHS := {
 	"explore": "res://assets/audio/cc0/bgm_menu.mp3",
 	"battle": "res://assets/audio/cc0/bgm_battle.mp3",
+	"boss": "res://assets/audio/cc0/bgm_boss_epic.mp3",
 }
 
 func _ready() -> void:
-	for i in range(10):
+	for i in range(12):
 		var p := AudioStreamPlayer.new()
 		p.bus = "Master"
 		add_child(p)
@@ -48,20 +57,13 @@ func _load_cc0_and_synth() -> void:
 			var st := load(p) as AudioStream
 			if st != null:
 				_streams[key] = st
-	# Procedural complement / fallbacks
-	if not _streams.has("slash"):
-		_streams["slash"] = _make_noise_whoosh(0.16, 1800.0, 420.0)
-	if not _streams.has("parry"):
-		_streams["parry"] = _make_metallic_ring(0.55, 1380.0, 2110.0)
-	if not _streams.has("clash"):
-		_streams["clash"] = _make_metallic_ring(0.45, 920.0, 1620.0)
-	if not _streams.has("hit_heavy"):
-		_streams["hit_heavy"] = _make_impact(0.24, 150.0, 55.0)
-	if not _streams.has("hit_light"):
-		_streams["hit_light"] = _make_impact(0.14, 320.0, 120.0)
-	if not _streams.has("victory"):
-		_streams["victory"] = _make_chord(0.75, [440.0, 554.37, 659.25, 880.0])
-	_streams["shield_block"] = _make_impact(0.20, 240.0, 95.0)
+	if not _streams.has("slash"): _streams["slash"] = _make_noise_whoosh(0.16, 1800.0, 420.0)
+	if not _streams.has("parry"): _streams["parry"] = _make_metallic_ring(0.55, 1380.0, 2110.0)
+	if not _streams.has("clash"): _streams["clash"] = _make_metallic_ring(0.45, 920.0, 1620.0)
+	if not _streams.has("hit_heavy"): _streams["hit_heavy"] = _make_impact(0.24, 150.0, 55.0)
+	if not _streams.has("hit_light"): _streams["hit_light"] = _make_impact(0.14, 320.0, 120.0)
+	if not _streams.has("shield_block"): _streams["shield_block"] = _make_impact(0.20, 240.0, 95.0)
+	if not _streams.has("victory"): _streams["victory"] = _make_chord(0.75, [440.0, 554.37, 659.25, 880.0])
 	_streams["shield_crack"] = _make_noise_whoosh(0.32, 3200.0, 220.0)
 	_streams["dodge"] = _make_noise_whoosh(0.13, 950.0, 320.0)
 	_streams["spell"] = _make_chord(0.58, [523.25, 659.25, 783.99, 1046.5])
@@ -90,6 +92,14 @@ func stop_bgm() -> void:
 	_bgm_mode = ""
 	if _bgm_player:
 		_bgm_player.stop()
+
+func play_spell(spell_id: int) -> void:
+	if spell_id == EBTypes.SpellId.FIRE and _streams.has("spell_fire"):
+		play("spell_fire", -4.0)
+	elif spell_id == EBTypes.SpellId.SHOCK and _streams.has("spell_shock"):
+		play("spell_shock", -4.0)
+	else:
+		play("spell", -3.0)
 
 func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06) -> void:
 	if muted or not _streams.has(sfx_name):

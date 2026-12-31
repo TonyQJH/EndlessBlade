@@ -259,7 +259,7 @@ func _begin_duel(enc: EBInteractable) -> void:
 	input_router.set_shield_rect(hud.get_shield_rect())
 	hud.update_combat_status(combat, progression)
 	hud.show_callout("%s  Lv.%d" % [enemy_def["name_zh"], enemy_def["level"]], Color(1.0, 0.86, 0.45), 1.4)
-	sfx.play_bgm("battle")
+	sfx.play_bgm("boss" if bool(enemy_def.get("is_boss", false)) else "battle")
 
 func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 	if _in_execution or combat.phase == EBTypes.CombatPhase.PHASE_TRANSITION:
@@ -433,8 +433,8 @@ func _process_combat_events() -> void:
 				input_router.set_mode(EBInputRouter.Mode.COMBAT)
 				hud.show_callout("施法被打断！", Color(1.0, 0.38, 0.32), 1.0)
 			"spell_cast":
-				sfx.play("spell")
 				var sp_id: int = int(ev["spell"])
+				sfx.play_spell(sp_id)
 				var target_pos: Vector3 = player.global_position + Vector3(0, 1.2, 0) if (sp_id == EBTypes.SpellId.HEAL or sp_id == EBTypes.SpellId.SHIELD) else (e_pos + Vector3(0, 1.4, 0))
 				vfx.spawn_spell_burst(target_pos, sp_id)
 				hud.show_callout("✦ %s魔法" % EBTypes.spell_name_zh(sp_id), Color(0.62, 0.92, 1.0), 1.1)
@@ -443,7 +443,10 @@ func _process_combat_events() -> void:
 				var stage_n: int = int(ev.get("stage", 2))
 				var style: String = str(ev.get("style", "retreat"))
 				var dur: float = float(ev.get("duration", 1.5))
-				sfx.play("phase_horn", -4.0)
+				if style == "roar" or style == "fury_roar":
+					sfx.play("demon_roar", -2.0)
+				else:
+					sfx.play("phase_horn", -4.0)
 				cam_director.enter_mid_battle_cutscene(e_pos, e_h)
 				cam_director.add_shake(0.55)
 				if _active_enemy_rig != null:

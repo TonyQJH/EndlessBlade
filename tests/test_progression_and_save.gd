@@ -72,4 +72,31 @@ static func run(t: RefCounted) -> void:
 	t.expect(loaded.ng_plus_level == 1 and bool(loaded.deathless_killed["kuero"]) and String(loaded.castle_state["current_room"]) == "elevator_room", "Save round-trip matches 100%")
 	sm.delete_slot(1)
 
-	print("PASS: TestProgressionAndSave (exact stats, 1/5 XP split, mastery x2 sell, ^ instant master, restat, neg BL -10, NG+ x2 XP, JSON save)")
+	# 8. Exact 1:1 IB1 Full 146-Item Catalog & 28-Enemy + 7-Boss Roster & CC0 Asset Integrity
+	var w_cnt := EBItemCatalog.items_by_slot(EBTypes.EquipSlot.WEAPON).size()
+	var s_cnt := EBItemCatalog.items_by_slot(EBTypes.EquipSlot.SHIELD).size()
+	var h_cnt := EBItemCatalog.items_by_slot(EBTypes.EquipSlot.HELM).size()
+	var a_cnt := EBItemCatalog.items_by_slot(EBTypes.EquipSlot.ARMOR).size()
+	var r_cnt := EBItemCatalog.items_by_slot(EBTypes.EquipSlot.RING).size()
+	t.expect(w_cnt == 54, "Exactly 54 IB1 weapons (got %d)" % w_cnt)
+	t.expect(s_cnt == 29, "Exactly 29 IB1 shields (got %d)" % s_cnt)
+	t.expect(h_cnt == 31, "Exactly 31 IB1 helmets (got %d)" % h_cnt)
+	t.expect(a_cnt == 9, "Exactly 9 IB1 armors (got %d)" % a_cnt)
+	t.expect(r_cnt == 23, "Exactly 23 IB1 rings (got %d)" % r_cnt)
+	t.expect(EBItemCatalog.all_items().size() == 146, "Total 146 exact IB1 items")
+	t.expect(EBEnemyCatalog.all_standard_enemy_ids().size() == 28, "Exactly 28 standard IB1 enemies")
+	t.expect(EBEnemyCatalog.all_boss_ids().size() == 7, "All 7 IB1 boss profiles (6 bosses + Archarin)")
+	var missing_assets := 0
+	for k in EBAssetRegistry.CHARACTERS.keys():
+		if not ResourceLoader.exists(String(EBAssetRegistry.CHARACTERS[k]["path"])): missing_assets += 1
+	for k in EBAssetRegistry.WEAPONS.keys():
+		if not ResourceLoader.exists(String(EBAssetRegistry.WEAPONS[k]["path"])): missing_assets += 1
+	for k in EBAssetRegistry.SHIELDS.keys():
+		if not ResourceLoader.exists(String(EBAssetRegistry.SHIELDS[k]["path"])): missing_assets += 1
+	for k in EBAssetRegistry.HELMETS.keys():
+		if not ResourceLoader.exists(String(EBAssetRegistry.HELMETS[k]["path"])): missing_assets += 1
+	for k in EBAssetRegistry.PROPS.keys():
+		if not ResourceLoader.exists(String(EBAssetRegistry.PROPS[k])): missing_assets += 1
+	t.expect(missing_assets == 0, "All CC0 character/weapon/shield/helmet/prop GLBs exist on disk (missing=%d)" % missing_assets)
+
+	print("PASS: TestProgressionAndSave (146 items, 28 enemies + 7 bosses, all CC0 GLBs verified, exact stats/XP/mastery/BL/NG+/JSON save)")

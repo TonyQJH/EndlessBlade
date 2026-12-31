@@ -73,7 +73,13 @@ static func castle_pillar() -> StandardMaterial3D:
 	return _build_pbr("castle_pillar", "castle_brick_broken_06", Color(0.46, 0.49, 0.57), 0.08, 0.88, 1.45, 0.32)
 
 static func dungeon_wall() -> StandardMaterial3D:
-	return _build_pbr("dungeon_wall", "castle_brick_broken_06", Color(0.36, 0.40, 0.45), 0.08, 0.95, 1.5, 0.28)
+	return _build_pbr("dungeon_wall", "rock_wall_04", Color(0.50, 0.54, 0.60), 0.06, 0.94, 1.5, 0.24)
+
+static func dark_wood() -> StandardMaterial3D:
+	return _build_pbr("dark_wood", "dark_wood", Color(0.62, 0.50, 0.40), 0.05, 0.88, 1.2, 0.30)
+
+static func build_night_citadel_environment() -> Environment:
+	return build_dark_citadel_environment()
 
 static func stone_floor() -> StandardMaterial3D:
 	return _build_pbr("stone_floor", "cobblestone_floor_001", Color(0.55, 0.57, 0.64), 0.06, 0.86, 1.3, 0.26)

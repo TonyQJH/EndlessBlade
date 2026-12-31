@@ -100,9 +100,11 @@ func _build_zone_courtyard_and_balcony1(prog: EBProgression) -> void:
 	_solid_box(Vector3(0, 6.2, -34.0), Vector3(7.4, 1.8, 1.6), pil_m)
 	_add_portcullis("gate_courtyard", Vector3(0, 0, -34.0), 6.8, 5.2, prog)
 
-	# Centerpiece heroic statue plinth
-	_solid_box(Vector3(0, 0.7, -23.5), Vector3(2.8, 1.4, 2.8), pil_m)
-	_solid_box(Vector3(0, 2.4, -23.5), Vector3(1.1, 2.2, 0.9), EBMaterialsLib.forged_iron())
+	# Centerpiece heroic petrified knight statue on carved stone plinth (real CC0 GLB!)
+	_solid_box(Vector3(0, 0.6, -23.5), Vector3(2.8, 1.2, 2.8), pil_m)
+	_spawn_prop("statue", Vector3(0, 1.2, -23.5), 1.55, 0.0)
+	_spawn_prop("weapon_rack", Vector3(-8.8, 0.0, -18.5), 1.15, PI * 0.5)
+	_spawn_prop("banner", Vector3(-9.7, 3.6, -24.0), 2.4, PI * 0.5)
 	for px in [-6.8, 6.8]:
 		for pz in [-18.5, -29.5]:
 			_solid_box(Vector3(px, 3.2, pz), Vector3(1.2, 6.4, 1.2), pil_m)
@@ -140,7 +142,7 @@ func _build_zone_dungeon_cells(prog: EBProgression) -> void:
 
 	_add_gold_bag("gold_dungeon_1", Vector3(-21.2, y, -14.0), 210, prog)
 	_add_enemy("enc_dungeon_1", "iron_golem", Vector3(-18.0, y, -18.5), 0.0, "", prog)
-	_add_enemy("enc_dungeon_2", "assassin", Vector3(-18.0, y, -28.0), 0.0, "", prog)
+	_add_enemy("enc_dungeon_2", "skeleton_knight", Vector3(-18.0, y, -28.0), 0.0, "", prog)
 	_add_chest("chest_dungeon_cell", Vector3(-21.4, y, -31.0), 680, prog)
 	_add_portal("portal_dungeon_up", "🚪 地牢石梯（直通升降梯大厅）", Vector3(-18.0, y + 0.2, -33.2), Vector3(-6.2, 4.6, -71.0), "elevator_room")
 
@@ -228,8 +230,9 @@ func _build_zone_elevator_and_altar(prog: EBProgression) -> void:
 	_solid_box(Vector3(-21.0, ay + 3.2, -65.6), Vector3(16.8, 6.4, 1.0), EBMaterialsLib.dungeon_wall())
 	_solid_box(Vector3(-21.0, ay + 3.2, -82.4), Vector3(16.8, 6.4, 1.0), EBMaterialsLib.dungeon_wall())
 
-	# Iconic White Obelisk Sword Pedestal in the center!
-	_solid_box(Vector3(-21.0, ay + 1.1, -74.0), Vector3(1.2, 2.2, 1.2), EBMaterialsLib.altar_marble())
+	# Iconic White Obelisk + Real CC0 Cursed Altar Pedestal in center!
+	_spawn_prop("altar", Vector3(-21.0, ay, -74.0), 1.45, 0.0)
+	_solid_box(Vector3(-21.0, ay + 1.8, -74.0), Vector3(0.65, 2.0, 0.65), EBMaterialsLib.altar_marble())
 	_add_torch(Vector3(-26.5, ay + 2.8, -74.0))
 	_add_torch(Vector3(-15.5, ay + 2.8, -74.0))
 	_add_altar_interactable(Vector3(-21.0, ay + 0.2, -74.0))
@@ -265,12 +268,10 @@ func _build_zone_throne_room(prog: EBProgression) -> void:
 	_solid_box(Vector3(0, y + 0.3, -114.5), Vector3(10.0, 0.6, 8.0), marb)
 	# Smooth step slope up to throne dais
 	_solid_box(Vector3(0, y + 0.12, -109.6), Vector3(6.4, 0.35, 2.2), gold_m, Vector3(0.24, 0, 0))
-	# Obsidian & Gold God King Throne (exposed golden relief + crown pillars + twin golden braziers!)
-	_solid_box(Vector3(0, y + 2.4, -117.6), Vector3(3.6, 4.6, 1.2), EBMaterialsLib.forged_iron())
-	_solid_box(Vector3(0, y + 2.6, -116.85), Vector3(2.8, 3.8, 0.35), gold_m)
-	_solid_box(Vector3(0, y + 1.2, -116.1), Vector3(2.4, 0.9, 1.6), gold_m) # throne seat
-	_solid_box(Vector3(-1.45, y + 1.8, -116.2), Vector3(0.45, 1.4, 1.8), gold_m) # left armrest
-	_solid_box(Vector3(1.45, y + 1.8, -116.2), Vector3(0.45, 1.4, 1.8), gold_m) # right armrest
+	# Sculpted Imperial Golden Throne on Dais (real CC0 GLB + royal lion banners!)
+	_spawn_prop("throne", Vector3(0, y + 0.6, -116.5), 2.15, 0.0, Color(1.0, 0.84, 0.42))
+	_spawn_prop("banner", Vector3(-4.2, y + 3.6, -119.5), 2.6, 0.0)
+	_spawn_prop("banner", Vector3(4.2, y + 3.6, -119.5), 2.6, 0.0)
 	_add_torch(Vector3(-3.8, y + 2.4, -115.5))
 	_add_torch(Vector3(3.8, y + 2.4, -115.5))
 
@@ -383,73 +384,78 @@ func _build_ancient_tree(pos: Vector3) -> void:
 		root.add_child(br)
 	add_child(root)
 
+static var _prop_cache: Dictionary = {}
+
+func _spawn_prop(key: String, pos: Vector3, sc: float = 1.0, yaw: float = 0.0, tint: Color = Color.WHITE) -> Node3D:
+	var path: String = EBAssetRegistry.PROPS.get(key, "")
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return Node3D.new()
+	var ps: PackedScene = _prop_cache.get(path, null)
+	if ps == null:
+		ps = load(path) as PackedScene
+		_prop_cache[path] = ps
+	if ps == null:
+		return Node3D.new()
+	var inst := ps.instantiate() as Node3D
+	inst.position = pos
+	inst.rotation.y = yaw
+	inst.scale = Vector3.ONE * sc
+	if tint != Color.WHITE:
+		_tint_prop(inst, tint)
+	add_child(inst)
+	return inst
+
+func _tint_prop(n: Node, tint: Color) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh:
+			for i in range(mi.mesh.get_surface_count()):
+				var sm := mi.get_active_material(i)
+				if sm is StandardMaterial3D:
+					var m := sm.duplicate() as StandardMaterial3D
+					m.albedo_color = tint
+					m.metallic = maxf(m.metallic, 0.55)
+					mi.set_surface_override_material(i, m)
+	for c in n.get_children():
+		_tint_prop(c, tint)
+
 func _build_well(pos: Vector3) -> void:
-	var rim := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.85
-	tm.outer_radius = 1.25
-	rim.mesh = tm
-	rim.material_override = EBMaterialsLib.castle_pillar()
-	rim.position = pos + Vector3(0, 0.42, 0)
-	add_child(rim)
-	var pit := MeshInstance3D.new()
-	var pm := CylinderMesh.new()
-	pm.top_radius = 0.9
-	pm.bottom_radius = 0.9
-	pm.height = 0.12
-	pit.mesh = pm
-	pit.material_override = EBMaterialsLib.emissive_mat(Color(0.05, 0.08, 0.16), 0.8)
-	pit.position = pos + Vector3(0, 0.1, 0)
-	add_child(pit)
+	_spawn_prop("well", pos, 1.05, 0.3)
 
 func _add_torch(pos: Vector3) -> void:
-	var holder := MeshInstance3D.new()
-	var hm := CylinderMesh.new()
-	hm.top_radius = 0.08
-	hm.bottom_radius = 0.04
-	hm.height = 0.65
-	holder.mesh = hm
-	holder.material_override = EBMaterialsLib.forged_iron()
-	holder.position = pos
-	add_child(holder)
+	_spawn_prop("wall_torch", pos + Vector3(0, -0.15, 0), 0.38, 0.0)
 
 	var flame := MeshInstance3D.new()
 	var fm := SphereMesh.new()
-	fm.radius = 0.15
-	fm.height = 0.34
+	fm.radius = 0.14
+	fm.height = 0.30
 	flame.mesh = fm
 	flame.material_override = EBMaterialsLib.emissive_mat(Color(1.0, 0.56, 0.18), 4.2)
-	flame.position = pos + Vector3(0, 0.36, 0)
+	flame.position = pos + Vector3(0, 0.28, 0)
 	add_child(flame)
 
 	var light := OmniLight3D.new()
 	light.light_color = Color(1.0, 0.62, 0.25)
 	light.light_energy = 2.6
 	light.omni_range = 11.5
-	light.shadow_enabled = false # performance-safe on Android; moonlight casts crisp global shadows!
-	light.position = pos + Vector3(0, 0.48, 0)
+	light.shadow_enabled = false
+	light.position = pos + Vector3(0, 0.42, 0)
 	add_child(light)
 	_torches.append({"light": light, "pos": pos, "base_e": 2.6, "phase": randf() * TAU})
-
-func _pick_enemy_model(enemy_id: String, arch: int) -> String:
-	match enemy_id:
-		"iron_guard", "warden", "sergeant", "guard_captain": return "captain"
-		"assassin", "shadow_assassin", "kuero", "night_stalker": return "inquisitor"
-		"ealoseum", "gortoel": return "wraith"
-		"feral_troll", "executioner", "archarin", "iron_golem", "blood_sentinel": return "brute"
-		"god_king", "the_god_king", "dark_knight", "the_dark_knight", "inferno_paladin": return "knight"
-	match arch:
-		EBTypes.EnemyArchetype.DUAL_BLADE: return "inquisitor"
-		EBTypes.EnemyArchetype.HEAVY_SHIELD: return "captain"
-		EBTypes.EnemyArchetype.GIANT_TITAN: return "brute"
-	return "knight"
 
 func _add_enemy(id: String, enemy_id: String, pos: Vector3, yaw: float, unlocks_gate: String, prog: EBProgression) -> void:
 	var defeated: Array = prog.castle_state.get("defeated_rooms", [])
 	var def: Dictionary = EBEnemyCatalog.build_enemy(enemy_id, prog.bloodline, prog.god_king_kills, prog.level)
 	var arch: int = int(def.get("archetype", EBTypes.EnemyArchetype.SWORD_SHIELD))
+	var prof: Dictionary = EBAssetRegistry.enemy_visual_profile(enemy_id, arch)
 	var rig := EBSkinnedRig.new()
-	rig.build(arch, str(def.get("color", "#8a94a6")), "", false, _pick_enemy_model(enemy_id, arch))
+	rig.build(
+		arch, str(def.get("color", "#8a94a6")), "", false,
+		str(prof.get("model", "knight")),
+		str(prof.get("weapon", "longsword")),
+		str(prof.get("shield", "")),
+		float(prof.get("scale", -1.0))
+	)
 	rig.apply_enemy_style(def)
 	rig.position = pos
 	rig.rotation.y = yaw
@@ -475,23 +481,7 @@ func _add_enemy(id: String, enemy_id: String, pos: Vector3, yaw: float, unlocks_
 
 func _add_chest(id: String, pos: Vector3, base_gold: int, prog: EBProgression) -> void:
 	var opened: Array = prog.castle_state.get("opened_chests", [])
-	var root := Node3D.new()
-	root.position = pos
-	var box := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(1.0, 0.62, 0.65)
-	box.mesh = bm
-	box.material_override = EBMaterialsLib.forged_iron()
-	box.position = Vector3(0, 0.31, 0)
-	root.add_child(box)
-	var trim := MeshInstance3D.new()
-	var tm := BoxMesh.new()
-	tm.size = Vector3(1.04, 0.14, 0.69)
-	trim.mesh = tm
-	trim.material_override = EBMaterialsLib.dark_gold()
-	trim.position = Vector3(0, 0.45, 0)
-	root.add_child(trim)
-	add_child(root)
+	var prop := _spawn_prop("chest", pos, 1.55, 0.4)
 
 	var it := EBInteractable.new()
 	it.interact_id = id
@@ -500,7 +490,7 @@ func _add_chest(id: String, pos: Vector3, base_gold: int, prog: EBProgression) -
 	it.interact_radius = 3.0
 	it.marker_offset = Vector3(0, 0.95, 0)
 	it.position = pos
-	it.visual_node = root
+	it.visual_node = prop
 	it.payload = {"gold": base_gold}
 	if opened.has(id):
 		it.mark_consumed()
@@ -509,23 +499,16 @@ func _add_chest(id: String, pos: Vector3, base_gold: int, prog: EBProgression) -
 
 func _add_gold_bag(id: String, pos: Vector3, amount: int, prog: EBProgression) -> void:
 	var picked: Array = prog.castle_state.get("picked_loot", [])
-	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.28
-	sm.height = 0.48
-	mi.mesh = sm
-	mi.material_override = EBMaterialsLib.emissive_mat(Color(0.95, 0.76, 0.22), 1.4)
-	mi.position = pos + Vector3(0, 0.24, 0)
-	add_child(mi)
+	var prop := _spawn_prop("gold_pile", pos, 5.5, randf() * TAU)
 
 	var it := EBInteractable.new()
 	it.interact_id = id
 	it.kind = EBInteractable.Kind.GOLD_BAG
-	it.label_zh = "💰 拾取钱袋"
+	it.label_zh = "💰 拾取金币"
 	it.interact_radius = 2.8
 	it.marker_offset = Vector3(0, 0.72, 0)
 	it.position = pos
-	it.visual_node = mi
+	it.visual_node = prop
 	it.payload = {"gold": amount}
 	if picked.has(id):
 		it.mark_consumed()
@@ -534,15 +517,7 @@ func _add_gold_bag(id: String, pos: Vector3, amount: int, prog: EBProgression) -
 
 func _add_potion(id: String, pos: Vector3, prog: EBProgression) -> void:
 	var picked: Array = prog.castle_state.get("picked_loot", [])
-	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.08
-	cm.bottom_radius = 0.18
-	cm.height = 0.42
-	mi.mesh = cm
-	mi.material_override = EBMaterialsLib.emissive_mat(Color(0.95, 0.18, 0.28), 2.2)
-	mi.position = pos + Vector3(0, 0.21, 0)
-	add_child(mi)
+	var prop := _spawn_prop("potion", pos, 2.2, 0.0, Color(1.0, 0.35, 0.40))
 
 	var it := EBInteractable.new()
 	it.interact_id = id
@@ -551,7 +526,7 @@ func _add_potion(id: String, pos: Vector3, prog: EBProgression) -> void:
 	it.interact_radius = 2.8
 	it.marker_offset = Vector3(0, 0.72, 0)
 	it.position = pos
-	it.visual_node = mi
+	it.visual_node = prop
 	it.payload = {"potions": 1}
 	if picked.has(id):
 		it.mark_consumed()

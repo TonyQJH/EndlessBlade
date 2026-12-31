@@ -1,9 +1,25 @@
 class_name EBEnemyCatalog
 extends RefCounted
 
-## Enemy archetypes, attack move tables, Bloodline scaling, and all 6 official
-## Infinity Blade I Boss profiles (Dark Knight, God King, Kuero, Gortoel,
-## Ealoseum, Zero Mech + Archarin).
+## Complete 1:1 Infinity Blade I (v1.41) Enemy Roster:
+##   - ALL 28 Regular / Elite Castle & Dungeon Titans across all 5 archetypes
+##   - ALL 6 Boss Encounters (7 Boss Profiles: Dark Knight, God King,
+##     Kuero, Gortoel, Ealoseum, Zero Mech -> seamless zero-heal Archarin)
+##   - Bloodline-scaled dynamic castle encounter pool!
+
+static func all_standard_enemy_ids() -> Array[String]:
+	return [
+		"iron_guard", "hedge_knight", "cavalier", "rogue_knight", "knight_templar", "warden",
+		"inferno_paladin", "frost_paladin", "storm_paladin", "venom_paladin",
+		"sun_champion", "skeleton_knight",
+		"assassin", "wood_jester", "marrow_fiend", "shadow_reaver", "void_stalker",
+		"horned_guardian", "rookbane", "plated_sorok", "blood_sentinel",
+		"brute", "executioner", "iron_warden",
+		"feral_troll", "iron_golem", "plated_golem", "stone_titan",
+	]
+
+static func all_boss_ids() -> Array[String]:
+	return ["the_dark_knight", "the_god_king", "kuero", "gortoel", "ealoseum", "zero_mech", "archarin"]
 
 static func make_move(
 	dir: int,
@@ -85,7 +101,6 @@ static func _giant_titan_chains(speed: float, el: int = EBTypes.Element.NONE, in
 	var w: float = 0.74 / speed
 	var chains: Array = [
 		[
-			# Official IB1 tip: 15-ft Titan smashes to right -> dodge right; smashes left -> dodge left!
 			make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.TITAN_SMASH, w, 0.24, 0.32, 1.45, EBTypes.DodgeSide.RIGHT, {"element": el}),
 			make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.TITAN_SMASH, w * 0.94, 0.24, 0.32, 1.5, EBTypes.DodgeSide.LEFT, {"element": el}),
 			make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.TITAN_SMASH, w * 1.05, 0.26, 0.36, 1.65, EBTypes.DodgeSide.EITHER, {"element": el, "blockable": false}),
@@ -97,6 +112,14 @@ static func _giant_titan_chains(speed: float, el: int = EBTypes.Element.NONE, in
 		])
 	return chains
 
+static func _chains_for_arch(arch: int, speed: float, el: int) -> Array:
+	match arch:
+		EBTypes.EnemyArchetype.DUAL_BLADE: return _dual_blade_chains(speed, el)
+		EBTypes.EnemyArchetype.POLEARM: return _polearm_chains(speed, el)
+		EBTypes.EnemyArchetype.HEAVY_SHIELD: return _heavy_shield_chains(speed, el)
+		EBTypes.EnemyArchetype.GIANT_TITAN: return _giant_titan_chains(speed, el)
+	return _sword_shield_chains(speed, el)
+
 static func build_enemy(
 	enemy_id: String,
 	bloodline: int = 1,
@@ -106,95 +129,96 @@ static func build_enemy(
 ) -> Dictionary:
 	var bl_mag: int = maxi(1, absi(bloodline))
 	var base_scale: int = maxi(1, bl_mag)
-	var e: Dictionary = {}
+	var E := EBTypes.Element
+	var A := EBTypes.EnemyArchetype
 
+	# Table of all 28 Regular / Elite Castle & Dungeon Titans:
+	# [name_zh, name_en, archetype, base_lv, lv_step, hp_base, hp_per_lv, atk_base, atk_per_lv, speed, el, resists, gold_base, xp_base, color]
+	var std: Dictionary = {
+		"iron_guard":      ["锈甲卫兵", "Iron Guard", A.SWORD_SHIELD, 1, 5, 220, 55, 16, 4, 0.95, E.NONE, [], 120, 180, "#6e7480"],
+		"hedge_knight":    ["雇佣骑士", "Hedge Knight", A.SWORD_SHIELD, 2, 5, 250, 56, 17, 4, 0.98, E.NONE, [], 145, 200, "#7f7260"],
+		"cavalier":        ["皇家轻骑", "Cavalier", A.SWORD_SHIELD, 3, 5, 280, 60, 19, 4, 1.02, E.NONE, [], 175, 230, "#8d96a8"],
+		"rogue_knight":    ["叛逃骑士", "Rogue Knight", A.SWORD_SHIELD, 5, 6, 330, 64, 22, 5, 1.06, E.DARK, [E.DARK], 240, 290, "#4b4554"],
+		"knight_templar":  ["圣殿骑士", "Knight Templar", A.SWORD_SHIELD, 7, 6, 390, 70, 26, 5, 1.05, E.LIGHT, [E.LIGHT], 320, 360, "#c9be9e"],
+		"warden":          ["古堡典狱官", "Warden", A.HEAVY_SHIELD, 9, 6, 470, 76, 30, 6, 1.02, E.NONE, [E.ICE], 380, 420, "#626b7a"],
+		"inferno_paladin": ["炼狱圣骑", "Inferno Paladin", A.SWORD_SHIELD, 10, 7, 460, 75, 30, 6, 1.08, E.FIRE, [E.FIRE], 420, 500, "#8f3829"],
+		"frost_paladin":   ["极冰圣骑", "Frost Paladin", A.SWORD_SHIELD, 10, 7, 465, 75, 30, 6, 1.08, E.ICE, [E.ICE], 430, 505, "#4d85b0"],
+		"storm_paladin":   ["雷霆圣骑", "Storm Paladin", A.SWORD_SHIELD, 11, 7, 480, 76, 32, 6, 1.10, E.SHOCK, [E.SHOCK], 460, 530, "#5c6ec2"],
+		"venom_paladin":   ["剧毒圣骑", "Venom Paladin", A.SWORD_SHIELD, 11, 7, 480, 76, 31, 6, 1.09, E.POISON, [E.POISON], 460, 530, "#4b804e"],
+		"sun_champion":    ["烈阳冠军", "Sun Champion", A.SWORD_SHIELD, 13, 8, 560, 82, 36, 6, 1.14, E.LIGHT, [E.LIGHT, E.FIRE], 580, 640, "#d4b054"],
+		"skeleton_knight": ["白骨武士", "Skeleton Knight", A.SWORD_SHIELD, 6, 6, 340, 62, 24, 5, 1.06, E.DARK, [E.POISON], 280, 340, "#bfb6a2"],
+		"assassin":        ["暗影刺客", "Assassin", A.DUAL_BLADE, 4, 6, 290, 58, 20, 5, 1.12, E.POISON, [E.POISON], 220, 290, "#36453e"],
+		"wood_jester":     ["木面弄臣", "Wood Jester", A.DUAL_BLADE, 5, 6, 310, 60, 22, 5, 1.15, E.NONE, [E.SHOCK], 250, 310, "#755a44"],
+		"marrow_fiend":    ["蚀骨魔灵", "Marrow Fiend", A.DUAL_BLADE, 8, 7, 380, 66, 27, 5, 1.18, E.DRAIN, [E.DARK], 390, 440, "#583d66"],
+		"shadow_reaver":   ["暗夜收割者", "Shadow Reaver", A.DUAL_BLADE, 12, 7, 450, 72, 34, 6, 1.22, E.DARK, [E.DARK], 520, 580, "#2f2740"],
+		"void_stalker":    ["虚空潜行者", "Void Stalker", A.DUAL_BLADE, 14, 8, 510, 78, 38, 6, 1.25, E.SHOCK, [E.DARK, E.SHOCK], 640, 690, "#3a3860"],
+		"horned_guardian": ["角盔守卫", "Horned Guardian", A.POLEARM, 2, 5, 260, 60, 18, 4, 1.00, E.NONE, [], 150, 220, "#7b6c5a"],
+		"rookbane":        ["破城长戟手", "Rookbane", A.POLEARM, 6, 6, 360, 68, 25, 5, 1.05, E.FIRE, [E.FIRE], 290, 360, "#7a4a3a"],
+		"plated_sorok":    ["重甲索洛克", "Plated Sorok", A.POLEARM, 9, 7, 440, 74, 30, 6, 1.08, E.SHOCK, [E.SHOCK], 410, 480, "#5c6678"],
+		"blood_sentinel":  ["血誓龙卫", "Blood Sentinel", A.POLEARM, 13, 8, 540, 82, 36, 6, 1.14, E.DRAIN, [E.FIRE], 610, 670, "#8f2c34"],
+		"brute":           ["狂战重锤手", "Brute", A.HEAVY_SHIELD, 5, 6, 400, 74, 26, 5, 0.96, E.NONE, [], 260, 330, "#6e5c52"],
+		"executioner":     ["地牢处决者", "Executioner", A.HEAVY_SHIELD, 9, 7, 520, 84, 34, 6, 1.02, E.DARK, [E.FIRE], 440, 510, "#473c40"],
+		"iron_warden":     ["玄铁堡垒", "Iron Warden", A.HEAVY_SHIELD, 12, 8, 610, 90, 38, 6, 1.05, E.ICE, [E.ICE, E.POISON], 560, 620, "#58687a"],
+		"feral_troll":     ["狂暴巨魔", "Feral Troll", A.GIANT_TITAN, 6, 6, 420, 82, 28, 6, 1.00, E.NONE, [E.ICE], 320, 380, "#5a5347"],
+		"iron_golem":      ["黑铁魔像", "Iron Golem", A.GIANT_TITAN, 8, 7, 500, 88, 32, 6, 0.95, E.FIRE, [E.FIRE], 380, 450, "#5e504b"],
+		"plated_golem":    ["晶核石魔像", "Plated Golem", A.GIANT_TITAN, 11, 7, 620, 94, 38, 6, 0.98, E.SHOCK, [E.SHOCK, E.ICE], 510, 570, "#687a8c"],
+		"stone_titan":     ["远古巨像", "Stone Titan", A.GIANT_TITAN, 14, 8, 740, 102, 44, 7, 1.02, E.LIGHT, [E.FIRE, E.ICE], 680, 740, "#7c848f"],
+	}
+
+	if std.has(enemy_id):
+		var d: Array = std[enemy_id]
+		var lv: int = int(d[3]) + (base_scale - 1) * int(d[4])
+		return _pack(
+			enemy_id, String(d[0]), String(d[1]), int(d[2]), lv,
+			int(d[5]) + lv * int(d[6]),
+			int(d[7]) + lv * int(d[8]),
+			int(d[10]), d[11],
+			_chains_for_arch(int(d[2]), float(d[9]), int(d[10])),
+			int(d[12]) + lv * 35, int(d[13]) + lv * 42, false, String(d[14])
+		)
+
+	# ==================== ALL 6 BOSS ENCOUNTERS (7 BOSS PROFILES) ====================
+	var e: Dictionary = {}
 	match enemy_id:
-		"iron_guard":
-			var lv: int = 1 + (base_scale - 1) * 5
-			e = _pack(enemy_id, "锈甲卫兵", "Iron Guard", EBTypes.EnemyArchetype.SWORD_SHIELD, lv,
-				220 + lv * 55, 16 + lv * 4, EBTypes.Element.NONE, [], _sword_shield_chains(0.95),
-				120 + lv * 30, 180 + lv * 35, false, "#6e7480")
-		"horned_guardian":
-			var lv: int = 2 + (base_scale - 1) * 5
-			e = _pack(enemy_id, "角盔守卫", "Horned Guardian", EBTypes.EnemyArchetype.POLEARM, lv,
-				260 + lv * 60, 18 + lv * 4, EBTypes.Element.NONE, [], _polearm_chains(1.0),
-				150 + lv * 32, 220 + lv * 40, false, "#7b6c5a")
-		"assassin":
-			var lv: int = 4 + (base_scale - 1) * 6
-			e = _pack(enemy_id, "暗影刺客", "Assassin", EBTypes.EnemyArchetype.DUAL_BLADE, lv,
-				290 + lv * 58, 20 + lv * 5, EBTypes.Element.POISON, [EBTypes.Element.POISON],
-				_dual_blade_chains(1.12, EBTypes.Element.POISON),
-				220 + lv * 40, 290 + lv * 45, false, "#36453e")
-		"feral_troll":
-			var lv: int = 6 + (base_scale - 1) * 6
-			e = _pack(enemy_id, "狂暴巨魔", "Feral Troll", EBTypes.EnemyArchetype.GIANT_TITAN, lv,
-				420 + lv * 82, 28 + lv * 6, EBTypes.Element.NONE, [EBTypes.Element.ICE],
-				_giant_titan_chains(1.0),
-				320 + lv * 50, 380 + lv * 55, false, "#5a5347")
-		"iron_golem":
-			var lv: int = 8 + (base_scale - 1) * 7
-			e = _pack(enemy_id, "黑铁魔像", "Iron Golem", EBTypes.EnemyArchetype.GIANT_TITAN, lv,
-				500 + lv * 88, 32 + lv * 6, EBTypes.Element.FIRE, [EBTypes.Element.FIRE],
-				_giant_titan_chains(0.95, EBTypes.Element.FIRE),
-				380 + lv * 58, 450 + lv * 62, false, "#5e504b")
-		"inferno_paladin":
-			var lv: int = 10 + (base_scale - 1) * 7
-			e = _pack(enemy_id, "炼狱圣骑", "Inferno Paladin", EBTypes.EnemyArchetype.SWORD_SHIELD, lv,
-				460 + lv * 75, 30 + lv * 6, EBTypes.Element.FIRE, [EBTypes.Element.FIRE],
-				_sword_shield_chains(1.08, EBTypes.Element.FIRE),
-				420 + lv * 60, 500 + lv * 65, false, "#8f3829")
 		"the_dark_knight":
 			var lv: int = 15 + (base_scale - 1) * 10
-			e = _pack(enemy_id, "暗黑骑士", "The Dark Knight", EBTypes.EnemyArchetype.SWORD_SHIELD, lv,
-				750 + lv * 95, 42 + lv * 7, EBTypes.Element.DARK, [EBTypes.Element.DARK],
-				_sword_shield_chains(1.15, EBTypes.Element.DARK),
-				900 + lv * 90, 950 + lv * 95, true, "#1c1a24")
+			e = _pack(enemy_id, "暗黑骑士", "The Dark Knight", A.SWORD_SHIELD, lv,
+				750 + lv * 95, 42 + lv * 7, E.DARK, [E.DARK],
+				_sword_shield_chains(1.15, E.DARK), 900 + lv * 90, 950 + lv * 95, true, "#1c1a24")
 			e["is_dark_knight"] = true
 		"the_god_king":
-			# Exact IB1 formula: Lv 50 * (kills + 1); Bloodline >= 2 gains Spectrum magic resistance!
 			var lv: int = 50 * (god_king_kills + 1)
-			var resists: Array = [EBTypes.Element.SPECTRUM] if (bloodline >= 2 or god_king_kills >= 1) else [EBTypes.Element.DARK]
-			e = _pack(enemy_id, "不死之王", "The God King", EBTypes.EnemyArchetype.SWORD_SHIELD, lv,
-				1800 + lv * 140, 65 + lv * 8, EBTypes.Element.LIGHT, resists,
-				_sword_shield_chains(1.25, EBTypes.Element.LIGHT),
-				3500 + lv * 180, 2600 + lv * 140, true, "#c9a042")
+			var resists: Array = [E.SPECTRUM] if (bloodline >= 2 or god_king_kills >= 1) else [E.DARK]
+			e = _pack(enemy_id, "不死之王", "The God King", A.SWORD_SHIELD, lv,
+				1800 + lv * 140, 65 + lv * 8, E.LIGHT, resists,
+				_sword_shield_chains(1.25, E.LIGHT), 3500 + lv * 180, 2600 + lv * 140, true, "#c9a042")
 			e["is_god_king"] = true
 			e["has_three_phases"] = true
 			e["unlocks_on_kill"] = "wpn_endless_blade"
 		"kuero":
 			var lv: int = 150 + maxi(0, god_king_kills - 1) * 50
-			e = _pack(enemy_id, "库埃罗", "Kuero", EBTypes.EnemyArchetype.DUAL_BLADE, lv,
-				5200 + lv * 120, 140 + lv * 6, EBTypes.Element.FIRE,
-				[EBTypes.Element.FIRE, EBTypes.Element.ICE],
-				_dual_blade_chains(1.32, EBTypes.Element.FIRE),
-				25000, 16000, true, "#8c2d2d")
+			e = _pack(enemy_id, "库埃罗", "Kuero", A.DUAL_BLADE, lv,
+				5200 + lv * 120, 140 + lv * 6, E.FIRE, [E.FIRE, E.ICE],
+				_dual_blade_chains(1.32, E.FIRE), 25000, 16000, true, "#8c2d2d")
 			e["drop_item"] = "rng_dragoor_scale"
 			e["deathless_key"] = "kuero"
 		"gortoel":
 			var lv: int = 200 + maxi(0, god_king_kills - 1) * 50
-			e = _pack(enemy_id, "戈托尔", "Gortoel", EBTypes.EnemyArchetype.GIANT_TITAN, lv,
-				7500 + lv * 135, 185 + lv * 6, EBTypes.Element.SHOCK,
-				[EBTypes.Element.SHOCK, EBTypes.Element.POISON],
-				_giant_titan_chains(1.18, EBTypes.Element.SHOCK),
-				40000, 24000, true, "#4d5948")
+			e = _pack(enemy_id, "戈托尔", "Gortoel", A.GIANT_TITAN, lv,
+				7500 + lv * 135, 185 + lv * 6, E.SHOCK, [E.SHOCK, E.POISON],
+				_giant_titan_chains(1.18, E.SHOCK), 40000, 24000, true, "#4d5948")
 			e["drop_item"] = "shd_dragoor_bone"
 			e["deathless_key"] = "gortoel"
 		"ealoseum":
 			var lv: int = 250 + maxi(0, god_king_kills - 1) * 50
-			e = _pack(enemy_id, "埃洛修姆", "Ealoseum", EBTypes.EnemyArchetype.HEAVY_SHIELD, lv,
-				9600 + lv * 145, 220 + lv * 7, EBTypes.Element.DRAIN,
-				[EBTypes.Element.SHOCK, EBTypes.Element.DARK, EBTypes.Element.LIGHT],
-				_heavy_shield_chains(1.35, EBTypes.Element.DRAIN),
-				65000, 36000, true, "#2f3c4f")
+			e = _pack(enemy_id, "埃洛修姆", "Ealoseum", A.HEAVY_SHIELD, lv,
+				9600 + lv * 145, 220 + lv * 7, E.DRAIN, [E.SHOCK, E.DARK, E.LIGHT],
+				_heavy_shield_chains(1.35, E.DRAIN), 65000, 36000, true, "#2f3c4f")
 			e["drop_item"] = "wpn_dragoor_blade"
 			e["deathless_key"] = "ealoseum"
 		"zero_mech":
 			var lv: int = 300 + maxi(0, god_king_kills - 1) * 50
-			# Randomizes elemental resistances every single battle (authentic IB1!)
-			var pool: Array = [
-				EBTypes.Element.FIRE, EBTypes.Element.ICE, EBTypes.Element.SHOCK,
-				EBTypes.Element.POISON, EBTypes.Element.LIGHT, EBTypes.Element.DARK,
-			]
+			var pool: Array = [E.FIRE, E.ICE, E.SHOCK, E.POISON, E.LIGHT, E.DARK]
 			var r: RandomNumberGenerator = rng if rng != null else RandomNumberGenerator.new()
 			if rng == null:
 				r.randomize()
@@ -203,36 +227,32 @@ static func build_enemy(
 				var idx: int = r.randi_range(0, pool.size() - 1)
 				picked.append(pool[idx])
 				pool.remove_at(idx)
-			e = _pack(enemy_id, "零号机甲", "Zero Mech", EBTypes.EnemyArchetype.GIANT_TITAN, lv,
-				12500 + lv * 155, 260 + lv * 7, EBTypes.Element.DRAIN, picked,
-				_giant_titan_chains(1.22, EBTypes.Element.DRAIN, true),
-				120000, 55000, true, "#63788a")
+			e = _pack(enemy_id, "零号机甲", "Zero Mech", A.GIANT_TITAN, lv,
+				12500 + lv * 155, 260 + lv * 7, E.DRAIN, picked,
+				_giant_titan_chains(1.22, E.DRAIN, true), 120000, 55000, true, "#63788a")
 			e["follow_up_enemy"] = "archarin"
 		"archarin":
-			# True final boss: mirrors player's level, dark damage, lower HP, seamless follow-up!
 			var lv: int = maxi(1, player_level)
 			var chains: Array = [
 				[
-					make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.20, 1.1, EBTypes.DodgeSide.RIGHT, {"element": EBTypes.Element.DARK}),
+					make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.20, 1.1, EBTypes.DodgeSide.RIGHT, {"element": E.DARK}),
 					make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.KICK, 0.50, 0.22, 0.22, 1.25, EBTypes.DodgeSide.EITHER),
 				],
 				[
-					make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, 0.46, 0.20, 0.20, 1.1, EBTypes.DodgeSide.LEFT, {"element": EBTypes.Element.DARK}),
+					make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, 0.46, 0.20, 0.20, 1.1, EBTypes.DodgeSide.LEFT, {"element": E.DARK}),
 					make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.BASH, 0.48, 0.22, 0.24, 1.3, EBTypes.DodgeSide.EITHER),
 				],
 				[
-					make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.45, 0.20, 0.18, 1.05, EBTypes.DodgeSide.RIGHT, {"element": EBTypes.Element.DARK}),
-					make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, 0.45, 0.20, 0.18, 1.1, EBTypes.DodgeSide.LEFT, {"element": EBTypes.Element.DARK}),
-					make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.26, 1.3, EBTypes.DodgeSide.EITHER, {"element": EBTypes.Element.DARK}),
+					make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.45, 0.20, 0.18, 1.05, EBTypes.DodgeSide.RIGHT, {"element": E.DARK}),
+					make_move(EBTypes.Dir8.LEFT, EBTypes.AttackKind.SLASH, 0.45, 0.20, 0.18, 1.1, EBTypes.DodgeSide.LEFT, {"element": E.DARK}),
+					make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.26, 1.3, EBTypes.DodgeSide.EITHER, {"element": E.DARK}),
 				],
 			]
-			e = _pack(enemy_id, "先祖阿卡林", "Archarin", EBTypes.EnemyArchetype.SWORD_SHIELD, lv,
-				maxi(1200, lv * 110), 90 + lv * 5, EBTypes.Element.DARK, [EBTypes.Element.DARK],
-				chains, 180000, 80000, true, "#2e1f3a")
+			e = _pack(enemy_id, "先祖阿卡林", "Archarin", A.SWORD_SHIELD, lv,
+				maxi(1200, lv * 110), 90 + lv * 5, E.DARK, [E.DARK], chains, 180000, 80000, true, "#2e1f3a")
 			e["is_true_final_boss"] = true
 		_:
 			return build_enemy("iron_guard", bloodline, god_king_kills, player_level, rng)
-
 	return e
 
 static func _pack(

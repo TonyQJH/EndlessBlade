@@ -93,9 +93,13 @@ var _joy_origin: Vector2 = Vector2.ZERO
 var _joy_pos: Vector2 = Vector2.ZERO
 var _joy_sprint: bool = false
 
-# Dynamic menu content
+# Dynamic menu content + live 3D rotating item showcase!
 var _menu_body: VBoxContainer
 var _menu_tab: String = "equip"
+var _shop_slot_filter: int = EBTypes.EquipSlot.WEAPON
+var _item_preview: EBItemPreview3D
+var _preview_lbl: Label
+var _last_prog_ref: EBProgression = null
 var _scout_body: Label
 var _victory_body: Label
 
@@ -616,9 +620,30 @@ func _build_menu_panel(root: Control) -> void:
 	b_close.pressed.connect(func(): _menu_panel.visible = false)
 	top_row.add_child(b_close)
 
+	var content_row := HBoxContainer.new()
+	content_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_row.add_theme_constant_override("separation", 18)
+	vb.add_child(content_row)
+
+	# Left Live 3D Rotating Armory Showcase!
+	var prev_col := VBoxContainer.new()
+	prev_col.custom_minimum_size = Vector2(280, 0)
+	prev_col.add_theme_constant_override("separation", 10)
+	content_row.add_child(prev_col)
+	_item_preview = EBItemPreview3D.new()
+	_item_preview.custom_minimum_size = Vector2(276, 300)
+	prev_col.add_child(_item_preview)
+	_preview_lbl = Label.new()
+	_preview_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_preview_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_preview_lbl.add_theme_font_size_override("font_size", 18)
+	_preview_lbl.add_theme_color_override("font_color", Color(0.95, 0.88, 0.65))
+	prev_col.add_child(_preview_lbl)
+
 	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_child(scroll)
+	content_row.add_child(scroll)
 	_menu_body = VBoxContainer.new()
 	_menu_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_body.add_theme_constant_override("separation", 10)
@@ -817,15 +842,22 @@ func toggle_menu(prog: EBProgression) -> void:
 		refresh_menu(prog)
 
 func refresh_menu(prog: EBProgression) -> void:
+	_last_prog_ref = prog
 	for c in _menu_body.get_children():
 		c.queue_free()
+	var w_eq: String = str(prog.equipped.get(EBTypes.EquipSlot.WEAPON, "wpn_oathborn"))
+	if _item_preview != null:
+		_item_preview.show_item(w_eq)
+		var w_it := EBItemCatalog.get_item(w_eq)
+		_preview_lbl.text = "%s\n%s" % [str(w_it.get("name_zh", "")), _stat_desc(w_it)]
+
 	if _menu_tab == "equip":
 		var eff := prog.get_effective_stats()
 		var hdr := Label.new()
 		hdr.text = "当前穿戴  |  攻击 %d  |  护盾 %d  |  最大生命 %d  |  魔法 %d" % [
 			int(eff["attack"]), int(eff["shield"]), int(eff["max_hp"]), int(eff["magic"])
 		]
-		hdr.add_theme_font_size_override("font_size", 22)
+		hdr.add_theme_font_size_override("font_size", 21)
 		hdr.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
 		_menu_body.add_child(hdr)
 		for iid in prog.owned_items:
@@ -835,45 +867,78 @@ func refresh_menu(prog: EBProgression) -> void:
 			var mastered: bool = prog.is_mastered(iid)
 			var is_eq: bool = _is_equipped(prog, iid)
 			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 12)
+			row.add_theme_constant_override("separation", 10)
 			var l := Label.new()
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.add_theme_font_size_override("font_size", 19)
+			l.add_theme_font_size_override("font_size", 18)
 			var xp_str := "★已精通" if mastered else "XP %d/%d" % [int(prog.item_xp.get(iid, 0)), prog.required_mastery_xp(iid)]
 			l.text = "%s%s  (%s)  [%s]" % ["[已装备] " if is_eq else "", item["name_zh"], _stat_desc(item), xp_str]
 			row.add_child(l)
+			var bp := _make_text_btn("3D预览", Vector2(90, 40), Color(0.24, 0.30, 0.44))
+			var cap_p: String = iid
+			bp.pressed.connect(func():
+				_item_preview.show_item(cap_p)
+				var pi := EBItemCatalog.get_item(cap_p)
+				_preview_lbl.text = "%s\n%s" % [str(pi.get("name_zh", "")), _stat_desc(pi)]
+			)
+			row.add_child(bp)
 			if not is_eq:
-				var be := _make_text_btn("装备", Vector2(100, 42), Color(0.24, 0.44, 0.30))
+				var be := _make_text_btn("装备", Vector2(88, 40), Color(0.24, 0.44, 0.30))
 				var cap_id: String = iid
 				be.pressed.connect(func(): equip_item_requested.emit(cap_id))
 				row.add_child(be)
 			if not mastered:
 				var cost := prog.instant_master_cost(iid)
-				var bm := _make_text_btn("^ 精通(%dG)" % cost, Vector2(150, 42), Color(0.46, 0.36, 0.16))
+				var bm := _make_text_btn("^ 精通(%dG)" % cost, Vector2(140, 40), Color(0.46, 0.36, 0.16))
 				var cap_id2: String = iid
 				bm.pressed.connect(func(): master_now_requested.emit(cap_id2))
 				row.add_child(bm)
 			_menu_body.add_child(row)
 	elif _menu_tab == "shop":
 		var hdr := Label.new()
-		hdr.text = "城堡铁匠铺  |  持有金币：%d G" % prog.gold
-		hdr.add_theme_font_size_override("font_size", 22)
+		hdr.text = "城堡铁匠铺（146 件全图鉴）  |  持有金币：%d G" % prog.gold
+		hdr.add_theme_font_size_override("font_size", 21)
 		hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.40))
 		_menu_body.add_child(hdr)
-		for item_v in EBItemCatalog.all_items().values():
-			var item: Dictionary = item_v
+		var slot_bar := HBoxContainer.new()
+		slot_bar.add_theme_constant_override("separation", 8)
+		for sd in [
+			[EBTypes.EquipSlot.WEAPON, "武器(54)"],
+			[EBTypes.EquipSlot.SHIELD, "盾牌(29)"],
+			[EBTypes.EquipSlot.HELM, "头盔(31)"],
+			[EBTypes.EquipSlot.ARMOR, "盔甲(9)"],
+			[EBTypes.EquipSlot.RING, "戒指(23)"],
+		]:
+			var sb := _make_text_btn(sd[1], Vector2(120, 40), Color(0.38, 0.30, 0.18) if _shop_slot_filter == int(sd[0]) else Color(0.18, 0.22, 0.30))
+			var s_id: int = int(sd[0])
+			sb.pressed.connect(func():
+				_shop_slot_filter = s_id
+				if _last_prog_ref != null:
+					refresh_menu(_last_prog_ref)
+			)
+			slot_bar.add_child(sb)
+		_menu_body.add_child(slot_bar)
+		for item in EBItemCatalog.items_by_slot(_shop_slot_filter):
 			var iid: String = item["id"]
 			if prog.owned_items.has(iid) or int(item.get("cost", 0)) <= 0:
 				continue
 			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 12)
+			row.add_theme_constant_override("separation", 10)
 			var l := Label.new()
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.add_theme_font_size_override("font_size", 19)
-			l.text = "%s  —  %s  |  价格：%d G" % [item["name_zh"], _stat_desc(item), int(item["cost"])]
+			l.add_theme_font_size_override("font_size", 18)
+			l.text = "%s  —  %s  |  %d G" % [item["name_zh"], _stat_desc(item), int(item["cost"])]
 			row.add_child(l)
-			var bb := _make_text_btn("购买", Vector2(110, 42), Color(0.32, 0.44, 0.22))
-			bb.disabled = prog.gold < int(item["cost"])
+			var bp := _make_text_btn("3D", Vector2(64, 40), Color(0.24, 0.30, 0.44))
+			var cap_p: String = iid
+			bp.pressed.connect(func():
+				_item_preview.show_item(cap_p)
+				var pi := EBItemCatalog.get_item(cap_p)
+				_preview_lbl.text = "%s\n%s\n%d G" % [str(pi.get("name_zh", "")), _stat_desc(pi), int(pi.get("cost", 0))]
+			)
+			row.add_child(bp)
+			var bb := _make_text_btn("购买", Vector2(96, 40), Color(0.32, 0.44, 0.22))
+			bb.disabled = prog.gold < int(item["cost"]) or not prog.is_item_purchasable(iid)
 			var cap_id: String = iid
 			bb.pressed.connect(func(): buy_item_requested.emit(cap_id))
 			row.add_child(bb)
