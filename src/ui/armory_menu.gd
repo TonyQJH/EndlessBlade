@@ -725,14 +725,16 @@ func _build_codex_page() -> void:
 func _build_options_page() -> void:
 	_setting_buttons.clear()
 	var toggles := _row(_other_page, 12)
-	for key in ["muted", "invert_y", "large_dodge"]:
-		var label: String = {"muted": "静音", "invert_y": "反转视角 Y 轴", "large_dodge": "加大闪避按钮"}[key]
+	var options := {"muted": "静音", "subtitles": "对白字幕", "invert_y": "反转视角 Y 轴", "large_dodge": "加大闪避按钮"}
+	for key in options:
+		var label: String = options[key]
 		var button := _action(toggles, label + ("   开" if _settings[key] else "   关"), STEEL)
 		button.pressed.connect(_set_option.bind(key, not _settings[key]))
 		_setting_buttons[key] = button
-	for key in ["music", "effects"]:
+	var channels := {"music": "音乐音量", "effects": "音效音量", "voice": "角色语音"}
+	for key in channels:
 		var levels := _row(_other_page, 10)
-		var label := _label("音乐音量" if key == "music" else "音效音量", 24, GOLD)
+		var label := _label(channels[key], 24, GOLD)
 		label.custom_minimum_size.x = 200
 		levels.add_child(label)
 		for percent in [0, 25, 50, 75, 100]:

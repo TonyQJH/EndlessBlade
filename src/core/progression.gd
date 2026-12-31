@@ -17,7 +17,10 @@ const BONUS_RATES := {
 	EBTypes.BonusType.ITEM_DROP: 8,
 	EBTypes.BonusType.LIFE_DROP: 12,
 }
-const SETTINGS := {"muted": false, "invert_y": false, "large_dodge": false, "music": 100, "effects": 100}
+const SETTINGS := {
+	"muted": false, "invert_y": false, "large_dodge": false, "subtitles": true,
+	"music": 100, "effects": 100, "voice": 100,
+}
 
 var slot_name: String = "Siris"
 var preferences: Dictionary = {}

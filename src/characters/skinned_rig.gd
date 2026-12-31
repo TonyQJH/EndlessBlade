@@ -7,7 +7,9 @@ const Fit = preload("res://src/characters/gear_fit.gd")
 const Motion := preload("res://src/core/duel_motion.gd")
 const Regroup := preload("res://src/characters/regroup_pose.gd")
 const Family := EBTypes.EnemyArchetype
+const Spot := Motion.Spot
 const PLAYER_HEIGHT := 1.89
+const STAB_CONTACT := 0.10
 const FOLLOW_THROUGH := 0.15
 const BIND_DWELL := 0.14
 const RETREAT_DISTANCE := 1.15
@@ -38,11 +40,15 @@ var inertia := 0.0
 var counter_height := 0.0
 var _tail := FOLLOW_THROUGH
 var _beat := Motion.Beat.OPEN
+var _feint := false
 var _left_lead := false
 var _lit_left := false
 var _hit_strength := 0.5
 var _interlude := ""
 var _regroup := Regroup.new()
+var _stagger_kind := EBTypes.BreakKind.NONE
+var _stab_point := Vector3.INF
+var speech_accent := 0.0
 
 var _model_pivot: Node3D
 var _char_instance: Node3D
@@ -470,6 +476,7 @@ func begin_windup(move: Dictionary) -> void:
 	var pose := "stepback" if incoming_kind == EBTypes.AttackKind.STEPBACK_CHARGE else "windup"
 	play_pose(pose, move.windup, move.dir, tell_color(move))
 	_beat = move.get("beat", Motion.Beat.OPEN)
+	_feint = move.get("feint", false)
 
 func begin_strike(move: Dictionary) -> void:
 	_lead_with_left(_is_dual_wield and move.get("offhand", false))
@@ -480,14 +487,31 @@ func begin_strike(move: Dictionary) -> void:
 func play_pose(pose_name: String, duration: float = 0.35, dir: int = EBTypes.Dir8.RIGHT, telegraph: Color = Color.TRANSPARENT) -> void:
 	_tail = FOLLOW_THROUGH
 	_beat = Motion.Beat.OPEN
+	_feint = false
 	counter_height = 0.0
 	_hit_strength = 0.5
+	_stagger_kind = EBTypes.BreakKind.NONE
+	_stab_point = Vector3.INF
+	speech_accent = 0.0
 	_interlude = "roar" if pose_name == "phase_roar" else "retreat"
 	super.play_pose(pose_name, duration, dir, telegraph)
 
 func begin_interlude(style: String, duration: float) -> void:
 	play_pose("phase_roar" if style in ["roar", "fury_roar"] else "phase_retreat", duration)
 	_interlude = style
+
+func begin_stagger(kind: int, duration: float) -> void:
+	play_pose("staggered", duration)
+	_stagger_kind = kind
+
+func stab_at(world_point: Vector3) -> void:
+	play_pose("exec_stab", 0.34, EBTypes.Dir8.UP)
+	_stab_point = to_local(world_point)
+
+func hold_opening() -> void:
+	# Keep the actual joint where the finger found it. Especially on a
+	# chambered kick, folding into stagger early pulls the knee off the tip.
+	play_pose("exposed", STAB_CONTACT + 0.13)
 
 func receive_blow(dir: int, strength: float, guarding := false) -> void:
 	play_pose("block_hit" if guarding else "hit_react", (0.20 if guarding else 0.21) + strength * 0.10, dir)
@@ -570,6 +594,9 @@ func advance_pose(delta: float) -> void:
 	_clock += delta
 	_pose_time += delta
 	var t := clampf(_pose_time / maxf(0.05, _pose_duration), 0.0, 1.0)
+	if _pose == "exposed" and t < 1.0:
+		_update_telegraph_vfx(delta)
+		return
 
 	# Keep the loaded pose through the render frame that crosses the physics boundary.
 	var preparing := _pose == "windup" or _pose == "stepback"
@@ -807,6 +834,22 @@ func advance_pose(delta: float) -> void:
 						elif _has_shield:
 							l_arm = l_arm.lerp(Vector3(0.16, -0.39, 0.82), coil * (0.34 + inertia * 0.46))
 							l_fore.y += 0.46 * coil
+						if preparing and _feint:
+							# Sell an early step with the free side. Finish the fake
+							# before the 160 ms parry window; only the real edge glows.
+							var fake := sin(PI * smoothstep(0.0, _pose_duration - 0.23, _pose_time))
+							advance += 0.17 * fake * charge_stride_scale
+							hips_off.y -= 0.10 * fake
+							spine_rot.y -= 0.55 * fake
+							if _is_dual_wield:
+								l_arm = l_arm.lerp(Vector3(0.18, 0.02, 1.0), fake)
+								l_fore = l_fore.lerp(Vector3(-0.44, 0.39, 0.80), fake)
+							elif archetype == Family.POLEARM:
+								blade_up = blade_up.lerp(Vector3(0, -0.07, 1.0), fake)
+								r_arm.z += 0.58 * fake
+							else:
+								l_arm = l_arm.lerp(Vector3(0.02, -0.12, 0.91), fake)
+								l_fore.x -= 0.61 * fake
 						if not _is_player:
 							# Pull the blade back towards guard only after the edge clears.
 							blade_up = blade_up.lerp(Vector3(-0.40, 0.67, 0.46), 0.45 * release)
@@ -833,6 +876,11 @@ func advance_pose(delta: float) -> void:
 						spine_rot.x += 0.37 * drive
 						hips_off.y -= 0.22 * drive
 					elif _has_shield:
+						# Pull the rim outside the exposed ribs, then drive it
+						# back to the centreline only when the bash commits.
+						var open := load * (1.0 - drive)
+						l_arm = l_arm.lerp(Vector3(0.94, -0.64, -0.68), open)
+						l_fore = l_fore.lerp(Vector3(0.64, -0.09, 0.75), open)
 						hips_off.y -= 0.18 * drive * smoothstep(2.20, 2.70, rig_height)
 				"kick":
 					# Chamber the leading knee, then present the sole, not a sword.
@@ -923,17 +971,6 @@ func advance_pose(delta: float) -> void:
 				spine_rot += Vector3(-(0.21 + 0.23 * _hit_strength) * k, 0.08 * k, 0)
 				piv_off = Vector3(0, 0, -(0.12 + 0.14 * _hit_strength) * k)
 				blend_speed = 30.0
-		"staggered":
-			var sway := sin(_clock * 8.5)
-			spine_rot = Vector3(-0.26, sway * 0.28, sway * 0.16)
-			head_rot = Vector3(-0.35, -sway * 0.35, sway * 0.22)
-			r_arm = Vector3(-0.88, -0.22, 0.35).normalized()
-			r_fore = Vector3(-0.80, -0.15, 0.48).normalized()
-			blade_up = Vector3(-0.85, -0.10, 0.42).normalized()
-			l_arm = Vector3(0.88, -0.22, 0.35).normalized()
-			l_fore = Vector3(0.82, -0.10, 0.48).normalized()
-			hips_off = Vector3(sway * 0.06, -0.10, -0.12)
-			blend_speed = 16.0
 		"clash":
 			var vib := sin(_clock * 46.0) * 0.05 if _pose == "clash" else 0.0
 			# A long-armed opponent needs to draw the elbow back. Otherwise
@@ -991,12 +1028,19 @@ func advance_pose(delta: float) -> void:
 			spine_rot = Vector3(-0.20 * k, 0.0, 0.0)
 			piv_off = Vector3(0, 0.28 * k, 0.35 * k)
 			blend_speed = 22.0
-		"phase_retreat", "phase_roar":
-			_regroup.sample(_interlude, t, inertia)
+		"staggered", "phase_retreat", "phase_roar":
+			if _pose == "staggered":
+				_regroup.stagger(_stagger_kind, _pose_time, _pose_duration - _pose_time, archetype, inertia)
+			else:
+				_regroup.sample(_interlude, t, inertia)
 			piv_off = _regroup.offset
 			piv_yaw = _regroup.turn
 			spine_rot = _regroup.spine
 			head_rot = _regroup.head
+			# The meshes have no face rig. Punctuate a spoken accent with
+			# the neck and upper chest, never by moving equipment separately.
+			head_rot.x += speech_accent * 0.15
+			spine_rot.x += speech_accent * 0.07
 			r_arm = _regroup.right
 			r_fore = _regroup.right_fore
 			l_arm = _regroup.left
@@ -1019,6 +1063,15 @@ func advance_pose(delta: float) -> void:
 			var lunge := smoothstep(0.02, 0.31, t) * (1.0 - smoothstep(0.57, 0.94, t))
 			var reach := rig_height * 0.36 + blade_tip.position.length()
 			advance = clampf(duel_spacing - reach, 0.0, 1.28) * lunge
+			if _stab_point.is_finite():
+				var low := clampf(1.40 - _stab_point.y, 0.0, 0.52)
+				# A rising thrust loses horizontal reach. Straighten the lead
+				# leg and close the remaining gap before the wrist turns up.
+				var rise := maxf(0.0, _stab_point.y - rig_height * 0.76)
+				hips_off.y += (minf(0.13, rise * 0.19) - low * 0.60) * lunge
+				var across := sqrt(maxf(0.24, reach * reach - rise * rise))
+				advance = clampf(_stab_point.z - across + 0.32, 0.0, 1.68) * lunge
+				piv_off.x = clampf(_stab_point.x + 0.15, -0.25, 0.25) * lunge
 			spine_rot = Vector3(0.30 * lunge, 0.37 * lunge, 0.0)
 			r_arm = Vector3(-0.05, -0.27 + 0.15 * lunge, 0.99).normalized()
 			r_fore = Vector3(0.0, 0.03, 0.99).normalized()
@@ -1026,7 +1079,7 @@ func advance_pose(delta: float) -> void:
 			blade_up = Vector3(0.13, aim, 0.99).normalized()
 			l_arm = Vector3(0.76, -0.49, -0.19)
 			l_fore = Vector3(0.44, -0.34, 0.70)
-			blend_speed = 20.0
+			blend_speed = 42.0 if _stab_point.is_finite() else 20.0
 		"death":
 			var buckle := sin(PI * smoothstep(0.10, 0.72, t))
 			var fall := smoothstep(0.23 + 0.15 * inertia, 0.91, t)
@@ -1132,7 +1185,10 @@ func _apply_skeleton_pose(dt: float = 1.0) -> void:
 	var binding := binding_blades()
 	var weight := 1.0 if binding else 0.0
 	var contact := _bind_point() if binding else Vector3.ZERO
-	if _pose == "phase_roar" and _regroup.floor_weight > 0.0:
+	if _pose == "exec_stab" and _stab_point.is_finite():
+		weight = smoothstep(0.0, STAB_CONTACT * 0.8, _pose_time) * (1.0 - smoothstep(0.14, 0.28, _pose_time))
+		contact = _model_pivot.transform.affine_inverse() * _stab_point
+	elif _pose == "phase_roar" and _regroup.floor_weight > 0.0:
 		# Anchor the head beside the front foot, independent of the turning
 		# torso. This is a show of force, well short of the player.
 		weight = _regroup.floor_weight
@@ -1217,6 +1273,8 @@ func _apply_skeleton_pose(dt: float = 1.0) -> void:
 			var forward := Vector3(0.46, 0.05, 0.89)
 			if _pose == "block" or _pose == "block_hit" or _pose == "bash":
 				forward = Vector3(0.06, 0.04, 1.0)
+			elif _pose == "windup" and incoming_kind == EBTypes.AttackKind.BASH:
+				forward = Vector3(0.88, -0.10, 0.45)
 			elif _pose == "reforge":
 				forward = Vector3(-0.19, -0.14, 1.0)
 			var normal := (forward + _cur_l_fore * 0.35).normalized()
@@ -1461,14 +1519,27 @@ func _reach(top: String, mid: String, end: String, target: Vector3, pole_dir: Ve
 func _bone_local_xform(bname: String) -> Transform3D:
 	return _model_pivot.transform * _skeleton_to_body * _skel.get_bone_global_pose(_bones[bname])
 
-func stab_target(remaining: int) -> Vector3:
-	# Follow the chest through recoil and crouching. Alternate shoulders on
-	# successive strikes instead of leaving a fixed tap target on the screen.
+func stab_target(spot: int) -> Vector3:
+	# The reticle, sword and sparks all use the same animated body point.
 	var center := Vector3.UP * rig_height * 0.65
 	if _bones.has("Spine02"):
 		center = _bone_local_xform("Spine02").origin
-	var side := -1.0 if remaining > 1 else 1.0
-	return to_global(center + Vector3(0.039 * side, 0.05 + 0.025 * side, 0.048) * rig_height)
+	var bias := Vector3(0.0, 0.0, 0.07)
+	match spot:
+		Spot.KNEE:
+			center = _bone_local_xform("LeftLeg").origin
+			bias = Vector3(0.0, 0.035, 0.035)
+		Spot.RIBS:
+			center = _bone_local_xform("Spine01").origin
+			bias.x = -0.065 if archetype == Family.POLEARM else 0.025
+		Spot.CHEST:
+			bias.y = 0.075
+		Spot.COLLAR:
+			bias = Vector3(-0.04, 0.058, 0.065)
+		Spot.LEFT_SHOULDER, Spot.RIGHT_SHOULDER:
+			var side := -1.0 if spot == Spot.RIGHT_SHOULDER else 1.0
+			bias = Vector3(0.06 * side, 0.05 + 0.025 * side, 0.048)
+	return to_global(center + bias * rig_height)
 
 func _sync_equipment_sockets() -> void:
 	if _skel == null:

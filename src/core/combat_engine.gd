@@ -69,6 +69,7 @@ var move_resolved: bool = false
 var consecutive_dodges: int = 0
 var consecutive_blocks: int = 0
 var consecutive_parries: int = 0
+var _chain_defended := false
 
 # God King & 3-segment (2/3 HP & 1/3 HP) mid-battle cutscene flags
 var enemy_stage: int = 1            # 1 (100-67%), 2 (66-34%), 3 (33-0%)
@@ -77,7 +78,7 @@ var stage3_triggered: bool = false
 var active_cutscene_style: String = ""
 var god_king_choice_done: bool = false
 var god_king_arena_shifted: bool = false
-var _fury_stab_offered: bool = false
+var _intercepted_stage := 0
 
 # QTE state
 var clash_taps: int = 0
@@ -177,7 +178,8 @@ func _apply_enemy(e: Dictionary) -> void:
 	active_cutscene_style = ""
 	god_king_choice_done = false
 	god_king_arena_shifted = false
-	_fury_stab_offered = false
+	_intercepted_stage = 0
+	_chain_defended = false
 	_clear_actions()
 	active_dots.clear()
 	_pending_chill = 0
@@ -336,7 +338,7 @@ func _start_chain(base_chain: Array, stepback: bool) -> void:
 	consecutive_dodges = 0
 	consecutive_blocks = 0
 	consecutive_parries = 0
-	_fury_stab_offered = false
+	_chain_defended = true
 	_start_move(current_chain[0])
 
 ## Include the current swing until its recovery ends. A new cast refreshes
@@ -368,6 +370,7 @@ func _start_move(move: Dictionary) -> void:
 		"blockable": move["blockable"],
 		"dodge_safe": move["dodge_safe"],
 		"offhand": move.get("offhand", false),
+		"feint": move.get("feint", false),
 		"beat": move.get("beat", EBEnemyCatalog.Motion.Beat.OPEN),
 		"windup": phase_timer,
 	})
@@ -377,10 +380,11 @@ func _advance_chain_or_neutral() -> void:
 	if chain_index < current_chain.size():
 		_start_move(current_chain[chain_index])
 	else:
-		# Completed chain! Check if player earned Dodge Break or Block Break
-		if consecutive_dodges >= current_chain.size() and consecutive_dodges > 0:
+		# Alternating defenses is necessary against some chains. The last
+		# defense determines recovery, but an earlier direct hit spoils it.
+		if _chain_defended and consecutive_dodges > 0:
 			_enter_break(EBTypes.BreakKind.DODGE)
-		elif consecutive_blocks >= current_chain.size() and consecutive_blocks > 0:
+		elif _chain_defended and consecutive_blocks > 0:
 			_enter_break(EBTypes.BreakKind.BLOCK)
 		else:
 			phase = EBTypes.CombatPhase.NEUTRAL
@@ -541,13 +545,33 @@ func tap_clash() -> bool:
 		_emit("stab_started", {"targets": stab_targets_left, "duration": STAB_DURATION})
 	return true
 
+## In contrast to an earned stab after a clash, a windup opening never
+## interrupts the enemy clock on its own. Only a landed tap spends the
+## allowance, so a missed cue can return on a later exchange.
+func opening_ratio() -> float:
+	if phase != EBTypes.CombatPhase.ENEMY_WINDUP or magic_drawing or _intercepted_stage == enemy_stage:
+		return 0.0
+	return EBEnemyCatalog.Motion.opening_ratio(current_move, phase_timer)
+
+func stab_spot() -> int:
+	if phase == EBTypes.CombatPhase.STAB_QTE:
+		return stab_targets_left
+	return int(current_move.opening) if opening_ratio() > 0.0 else 0
+
 func tap_stab() -> int:
-	if phase != EBTypes.CombatPhase.STAB_QTE or stab_targets_left <= 0:
+	var spot := stab_spot()
+	if spot == 0:
 		return 0
-	stab_targets_left -= 1
+	var intercept := phase == EBTypes.CombatPhase.ENEMY_WINDUP
+	if intercept:
+		_intercepted_stage = enemy_stage
+		_clear_actions()
+	else:
+		stab_targets_left -= 1
 	stats["stabs"] += 1
-	var dmg: int = _apply_player_strike(EBTypes.HitQuality.FULL, 2.0, EBTypes.ComboKind.NONE, "STAB!", "stab")
-	if stab_targets_left <= 0 and phase == EBTypes.CombatPhase.STAB_QTE:
+	var dmg := _apply_player_strike(EBTypes.HitQuality.FULL, 2.0, EBTypes.ComboKind.NONE, "STAB!", "stab", EBTypes.Dir8.UP, spot)
+	# A lethal thrust or phase transition has priority over the opening.
+	if stab_targets_left == 0 and phase in [EBTypes.CombatPhase.ENEMY_WINDUP, EBTypes.CombatPhase.STAB_QTE]:
 		_enter_break(EBTypes.BreakKind.STAB)
 	return dmg
 
@@ -740,6 +764,7 @@ func _resolve_enemy_impact() -> void:
 			_emit("shield_pierced", {"kind": kind, "shield_hp": player_shield_hp})
 
 	# 3) Direct hit: shield investment still reduces damage.
+	_chain_defended = false
 	consecutive_blocks = 0
 	var shield_mitigation: float = 1.0 / (1.0 + float(player_shield_stat) * 0.012)
 	var final_dmg: int = maxi(1, int(round(base_dmg * shield_mitigation)))
@@ -770,7 +795,8 @@ func _apply_damage_to_player(dmg: int, el: int, reason: String) -> void:
 		_finish_battle(EBTypes.CombatPhase.DEFEAT)
 		_emit("battle_defeat", {"enemy_id": enemy.get("id", "")})
 
-func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String, source := "slash", dir := EBTypes.Dir8.DOWN) -> int:
+func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: String, source := "slash",
+		dir := EBTypes.Dir8.DOWN, weak_point := 0) -> int:
 	var phys: float = float(player_attack) * mult
 	var total: int = maxi(1, int(round(phys)))
 	var el_dmg: int = 0
@@ -794,9 +820,6 @@ func _apply_player_strike(quality: int, mult: float, combo_kind: int, label: Str
 			el_dmg = int(round(raw_el))
 
 	super_charge = minf(100.0, super_charge + (8.0 if quality == EBTypes.HitQuality.FULL else 3.0))
-	# tap_stab already consumed this target. Snapshot it before crossing
-	# an HP threshold or accepting another tap in the same input batch.
-	var weak_point := stab_targets_left + 1 if source == "stab" else 0
 	var combined := _damage_enemy(total + el_dmg, player_element if el_dmg > 0 else EBTypes.Element.NONE, source)
 	_emit("player_strike", {
 		"source": source,

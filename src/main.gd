@@ -9,6 +9,7 @@ extends Node3D
 
 const SpellVfx := preload("res://src/combat/spell_vfx.gd")
 const PracticeDuel := preload("res://src/core/practice_duel.gd")
+const VoiceBeat := EBSfxSynth.DuelVoice.Beat
 
 var progression: EBProgression = EBProgression.new()
 var save_manager: EBSaveManager = EBSaveManager.new()
@@ -53,6 +54,7 @@ var _regular_combat: EBCombatEngine
 var _return_position: Vector3
 var _return_rotation: float
 var _regular_speed := 1.0
+var _closing := false
 
 func _ready() -> void:
 	_session_defaults = _settings.duplicate()
@@ -162,7 +164,7 @@ func _restore_preferences() -> void:
 	_settings["slot_idx"] = _active_slot
 	hud.set_large_dodge(_settings.large_dodge)
 	sfx.muted = _settings.muted
-	sfx.set_levels(_settings.music, _settings.effects)
+	sfx.set_levels(_settings.music, _settings.effects, _settings.voice)
 	sfx.play_bgm("explore")
 
 func _restore_checkpoint() -> void:
@@ -189,6 +191,18 @@ func _exit_tree() -> void:
 		get_tree().paused = false
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready() and get_tree().current_scene == self:
+		# Godot removes stopped playbacks on a subsequent audio mix. Give
+		# the music and voice players that mix even from a paused cutscene.
+		if _closing:
+			return
+		_closing = true
+		var tree := get_tree()
+		tree.auto_accept_quit = false
+		set_physics_process(false)
+		await sfx.drain_for_close()
+		tree.quit()
+		return
 	if what != NOTIFICATION_APPLICATION_PAUSED and not (what == NOTIFICATION_APPLICATION_FOCUS_OUT and OS.has_feature("mobile")):
 		return
 	if not is_node_ready():
@@ -308,6 +322,19 @@ func _land_pending_cut() -> void:
 	# Damage resolves at input time. Sound, recoil, sparks and camera belong
 	# to the arriving edge, not the first frame of the backswing.
 	hud.update_combat_health(combat)
+	if hit.source == "stab":
+		sfx.play("hit_heavy")
+		cam_director.add_shake(0.58)
+		vfx.spawn_sparks(hit.point, Color("#8deaff"), 14, 6.5, 0.0, Vector2.UP)
+		vfx.update_batch()
+		hud.show_hit_result("突刺  −%d" % hit.damage)
+		if combat.phase == EBTypes.CombatPhase.BREAK_WINDOW:
+			_active_enemy_rig.begin_stagger(combat.break_kind, combat.phase_timer)
+			sfx.voice.reaction(VoiceBeat.HURT)
+			hud.show_callout("突刺破防", Color(1.0, 0.88, 0.36), 0.8)
+		elif combat.phase == EBTypes.CombatPhase.STAB_QTE:
+			_active_enemy_rig.receive_blow(EBTypes.Dir8.UP, 0.82)
+		return
 	var combo: bool = hit.combo != EBTypes.ComboKind.NONE
 	var weight := player_rig.inertia
 	var direction := Vector2.from_angle(EBTypes.dir_to_angle(hit.dir))
@@ -398,7 +425,9 @@ func _step_combat(dt: float) -> void:
 				vfx.spawn_sparks(target, Color(1.0, 0.85, 0.36), 20, 9.0)
 				cam_director.add_shake(0.65, Vector2.DOWN)
 				sfx.play("hit_heavy")
-				sfx.play("victory")
+				sfx.voice.reaction(VoiceBeat.FALL)
+				if not _regular_combat:
+					sfx.play("victory", -8.0)
 		if _execution_left <= 0.0:
 			_finish_duel_victory(_pending_rewards)
 		return
@@ -436,9 +465,11 @@ func _step_combat(dt: float) -> void:
 		if _interlude_beat == -1 and combat.phase_timer <= _interlude_length:
 			_start_regroup()
 		var progress := 1.0 - combat.phase_timer / _interlude_length
+		if _interlude_beat >= 0:
+			_direct_exchange(_interlude_length - combat.phase_timer, accelerating)
 		if _interlude_beat == 0 and progress >= 0.33:
 			_interlude_beat = 1
-			sfx.play_phase(_active_enemy_rig._model_key if _active_enemy_rig else "", combat.active_cutscene_style)
+			sfx.play_phase(combat.active_cutscene_style)
 		if _interlude_beat == 1 and progress >= EBSkinnedRig.Regroup.LANDING:
 			_interlude_beat = 2
 			if combat.active_cutscene_style == "fury_roar" and _active_enemy_rig:
@@ -456,11 +487,22 @@ func _start_regroup() -> void:
 		vfx.spawn_sparks(_edge_contact(), Color("#ffda87"), 18, 7.5, 0.0, direction)
 	_interlude_beat = 0
 	sfx.play("impact", -7.0)
+	sfx.voice.begin_scene(combat.enemy_stage, _interlude_length)
 	cam_director.add_shake(0.55)
 	player_rig.begin_interlude("guard", _interlude_length)
 	if _active_enemy_rig:
 		var style := combat.active_cutscene_style
 		_active_enemy_rig.begin_interlude("rally" if style == "god_king_arena" else style, _interlude_length)
+
+func _direct_exchange(elapsed: float, fast: bool) -> void:
+	var voice := sfx.voice
+	voice.advance(elapsed, fast)
+	cam_director.dialogue_focus = voice.focus
+	player_rig.speech_accent = voice.accent if voice.answering else 0.0
+	if _active_enemy_rig:
+		_active_enemy_rig.speech_accent = 0.0 if voice.answering else voice.accent
+	if _settings.subtitles:
+		hud.set_dialogue("旅人" if voice.answering else combat.enemy.name_zh, voice.caption)
 
 func _on_interact_by_id(interact_id: String) -> void:
 	for it in castle.interactables:
@@ -525,6 +567,8 @@ func _release_defenses() -> void:
 
 func _clear_duel_controls(next_mode: int) -> void:
 	_freeze_impact(false)
+	sfx.voice.clear_scene()
+	cam_director.dialogue_focus = 0.0
 	_pending_cut.clear()
 	_buffered_cut.clear()
 	_slam_pending = false
@@ -549,6 +593,10 @@ func _clear_duel_controls(next_mode: int) -> void:
 func _reset_duel_state(in_duel: bool) -> void:
 	if _combat_paused:
 		_set_combat_paused(false)
+	# A retry or retreat must also clear the music duck and any old swish.
+	# Normal settlement may still be ringing the victory horn or gate.
+	if in_duel or _regular_combat or combat.phase not in [EBTypes.CombatPhase.VICTORY, EBTypes.CombatPhase.DEFEAT]:
+		sfx.reset_duel()
 	_in_combat = in_duel
 	_in_execution = false
 	_execution_left = 0.0
@@ -591,6 +639,7 @@ func _begin_duel(enc: EBInteractable) -> void:
 func _stage_duel(e_pos: Vector3) -> void:
 	_reset_duel_state(true)
 	var enemy_def := combat.enemy
+	sfx.voice.assign(enemy_def, _active_enemy_rig._model_key if _active_enemy_rig else "")
 	var enemy_h: float = _active_enemy_rig.rig_height if _active_enemy_rig != null else 2.2
 	var spacing := EBCameraDirector.measure_spacing(player_rig, _active_enemy_rig)
 	player_rig.duel_spacing = spacing
@@ -692,7 +741,7 @@ func _submit_swipe(sw: Dictionary) -> void:
 func _on_combat_tap(pos: Vector2) -> void:
 	if combat.phase == EBTypes.CombatPhase.CLASH_QTE:
 		_on_clash_tapped()
-	elif combat.phase == EBTypes.CombatPhase.STAB_QTE and hud.stab_contains(pos):
+	elif hud.stab_contains(pos):
 		_on_stab_tapped()
 
 func _on_clash_tapped() -> void:
@@ -806,24 +855,38 @@ func _on_spell_impact() -> void:
 		cam_director.add_shake(0.34)
 
 func _on_stab_tapped() -> void:
-	if not _can_fight() or combat.phase != EBTypes.CombatPhase.STAB_QTE or not hud.stab_visible():
+	if not _can_fight() or not hud.stab_visible() or not _active_enemy_rig:
+		return
+	var spot := combat.stab_spot()
+	if not spot or _impact_frozen or _hit_stop_timer > 0.0:
 		return
 	var dmg: int = combat.tap_stab()
 	if dmg > 0:
-		player_rig.play_pose("exec_stab", 0.34, EBTypes.Dir8.UP)
+		input_router.cancel_shield_gesture()
+		_buffered_cut.clear()
+		player_rig.stab_at(_active_enemy_rig.stab_target(spot))
+		_active_enemy_rig.hold_opening()
+		_schedule_impact(0.055, EBSkinnedRig.STAB_CONTACT)
 		_project_stab()
 
 func _project_stab() -> void:
 	cam_director.stab_focus = combat.phase == EBTypes.CombatPhase.STAB_QTE and _active_enemy_rig != null
-	if not cam_director.stab_focus:
+	var spot := combat.stab_spot()
+	# Never show a blue button that cannot accept a tap. A second shoulder
+	# becomes actionable only once the previous bind or thrust has released.
+	if not spot or not _active_enemy_rig or _impact_frozen or _hit_stop_timer > 0.0:
 		hud.hide_stab()
 		return
-	var target := _active_enemy_rig.stab_target(combat.stab_targets_left)
+	var target := _active_enemy_rig.stab_target(spot)
 	var camera := cam_director.camera
 	if not camera.is_position_in_frustum(target):
 		hud.hide_stab()
 		return
-	hud.track_stab(camera.unproject_position(target), combat.phase_timer / EBCombatEngine.STAB_DURATION)
+	var optional := not cam_director.stab_focus
+	if optional and not hud.stab_visible():
+		sfx.play("opening", -14.0, 0.0)
+	var ratio := combat.opening_ratio() if optional else combat.phase_timer / EBCombatEngine.STAB_DURATION
+	hud.track_stab(camera.unproject_position(target), ratio, optional)
 
 func _on_scout_tapped() -> void:
 	if not _can_explore():
@@ -871,6 +934,8 @@ func _process_combat_events() -> void:
 					enemy_trail.clear_trail()
 					enemy_trail.emitting = _active_enemy_rig._pose in ["swing", "smash", "thrust"]
 					sfx.play_attack(m.kind, weight)
+					if m.get("beat") == EBEnemyCatalog.Motion.Beat.FINISH and m.kind != EBTypes.AttackKind.KICK:
+						sfx.voice.reaction(VoiceBeat.ATTACK)
 			"parry_success":
 				if not ev.starts_clash:
 					sfx.play("parry")
@@ -911,12 +976,17 @@ func _process_combat_events() -> void:
 			"shield_cracked_refuse":
 				hud.show_hit_result("盾已破，无法格挡")
 			"enemy_broken":
+				if ev.break_kind == EBTypes.BreakKind.STAB and _pending_cut.get("source") == "stab":
+					# The tapped knee or flank is still under the advancing tip.
+					# A timed-out QTE has no such strike, and staggers normally.
+					continue
 				if ev.break_kind == EBTypes.BreakKind.SHOCK:
 					# Let the spell land first. The vulnerable pose takes over
 					# after recoil, without replacing the damage callout.
 					continue
 				if _active_enemy_rig and not (ev.break_kind == EBTypes.BreakKind.PARRY and _active_enemy_rig._pose == "deflected"):
-					_active_enemy_rig.play_pose("staggered", float(ev["duration"]))
+					_active_enemy_rig.begin_stagger(ev.break_kind, float(ev.duration))
+				sfx.voice.reaction(VoiceBeat.HURT)
 				var lbl := "破防"
 				match int(ev["break_kind"]):
 					EBTypes.BreakKind.PARRY: lbl = "招架破防"
@@ -941,7 +1011,7 @@ func _process_combat_events() -> void:
 				hud.show_callout("拼刀成功", Color(1.0, 0.88, 0.38), 0.6)
 			"stab_started":
 				if _active_enemy_rig and _active_enemy_rig._pose != "deflected":
-					_active_enemy_rig.play_pose("staggered", EBCombatEngine.STAB_DURATION)
+					_active_enemy_rig.begin_stagger(EBTypes.BreakKind.PARRY, EBCombatEngine.STAB_DURATION)
 				hud.show_callout("点击破绽", Color("#8deaff"), 0.68)
 			"player_strike":
 				var q: int = int(ev["quality"])
@@ -950,11 +1020,9 @@ func _process_combat_events() -> void:
 					continue
 				if ev.source == "stab":
 					sfx.play("stab")
-					sfx.play("hit_heavy")
-					cam_director.add_shake(0.58)
-					_schedule_impact(0.055, 0.09)
-					var spot := _active_enemy_rig.stab_target(ev.weak_point) if _active_enemy_rig else mid_pos
-					vfx.spawn_sparks(spot, Color("#8deaff"), 14, 6.5, 0.055)
+					if combat.phase not in [EBTypes.CombatPhase.PHASE_TRANSITION, EBTypes.CombatPhase.GOD_KING_CHOICE]:
+						ev.point = _active_enemy_rig.stab_target(ev.weak_point) if _active_enemy_rig else mid_pos
+						_pending_cut = ev
 				elif q == EBTypes.HitQuality.FULL:
 					if combat.phase in [EBTypes.CombatPhase.PHASE_TRANSITION, EBTypes.CombatPhase.GOD_KING_CHOICE]:
 						continue
@@ -1002,8 +1070,9 @@ func _process_combat_events() -> void:
 				# Do not erase the stroke that crossed the HP threshold.
 				# Pay its remaining travel out of the insert, never out of
 				# the next reaction window. Spells have their own contact.
-				var lead := player_rig.contact_delay(player_rig._pose == "jump_finisher") - player_rig._pose_time
-				if player_rig._pose in ["swing", "jump_finisher"] and lead > 0:
+				var travel := EBSkinnedRig.STAB_CONTACT if player_rig._pose == "exec_stab" else player_rig.contact_delay(player_rig._pose == "jump_finisher")
+				var lead := travel - player_rig._pose_time
+				if player_rig._pose in ["swing", "jump_finisher", "exec_stab"] and lead > 0:
 					_interlude_length -= lead
 					_interlude_beat = -1
 					player_trail.emitting = true
@@ -1011,8 +1080,10 @@ func _process_combat_events() -> void:
 					_start_regroup()
 				if style == "god_king_arena":
 					_god_king_stage2_zoom = false
-				hud.set_cutscene_active(true, "%s    ·    阶段 %d" % [combat.enemy.name_zh, stage_n])
+				var talking: bool = sfx.voice.has_dialogue(stage_n) and _settings.subtitles
+				hud.set_cutscene_active(true, "" if talking else "%s    ·    阶段 %d" % [combat.enemy.name_zh, stage_n])
 			"cutscene_ended":
+				sfx.voice.clear_scene()
 				_interlude_length = 0.0
 				player_rig.cutscene_speed = 1.0
 				cam_director.cutscene_speed = 1.0
@@ -1062,7 +1133,7 @@ func _process_combat_events() -> void:
 		if not vulnerable and _active_enemy_rig._pose == "staggered":
 			_active_enemy_rig.play_pose("idle")
 		elif vulnerable and _active_enemy_rig._pose == "idle":
-			_active_enemy_rig.play_pose("staggered", combat.phase_timer)
+			_active_enemy_rig.begin_stagger(combat.break_kind, combat.phase_timer)
 
 func _begin_execution_and_victory(rewards: Dictionary) -> void:
 	if not _duel_active():
@@ -1249,12 +1320,12 @@ func _on_setting_changed(key: String, value: Variant) -> void:
 		save_manager.save_slot(_active_slot, progression)
 
 func _apply_setting(key: String, value: Variant) -> void:
-	_settings[key] = clampi(int(value), 0, 100) if key in ["music", "effects"] else bool(value)
+	_settings[key] = clampi(int(value), 0, 100) if key in ["music", "effects", "voice"] else bool(value)
 	progression.preferences[key] = _settings[key]
 	if key == "large_dodge":
 		hud.set_large_dodge(_settings.large_dodge)
-	if key in ["music", "effects"]:
-		sfx.set_levels(_settings.music, _settings.effects)
+	if key in ["music", "effects", "voice"]:
+		sfx.set_levels(_settings.music, _settings.effects, _settings.voice)
 	if key == "muted":
 		sfx.muted = _settings.muted
 		if not sfx.muted:

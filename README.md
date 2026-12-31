@@ -2,7 +2,7 @@
 
 一款用 Godot 4.8 开发的单机 3D 动作 RPG。沿城墙走上长桥，或从枯井潜入地牢。接敌后切入横屏决斗，看清来招，用划屏招架、举盾或闪避争取反击机会。
 
-**M3.5 · 试玩验收中**　[本地试玩](#本地试玩) · [开发进度](#开发进度) · [八系施法](docs/screenshots/m35/spell-schools.webp) · [格挡与招架实拍](docs/screenshots/m35/guard-parry.webp) · [六种机位](docs/screenshots/m35/duel-framing.jpg) · [素材与授权](assets/ASSETS_CREDITS.md)
+**M3.5 · 试玩验收中**　[本地试玩](#本地试玩) · [有声决斗实录](docs/screenshots/m35/duel-voices.mp4) · [八系施法](docs/screenshots/m35/spell-schools.webp) · [格挡与招架实拍](docs/screenshots/m35/guard-parry.webp) · [六种机位](docs/screenshots/m35/duel-framing.jpg) · [素材与授权](assets/ASSETS_CREDITS.md)
 
 ![地牢魔像举锤蓄力，玩家从低机位观察锤头和发力手](docs/screenshots/m35/golem-windup.webp)
 
@@ -12,13 +12,23 @@
 
 - **城堡与图鉴**：31 个交互点，10 处固定对战，覆盖剑盾、双刃、长柄、重盾锤和巨型对手。[35 名对手](docs/m35-opponents.txt)均可演示和试战，其中 25 名尚无地图遭遇。
 - **装备与成长**：146 件装备均有实物缩略图，其中 124 件为常规货品。武器 31 款、盾牌 9 款，8 种头盔基型搭配自制盔饰形成 31 套配置。
-- **本地验证**：14 套测试共 5,405 项检查通过。触摸输入回放共 66 战：新档 22 战，另用两套中高阶测试存档完成 44 战。[查看实测记录](docs/M35_REVIEW.md#验证记录)
+- **本地验证**：15 套测试共 5,659 项检查通过。触摸输入回放共 66 战：新档 22 战，另用两套中高阶测试存档完成 44 战。[查看实测记录](docs/M35_REVIEW.md#验证记录)
 
 **M4 仍暂停。** 仍需真人连续操作、混音与素材复核、长期成长平衡和 Android 真机验收。[查看未通过项](TODO.md#pre-m4)
 
 ## 游戏画面
 
 以下画面来自 macOS Metal 渲染。菜单和单个姿势使用独立测试角色取景；六帧对照来自一次连续的触摸输入回放。点击图片可查看大图。
+
+### 点破绽，抢在敌人前面出手
+
+[观看约 17 秒的有声回放（MP4）](docs/screenshots/m35/duel-voices.mp4) · [三次突刺的命中前后](docs/screenshots/m35/openings.webp)
+
+卫兵把盾拉向外侧、刺客提膝、魔像举锤时，留意身体上的蓝圈。点中可打断来招，造成两倍伤害，再反击 2.4 秒。每个阶段能抢断一次；不点，敌人照常出手。也能交替举盾、闪避和招架，完整防住一套后，按最后一招的防守方式获得反击机会。
+
+人形对手会在转阶段时说短句，偶尔有一问一答。巨兽、亡灵和机甲有各自的声音。对白用开放授权的真人录音重组音节，配原创中文字幕。[角色语音和字幕可分别调节](docs/screenshots/m35/voice-settings.webp)。
+
+![城门决斗中卫兵举盾拦路，镜头随旅人的回应拉开](docs/screenshots/m35/gate-dialogue.webp)
 
 ### 同时起手，什么时候该闪？
 
@@ -54,7 +64,7 @@
 点右下角「!」→「查看招式」直达附近对手，也可以在整备菜单打开「图鉴」。拖动模型换角度，点右侧招式单独演示，或切换阶段看整套连招。支持暂停、半速和[后撤起手](docs/screenshots/m35/codex-stepback.webp)。左图是城门卫兵的盾击，右图是尚未布置到地图的虚空潜行者。
 
 <p>
-  <a href="docs/screenshots/m35/codex-guard.webp"><img src="docs/screenshots/m35/codex-guard.webp" width="49%" alt="城门卫兵第二套连招，盾击亮红光时只能闪避"></a>
+  <a href="docs/screenshots/m35/codex-guard.webp"><img src="docs/screenshots/m35/codex-guard.webp" width="49%" alt="城门卫兵第二套连招，盾击可以抢在破绽时打断或向两侧闪开"></a>
   <a href="docs/screenshots/m35/codex-preview.webp"><img src="docs/screenshots/m35/codex-preview.webp" width="49%" alt="虚空潜行者的踢击前摇，图鉴注明仅预览、尚未开放"></a>
 </p>
 
@@ -90,6 +100,8 @@ godot --path .
 电脑端 `WASD` 行走，`Shift` 冲刺，拖动转向，`E` 或点光环交互，`Esc` 打开整备或暂停。决斗中鼠标划屏，`A/D` 闪避，空格举盾，`Q` 必杀，`R` 画符。触屏使用左侧摇杆、右侧转向和战斗图标。
 
 **练习一招**：从 Godot 调试版打开「图鉴」→「[试战设置](docs/screenshots/m35/practice.webp)」，选对手等级、阶段、开场连招和临时五槽装备，点「进入试战」。暂停可切换半速或按「再练一次」。试战不写档、不发奖励，退出回到原来的配装和位置。
+
+建议先选「黑铁魔像 → 阶段 1 → 连招 2」，开场举锤时点胸口蓝圈。再练「暗影刺客 → 连招 1」，躲开两刀后点[提起的膝盖](docs/screenshots/m35/codex-opening.webp)。标有「虚晃」的招式要等真正发力再招架。
 
 支持八向挥击、举盾滑出转攻击、长短闪避、连击和八系画符。阶段过场可按住快进。决斗期间不能交易、换装或改档。
 

@@ -89,6 +89,9 @@ var _btn_stab: EBIbIconButton
 var _letterbox_top: ColorRect
 var _letterbox_bot: ColorRect
 var _cutscene_caption: Label
+var _dialogue := HBoxContainer.new()
+var _speaker := Label.new()
+var _subtitle := Label.new()
 
 # Exploration pulsing target ring & compact label
 var _interact_ring_btn: EBIbIconButton
@@ -205,6 +208,24 @@ func _build_ui() -> void:
 	_cutscene_caption.add_theme_font_size_override("font_size", 26)
 	_cutscene_caption.add_theme_color_override("font_color", Color(0.98, 0.86, 0.56))
 	_cutscene_root.add_child(_cutscene_caption)
+
+	_dialogue.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_dialogue.offset_left = 132
+	_dialogue.offset_right = -132
+	_dialogue.offset_top = -86
+	_dialogue.alignment = BoxContainer.ALIGNMENT_CENTER
+	_dialogue.add_theme_constant_override("separation", 28)
+	_dialogue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dialogue.hide()
+	_cutscene_root.add_child(_dialogue)
+	for line in [_speaker, _subtitle]:
+		line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_dialogue.add_child(line)
+	_speaker.add_theme_font_size_override("font_size", 25)
+	_speaker.add_theme_color_override("font_color", Color("#f2cd81"))
+	_subtitle.add_theme_font_size_override("font_size", 34)
+	_subtitle.add_theme_color_override("font_color", Color("#fff9e9"))
 
 	_btn_ff = _make_icon(EBIbIconButton.IconKind.FAST_FORWARD, Vector2(96, 96))
 	_btn_ff.anchor_left = 1.0
@@ -863,6 +884,7 @@ func set_mode_combat(in_combat: bool) -> void:
 func set_cutscene_active(active: bool, caption: String = "", can_skip: bool = true) -> void:
 	_cutscene_root.visible = active
 	_cutscene_caption.text = caption
+	set_dialogue("", "")
 	_btn_ff.visible = active and can_skip
 	_player_frame.visible = not active
 	_p_meta_lbl.visible = not active
@@ -883,6 +905,12 @@ func set_cutscene_active(active: bool, caption: String = "", can_skip: bool = tr
 	_btn_super.visible = not active
 	_btn_magic.visible = not active
 
+func set_dialogue(speaker: String, text: String) -> void:
+	_dialogue.visible = _cutscene_root.visible and not text.is_empty()
+	_cutscene_caption.visible = not _dialogue.visible
+	_speaker.text = speaker
+	_subtitle.text = text
+
 func fast_forward_held() -> bool:
 	return _btn_ff.is_held()
 
@@ -896,7 +924,10 @@ func set_large_dodge(enabled: bool) -> void:
 	_btn_dodge_r.offset_left = -40.0 - extent
 	_btn_dodge_r.offset_right = -40.0
 
-func track_stab(screen_pos: Vector2, ratio: float) -> void:
+func track_stab(screen_pos: Vector2, ratio: float, optional := false) -> void:
+	# A windup opening is optional. Route through swipe classification so
+	# a parry that begins on the marker still works. A won QTE owns presses.
+	_btn_stab.mouse_filter = Control.MOUSE_FILTER_IGNORE if optional else Control.MOUSE_FILTER_STOP
 	_btn_stab.charge_ratio = clampf(ratio, 0.0, 1.0)
 	_btn_stab.global_position = screen_pos - _btn_stab.size * 0.5
 	_btn_stab.visible = not _cutscene_root.visible
@@ -966,8 +997,12 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 			if move.dodge_safe != EBTypes.DodgeSide.EITHER:
 				evade = "向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪"
 			warning = ("无法招架   ·   格挡或" if eng.player_shield_hp > 0 else "盾已破，") + evade
+		var ink := Color("#ffd087") if move.blockable else Color("#ff9586")
+		if eng.opening_ratio() > 0.0:
+			warning = "点蓝圈打断" if move.blockable else "点蓝圈打断   ·   或闪避"
+			ink = Color("#85e9ff")
 		_e_stun_lbl.text = warning
-		_e_stun_lbl.add_theme_color_override("font_color", Color("#ffd087") if move.blockable else Color("#ff9586"))
+		_e_stun_lbl.add_theme_color_override("font_color", ink)
 		_e_stun_lbl.visible = not warning.is_empty()
 
 	# Update forged metallic icon states (ZERO text clutter!)
@@ -988,7 +1023,7 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 	for button in [_btn_shield, _btn_dodge_l, _btn_dodge_r, _btn_magic, _btn_super]:
 		button.visible = regular
 
-	if eng.phase != EBTypes.CombatPhase.STAB_QTE:
+	if eng.stab_spot() == 0:
 		hide_stab()
 
 func _update_enemy_effects(eng: EBCombatEngine) -> void:

@@ -324,7 +324,7 @@ static func _pack(
 	var body := EBAssetRegistry.enemy_visual_profile(id, archetype)
 	var height := float(EBAssetRegistry.CHARACTERS[body.model].height) * float(body.scale)
 	var weight := Motion.load_for(height, archetype, body.weapon)
-	Motion.pace(chains, archetype, weight)
+	Motion.pace(chains, archetype, weight, id)
 	return {
 		"id": id,
 		"weight": weight,

@@ -20,12 +20,18 @@ var _duration := 0.0
 var _height := 0.0
 var _mounts: Dictionary[Node3D, AABB] = {}
 var _shadow := MeshInstance3D.new()
+var _opening := EBIbIconButton.new()
 
 func _ready() -> void:
 	super()
 	# Advance the skeleton exactly once, on the same clock as the cues.
 	_rig.set_process(false)
 	visibility_changed.connect(_on_visibility)
+	_opening.kind = EBIbIconButton.IconKind.STAB_RETICLE
+	_opening.size = Vector2(78, 78)
+	_opening.hide()
+	add_child(_opening)
+	_opening.mouse_filter = MOUSE_FILTER_IGNORE
 	# A soft footprint keeps the backstep readable even when paused in the
 	# air. It lives on the stone, with no extra shadow map in the inspector.
 	var falloff := GradientTexture2D.new()
@@ -118,6 +124,7 @@ func play_moves(moves: Array, single := -1) -> void:
 	progress_changed.emit(0.0)
 
 func stop() -> void:
+	_opening.hide()
 	phase = Phase.IDLE
 	paused = false
 	move_index = -1
@@ -180,3 +187,14 @@ func _process(delta: float) -> void:
 		_cam.size = target
 	elif phase == Phase.IDLE:
 		_cam.size = lerpf(_cam.size, target, 1.0 - exp(-delta * 5.0))
+	_show_opening()
+
+func _show_opening() -> void:
+	var ratio := 0.0
+	if phase == Phase.WINDUP:
+		ratio = EBEnemyCatalog.Motion.opening_ratio(_moves[move_index], _remaining)
+	_opening.visible = ratio > 0.0
+	if _opening.visible:
+		var joint := _rig.stab_target(_moves[move_index].opening)
+		_opening.position = _cam.unproject_position(joint) * size / Vector2(_viewport.size) - _opening.size * 0.5
+		_opening.charge_ratio = ratio

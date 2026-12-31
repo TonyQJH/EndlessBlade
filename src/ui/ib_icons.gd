@@ -310,15 +310,21 @@ func _draw_fast_forward(c: Vector2, r: float, glow_wave: float) -> void:
 		draw_colored_polygon(tri, col)
 
 func _draw_stab_reticle(c: Vector2, r: float, glow_wave: float) -> void:
-	var pulse_r := r * (0.86 + glow_wave * 0.16)
-	draw_circle(c, pulse_r, Color(0.20, 0.75, 1.0, 0.22))
-	draw_arc(c, pulse_r, 0.0, TAU, 48, Color("#0f334b"), 7.0, true)
-	draw_arc(c, pulse_r, -PI * 0.5, TAU * charge_ratio - PI * 0.5, 48, Color("#8deaff"), 4.5, true)
-	draw_arc(c, r * 0.55, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.92), 2.5, true)
-	draw_circle(c, r * 0.16, Color(0.85, 0.98, 1.0, 0.98))
-	for i in range(4):
-		var a := float(i) * PI * 0.5
-		draw_line(c + Vector2(cos(a), sin(a)) * (r * 0.30), c + Vector2(cos(a), sin(a)) * (r * 0.78), Color(0.75, 0.95, 1.0, 0.95), 3.0, true)
+	# Keep the touch radius stationary. The inner ring contracts onto the
+	# exposed joint, while the outer arc shows the actual remaining time.
+	var radius := r * 0.95
+	var width := maxf(2.5, r * 0.067)
+	var inner := r * (0.34 + 0.32 * charge_ratio)
+	draw_circle(c, radius, Color(0.01, 0.19, 0.34, 0.32))
+	draw_arc(c, radius, 0.0, TAU, 56, Color("#052237"), width * 2.1, true)
+	draw_arc(c, radius, -PI * 0.5, TAU * charge_ratio - PI * 0.5, 56, Color("#87ecff"), width, true)
+	draw_arc(c, inner, 0.0, TAU, 48, Color(0.22, 0.71, 1.0, 0.36), width * 2.4, true)
+	draw_arc(c, inner, 0.0, TAU, 48, Color.WHITE, width * 0.60, true)
+	draw_circle(c, r * (0.16 + 0.09 * glow_wave), Color(0.1, 0.67, 1.0, 0.60))
+	draw_circle(c, r * 0.10, Color.WHITE)
+	for i in 4:
+		var axis := Vector2.from_angle(PI * i * 0.5)
+		draw_line(c + axis * (radius - width), c + axis * (radius + width), Color.WHITE, width, true)
 
 func _draw_clash_reticle(c: Vector2, r: float, glow_wave: float) -> void:
 	var pulse_r := r * (0.88 + glow_wave * 0.14)

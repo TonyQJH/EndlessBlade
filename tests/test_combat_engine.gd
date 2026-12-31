@@ -262,6 +262,65 @@ static func _test_interrupts(t: RefCounted, move: Dictionary, clash_move: Dictio
 			"Modal phase %s cannot be bypassed with combat input" % locked)
 		paused.choose_god_king_offer(false)
 
+static func _test_openings(t: RefCounted, slash: Dictionary) -> void:
+	var smash: Dictionary = EBEnemyCatalog.build_enemy("iron_golem").chains[1][0]
+	var phases := EBTypes.CombatPhase
+	for hz in [30, 60, 120]:
+		var dt := 1.0 / float(hz)
+		var e := _battle([[smash]])
+		_tick(e, 0.85, dt)
+		t.expect(e.phase == phases.ENEMY_WINDUP and e.tap_stab() == 0, "Early taps cannot pre-pay a weak point")
+		_tick(e, e.phase_timer - 0.36, dt)
+		t.expect(e.stab_spot() == EBEnemyCatalog.Motion.Spot.CHEST and e.begin_magic_draw()
+			and e.tap_stab() == 0, "A rune owns input over a live opening at %d Hz" % hz)
+		e.cancel_magic_draw()
+		t.expect(e.tap_stab() == 160 and e.tap_stab() == 0 and e.stats.stabs == 1
+			and e.phase == phases.BREAK_WINDOW and e.break_kind == EBTypes.BreakKind.STAB,
+			"One interrupt, double damage and one new break at %d Hz" % hz)
+		_tick(e, e.phase_timer + 0.55 + smash.windup - 0.36, dt)
+		t.expect(e.phase == phases.ENEMY_WINDUP and e.stats.damage_taken == 0
+			and e.tap_stab() == 0, "No late enemy hit or second intercept in the same stage")
+		e.restart_battle()
+		e._pending_chill = 1
+		_tick(e, 0.85, dt)
+		var cold := e.phase_timer
+		_tick(e, cold - 0.36, dt)
+		t.expect(cold > smash.windup and e.opening_ratio() > 0, "Restart clears the lock; opening follows frost timing")
+		_tick(e, 0.34, dt)
+		t.expect(e.tap_stab() == 0, "Too late to interrupt at %d Hz" % hz)
+		_tick(e, 0.02 + e.current_move.active * EBCombatEngine.IMPACT_FRACTION, dt)
+		t.expect(e.stats.damage_taken > 0 and e.break_kind == EBTypes.BreakKind.NONE,
+			"Ignoring the opening never pauses or cancels an attack")
+
+	var threshold := _battle([[smash]], {}, {"max_hp": 300})
+	threshold.step(0.85 + smash.windup - 0.36)
+	t.expect(threshold.tap_stab() == 160 and threshold.phase == phases.PHASE_TRANSITION,
+		"Threshold beats the bonus opening")
+	threshold.step(threshold.phase_timer + 0.55)
+	threshold.step(threshold.phase_timer - 0.36)
+	t.expect(threshold.tap_stab() == 140 and threshold.phase == phases.VICTORY
+		and _events(threshold, "battle_victory").size() == 1, "Next stage restores the opening; lethal stab settles once")
+
+	for dodge_last in [true, false]:
+		var mixed := _battle([[slash, slash]])
+		mixed.step(0.85)
+		for dodge in [not dodge_last, dodge_last]:
+			mixed.step(slash.windup - 0.10)
+			if dodge:
+				mixed.press_dodge(EBTypes.DodgeSide.RIGHT)
+			else:
+				mixed.set_block(true)
+			mixed.step(0.10 + slash.active + slash.recovery)
+		var kind := EBTypes.BreakKind.DODGE if dodge_last else EBTypes.BreakKind.BLOCK
+		t.expect(mixed.break_kind == kind and mixed.stats.blocks == 1 and mixed.stats.dodges == 1,
+			"Clean mixed defense earns the final defense's break")
+	var wounded := _battle([[slash, slash]])
+	wounded.step(0.85 + slash.windup + slash.active + slash.recovery)
+	wounded.set_block(true)
+	wounded.step(slash.windup + slash.active + slash.recovery)
+	t.expect(wounded.stats.damage_taken > 0 and wounded.phase == phases.NEUTRAL,
+		"Taking the first hit and blocking only the last cannot earn a clean chain")
+
 static func _test_damage_order(t: RefCounted) -> void:
 	# The fifth tick is lethal at 5/3s. Schedule a lethal strike either side of it or exactly on it.
 	for offset in [-0.01, 0.0, 0.01]:
@@ -474,6 +533,7 @@ static func run(t: RefCounted) -> void:
 
 	_test_timing(t, slash_move)
 	_test_interrupts(t, slash_move, clash_move)
+	_test_openings(t, slash_move)
 	_test_damage_order(t)
 	_test_rewards(t, slash_move)
 	_test_spell_scaling(t)

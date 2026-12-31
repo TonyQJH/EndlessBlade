@@ -4,6 +4,8 @@ extends Node
 ## CC0 audio clips plus synthesized effects.
 
 const SAMPLE_RATE := 22050
+const DuelVoice := preload("res://src/audio/duel_voice.gd")
+var voice := DuelVoice.new()
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _bgm_player: AudioStreamPlayer
@@ -12,10 +14,13 @@ var _next_player := 0
 var _alternate_step := false
 var _music_db := 0.0
 var _effects_db := 0.0
+var _duck_db := 0.0
 var muted: bool = false:
 	set(value):
 		muted = value
+		voice.silent = muted
 		if muted:
+			voice.stop()
 			stop_bgm()
 			for player in _players:
 				player.stop()
@@ -79,6 +84,7 @@ const CC0_BGM_PATHS := {
 }
 
 func _ready() -> void:
+	add_child(voice)
 	for i in range(12):
 		var p := AudioStreamPlayer.new()
 		p.bus = "Master"
@@ -91,6 +97,7 @@ func _ready() -> void:
 	_load_cc0_and_synth()
 
 func _exit_tree() -> void:
+	voice.clear_scene()
 	stop_bgm()
 	for player in _players:
 		player.stop()
@@ -129,13 +136,46 @@ func _load_cc0_and_synth() -> void:
 	_streams["spell_light"] = _make_chord(0.72, [659.25, 987.77, 1318.51, 1975.53])
 	_streams["spell_dark"] = _make_chord(0.78, [98.0, 146.83, 196.0, 233.08])
 	_streams["super"] = _make_chord(0.52, [220.0, 330.0, 440.0, 660.0])
-	_streams["phase_horn"] = _make_chord(0.70, [110.0, 164.81, 220.0])
+	_streams["opening"] = _make_metallic_ring(0.17, 1540.0, 2240.0)
 
-func set_levels(music: int, effects: int) -> void:
+func set_levels(music: int, effects: int, voices := 100) -> void:
 	_music_db = linear_to_db(clampf(music / 100.0, 0.0001, 1.0))
 	_effects_db = linear_to_db(clampf(effects / 100.0, 0.0001, 1.0))
+	voice.gain_db = linear_to_db(clampf(voices / 100.0, 0.0001, 1.0))
+	if voices == 0:
+		voice.stop()
 	if _bgm_player:
-		_bgm_player.volume_db = _music_db + (-15.0 if _bgm_mode == "explore" else -12.0)
+		_update_music_level()
+
+func _process(dt: float) -> void:
+	# Only pull the score down during a prominent vocal. Preserve attack
+	# transients; restore the music gradually without changing preferences.
+	var target := -6.0 if voice.playing and voice.volume_db > -9.0 else 0.0
+	if target != _duck_db:
+		_duck_db = move_toward(_duck_db, target, dt * (66.0 if target < _duck_db else 16.0))
+		_update_music_level()
+
+func _update_music_level() -> void:
+	_bgm_player.volume_db = _music_db + _duck_db + (-15.0 if _bgm_mode == "explore" else -12.0)
+
+func reset_duel() -> void:
+	voice.clear_scene()
+	_duck_db = 0.0
+	_update_music_level()
+	for p in _players:
+		p.stop()
+
+func drain_for_close() -> void:
+	# stop() queues deletion on the mixer thread. Observe its last references
+	# without retaining them or relying on an accelerated simulation timer.
+	var pending: Array[WeakRef] = []
+	for player: AudioStreamPlayer in _players + [_bgm_player, voice]:
+		if player.has_stream_playback():
+			pending.append(weakref(player.get_stream_playback()))
+	muted = true
+	var deadline := Time.get_ticks_msec() + 200
+	while Time.get_ticks_msec() < deadline and pending.any(func(ref: WeakRef): return ref.get_ref() != null):
+		await get_tree().process_frame
 
 func play_bgm(mode: String) -> void:
 	if muted or _bgm_mode == mode or not CC0_BGM_PATHS.has(mode):
@@ -149,7 +189,7 @@ func play_bgm(mode: String) -> void:
 				st = st.duplicate() as AudioStreamMP3
 				(st as AudioStreamMP3).loop = true
 			_bgm_player.stream = st
-			_bgm_player.volume_db = _music_db + (-15.0 if mode == "explore" else -12.0)
+			_update_music_level()
 			_bgm_player.play()
 
 func stop_bgm() -> void:
@@ -166,32 +206,33 @@ func play_attack(kind: int, weight := 0.0) -> void:
 	var cue: String = ATTACK_SFX[kind]
 	play(cue, -8.0 if cue == "grunt_attack" else -3.0, 0.035, 1.04 - 0.24 * weight)
 
-static func phase_cue(model: String, style: String) -> String:
-	if model in ["wraith", "skeleton_warrior"]:
-		return "demon_howl"
+func play_phase(style: String) -> void:
+	# Foley only. Speech and creature calls have their own timed channel.
 	match style:
-		"sidestep": return "dodge"
-		"cross": return "parry"
-		"flourish": return "heavy_slash"
-		"brace": return "shield_block"
-		"wall": return "shield_rush"
-	return "demon_roar" if style in ["roar", "fury_roar"] else "phase_horn"
-
-func play_phase(model: String, style: String) -> void:
-	var cue := phase_cue(model, style)
-	play(cue, -5.0 if cue == "demon_howl" else (-2.0 if cue == "demon_roar" else -4.0))
+		"sidestep": play("dodge", -11.0)
+		"cross": play("parry", -12.0)
+		"flourish", "fury_roar": play("heavy_slash", -11.0)
+		"brace", "retreat": play("shield_block", -12.0)
+		"wall": play("shield_rush", -10.0)
+		"roar", "plant": play("step_alt", -7.0, 0.02, 0.70)
+		_: play("equip", -12.0)
 
 func play_step() -> void:
 	play("step_alt" if _alternate_step else "step", -10.0, 0.04)
 	_alternate_step = not _alternate_step
 
 func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06, pitch := 1.0) -> void:
-	if muted or _effects_db <= -79.9 or not _streams.has(sfx_name):
+	var vocal := sfx_name in ["grunt_attack", "grunt_pain", "demon_roar", "demon_howl"]
+	var gain := voice.gain_db if vocal else _effects_db
+	if muted or gain <= -79.9 or not _streams.has(sfx_name):
 		return
 	var p: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
 	p.stream = _streams[sfx_name]
-	p.volume_db = volume_db + _effects_db
+	# These short swishes peak much higher than their integrated level.
+	# Leave room for the impact and grunt immediately behind the swing.
+	var trim := 6.0 if sfx_name in ["slash", "heavy_slash", "stab"] else 2.5
+	p.volume_db = volume_db + gain - trim
 	# The bind and a normal parry share one recording. A lower, longer
 	# strike distinguishes a bind without layering the same transient.
 	p.pitch_scale = (0.78 if sfx_name == "clash" else pitch) + randf_range(-pitch_jitter, pitch_jitter)

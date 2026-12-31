@@ -766,6 +766,10 @@ func _test_rune_and_qte() -> void:
 			_expect(_issued_cues(cursor, ["clash_tap"]) and game.vfx._active_fx.size() == bursts + 1
 				and game.combat.clash_taps == EBCombatEngine.CLASH_TAPS_NEEDED,
 				"Count all simultaneous taps but issue only one accent and flash")
+			# The preceding taps were intentionally submitted in one input
+			# batch; let the original blade contact resolve before the thrust.
+			for frame in 11:
+				game._physics_process(1.0 / 60)
 			game.cam_director._process(1.0)
 			game._project_stab()
 			var target := game.hud._btn_stab.get_global_rect()
@@ -777,12 +781,23 @@ func _test_rune_and_qte() -> void:
 			var spot := game._active_enemy_rig.stab_target(2)
 			_tap(game.hud._btn_stab)
 			_expect(game.combat.stab_targets_left == 1 and game.combat.enemy_hp < hp
-				and target.get_center().distance_to(game.hud._btn_stab.get_global_rect().get_center()) > 10.0,
-				"A real touch hits the moving target once and switches shoulders")
+				and not game.hud.stab_visible(), "A tap spends one mark; the other is not shown while the blade is busy")
 			game._step_combat(0.01)
+			_expect(_issued_cues(cursor, ["stab"]) and game._pending_cut.point.is_equal_approx(spot)
+				and game.hud._e_hp_lbl.text == "%d / %d" % [hp, game.combat.enemy_max_hp],
+				"The sword leaves before the sound of impact and health change")
+			for frame in 8:
+				game._physics_process(1.0 / 60)
+				if not game._impact_frozen:
+					game.player_rig.advance_pose(1.0 / 60)
+					game._process(1.0 / 60)
 			_expect(game.vfx._active_fx.back().origin.is_equal_approx(spot), "The burst follows the tapped shoulder, not the next target")
-			_expect(_issued_cues(cursor, ["stab", "hit_heavy"]) and is_equal_approx(game.cam_director._shake_trauma, 0.58),
+			_expect(game._impact_frozen and _issued_cues(cursor, ["stab", "hit_heavy"]) and is_equal_approx(game.cam_director._shake_trauma, 0.58),
 				"One weak point produces one thrust, one heavy hit and one camera kick")
+			for frame in 5:
+				game._physics_process(1.0 / 60)
+			_expect(game.hud.stab_visible() and target.get_center().distance_to(
+				game.hud._btn_stab.get_global_rect().get_center()) > 10.0, "A usable mark appears on the opposite shoulder after hit stop")
 			game._step_combat(1.9)
 			_expect(game._active_enemy_rig._pose == "staggered", "Stab timeout enters break")
 			game._step_combat(2.5)

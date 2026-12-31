@@ -56,3 +56,13 @@ Source clips below are in `assets/audio/cc0/`. The Vorbis files were renamed, no
 - rubberduck, [80 CC0 RPG SFX](https://opengameart.org/content/80-cc0-rpg-sfx): `spell_01` / `spell_02` → `spell_ice.ogg` / `spell_heal.ogg`.
 - bonebrah, [Stone Door](https://opengameart.org/content/stone-door): `stone_door` → `gate_grind.ogg`.
 - qubodup, [Liquid Bottle Drink Set](https://opengameart.org/content/liquid-bottle-drink-set): `bottle-shake-02.flac` / `swallow-01.flac` → `potion_pickup.wav` / `potion_drink.wav` (converted to mono 22.05 kHz PCM, peak normalized).
+
+## Duel voices — edited from CC0 recordings
+
+The 31 mono Vorbis cues in `assets/audio/voices/` are offline edits made by [`prepare_voices.py`](../tools/import/prepare_voices.py). The 10 spoken cues rearrange recorded syllables to suggest an invented language. Their Chinese lines were written for this game; they are not translations of the source recordings. The performers did not record these scenes for this project.
+
+- Manuel Senfft, submitted by Andrettin, [Proto-Germanic Voices](https://opengameart.org/content/proto-germanic-voices) (CC0). `attack_01–03`, `selected_02`, `annoyed_01–02`, `acknowledge_03–04`, `ready` → `gate`, `reply`, `stand`, `pursue`, `watch`, `steel`, `oath`, `yield`, `defy`, `last`.
+- HaelDB, [Male Grunt/Yelling sounds](https://opengameart.org/content/male-gruntyelling-sounds) (CC0 option). `yelling sounds.zip`: `3grunt4`, `3grunt2`, `3grunt6`, `yell6`, `yell3`, `yell5` → `helm_*`, `hall_*`.
+- ArcadeParty, [Zombie / Skeleton / Monster Voice Effects](https://opengameart.org/content/zombie-skeleton-monster-voice-effects) (CC0). `Voice Effects Zombie-Skeleton-Monster Human Male.zip`: human and zombie efforts and falls → `effort`, `exhale`, `wound`, `fall`, `snarl`, `rasp`, `rattle`, `growl`, `iron`. Additional layers with the VibeAssets `demon_roar` and `demon_howl` recordings credited above → `stone`, `quarry`, `feral`, `fang`, `hollow`, `echo`.
+
+The script specifies cuts, layering, pitch, filtering, room reflections and encoding. The source archives are not bundled. [Rebuild instructions](../docs/ASSETS_MANIFEST.md#重新生成派生资源).

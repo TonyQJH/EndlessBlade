@@ -18,6 +18,75 @@ var step: float
 var staff: float
 var floor_weight: float
 
+## Preserve the reason the guard opened. A missed cut carries the shoulder
+## forward; a shield stops it cold; a parry sends the hands apart.
+func stagger(kind: int, elapsed: float, remaining: float, family: int, weight: float) -> void:
+	var sway := sin(elapsed * lerpf(6.7, 3.5, weight))
+	var catch := sin(PI * smoothstep(0.0, 0.49 + weight * 0.24, elapsed))
+	var recover := 1.0 - smoothstep(0.0, 0.28, remaining)
+	var drop := 0.18 + 0.18 * weight
+	turn = 0.0
+	step = 0.0
+	staff = 0.75
+	floor_weight = 0.0
+	crouch = -0.09 - drop * catch
+	offset = Vector3(0.05 * sway, 0.0, -0.05)
+	head = Vector3(-0.16 + 0.08 * sway, -0.16, 0.06)
+	spine = Vector3(0.18, 0.15 * sway, 0.09 * sway)
+	right = Vector3(-0.70, -0.62, -0.16)
+	right_fore = Vector3(-0.33, -0.40, 0.74)
+	left = Vector3(0.75, -0.65, -0.20)
+	left_fore = Vector3(0.46, -0.30, 0.64)
+	blade = Vector3(-0.79, -0.30, 0.40)
+	match kind:
+		EBTypes.BreakKind.DODGE:
+			spine = Vector3(0.49 + 0.33 * catch, -0.42, -0.15 * sway)
+			offset.z = 0.12 + 0.23 * catch
+			step = catch
+			right.z = 0.82
+			left.z = -0.87
+			blade = Vector3(-0.59, -0.53, 0.76)
+		EBTypes.BreakKind.BLOCK:
+			offset.z -= 0.20 * catch
+			spine = Vector3(-0.20 - 0.17 * catch, 0.47, -0.10)
+			right_fore.y = 0.38 + 0.42 * catch
+			blade.y = 0.38 + 0.30 * catch
+		EBTypes.BreakKind.STAB:
+			# Absorb the thrust, then buckle. Let the guard drop instead
+			# of presenting an intact shield during the counter window.
+			var fold := smoothstep(0.04, 0.28, elapsed)
+			spine.x = lerpf(-0.48, 0.42 + 0.23 * catch, fold)
+			spine.z = 0.21 * fold
+			offset.z -= 0.19 * catch
+			crouch -= 0.10
+			left = Vector3(0.76, -0.85, -0.48)
+			left_fore = Vector3(0.80, -0.55, 0.18)
+		EBTypes.BreakKind.SHOCK, EBTypes.BreakKind.SUPER:
+			var jolt := sin(elapsed * 34.0) * exp(-elapsed * 2.8)
+			spine.x = -0.23 + 0.14 * jolt
+			head.z += 0.25 * jolt
+			right.y = -0.16 + jolt * 0.30
+			left.y = -0.16 - jolt * 0.30
+		_:
+			spine.x = -0.23 - 0.25 * catch
+			head.x -= 0.26 * catch
+			right.y = -0.27 + 0.53 * catch
+			left.y = -0.24 + 0.36 * catch
+			blade.y = 0.17 + 0.65 * catch
+	if family == EBTypes.EnemyArchetype.POLEARM:
+		# Roll the long haft down, clear of the exposed shoulder.
+		blade.x = 0.91
+		blade.y *= 0.23
+		right.y -= 0.54
+		staff = 0.18
+	turn = -0.22 * spine.y
+	spine *= 1.0 - recover * 0.80
+	offset *= 1.0 - recover
+	crouch = lerpf(crouch, -0.04, recover)
+	right = right.lerp(Vector3(-0.42, -0.80, 0.18), recover)
+	left = left.lerp(Vector3(0.45, -0.79, 0.28), recover)
+	blade = blade.lerp(Vector3(-0.49, 0.76, 0.44), recover)
+
 func sample(style: String, t: float, weight: float) -> void:
 	# Lose balance, find a footing, answer the opponent, then reset.
 	var recoil := smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.16, 0.46, t))

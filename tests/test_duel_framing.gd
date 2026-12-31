@@ -96,7 +96,18 @@ func _check_tells(errors: Array[String]) -> void:
 				rig.play_pose("idle")
 				Sample._advance(rig, 0.3)
 				rig.begin_windup(move)
-				Sample._advance(rig, move.windup)
+				if move.get("opening", 0):
+					for fraction in [0.35, 0.25, 0.20]:
+						Sample._advance(rig, move.windup * fraction)
+						if EBEnemyCatalog.Motion.opening_ratio(move, move.windup - rig._pose_time) <= 0.0:
+							continue
+						var joint := rig.stab_target(move.opening)
+						var mark := camera.unproject_position(joint) / Vector2(view.size)
+						if not camera.is_position_in_frustum(joint) or not Rect2(0.06, 0.14, 0.88, 0.70).has_point(mark):
+							errors.append("stage %d weak point %d hidden at %s" % [stage, move.opening, mark])
+					Sample._advance(rig, move.windup * 0.20)
+				else:
+					Sample._advance(rig, move.windup)
 				# Check the physical tell on a limb, shield or blade, not
 				# the far tip alone: an overhead weapon can leave the frame.
 				var signal_pos := rig._telegraph_light.global_position

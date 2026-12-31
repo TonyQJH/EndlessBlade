@@ -47,6 +47,7 @@ var pitch: float = -0.24
 var cutscene_speed := 1.0
 var stab_focus := false
 var break_focus := false
+var dialogue_focus := 0.0
 var duel_stage := 1
 
 var _duel_cam_pos: Vector3 = Vector3.ZERO
@@ -283,6 +284,7 @@ func set_clash_zoom(active: bool) -> void:
 	mode = CamMode.CLASH_ZOOM if active else CamMode.DUEL
 
 func enter_mid_battle_cutscene(enemy_pos: Vector3, enemy_height := 2.2, style := "retreat", duration := 2.38) -> void:
+	dialogue_focus = 0.0
 	_cutscene_center = enemy_pos
 	_cutscene_height = enemy_height
 	_cutscene_clock = 0.0
@@ -301,6 +303,7 @@ func enter_execution_camera(enemy_pos: Vector3, enemy_height := 2.2, duration :=
 
 func return_to_duel() -> void:
 	cutscene_speed = 1.0
+	dialogue_focus = 0.0
 	_entry_left = 0.0
 	_slam_left = 0.0
 	_kick = Vector2.ZERO
@@ -311,6 +314,7 @@ func return_to_duel() -> void:
 
 func return_to_explore() -> void:
 	cutscene_speed = 1.0
+	dialogue_focus = 0.0
 	_kick = Vector2.ZERO
 	_shake_trauma = 0.0
 	stab_focus = false
@@ -436,6 +440,17 @@ func _process(dt: float) -> void:
 			var radial := (-_cutscene_fwd * cos(ang) + _cutscene_right * sin(ang)).normalized()
 			desired_pos = _cutscene_center + radial * dist + Vector3.UP * _cutscene_height * lift
 			desired_look = _cutscene_center + _cutscene_fwd * (0.06 + 0.25 * close) + Vector3.UP * (_cutscene_height * aim)
+			if dialogue_focus > 0.0:
+				# Come up to the eyes of the speaking fighter.
+				desired_look.y = lerpf(desired_look.y, _cutscene_center.y + _cutscene_height * 0.80, dialogue_focus)
+				lens -= 4.0 * dialogue_focus
+			elif dialogue_focus < 0.0:
+				# Give the reply a two-shot without crossing the duel axis.
+				var pair := _cutscene_center.lerp(_follow_target.global_position, 0.48)
+				var eye := pair + _cutscene_right * 3.05 + Vector3.UP * 1.57
+				desired_pos = desired_pos.lerp(eye, -dialogue_focus)
+				desired_look = desired_look.lerp(pair + Vector3.UP * 1.46, -dialogue_focus)
+				lens = lerpf(lens, 47.5, -dialogue_focus)
 			desired_pos = desired_pos.lerp(_stage_eye(push), out)
 			desired_look = desired_look.lerp(_duel_look_at.lerp(_zoom_look_at, push), out)
 			desired_bank = _duel_bank * lerpf(1.85, 1.0 + 0.55 * push, out)

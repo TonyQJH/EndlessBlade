@@ -133,18 +133,20 @@
 
 ---
 
-## 七、音频（30 个文件，另有运行时合成音效）
+## 七、音频（30 个基础文件、31 条角色声轨，另有运行时合成音效）
 
 | 分类 | 文件 (`assets/audio/cc0/`) | 用途 | 来源 | 状态 |
 |---|---|---|---|---|
 | 剑斗核心 | `parry_ring.mp3` / `armor_hit.mp3` / `flesh_hit.mp3` / `sword_whoosh.mp3` / `heavy_whoosh.mp3` / `stab_swish.mp3` | 招架金属长鸣、板甲命中、肉体斩击、轻重挥砍、突刺 | VibeAssets Swordopus (CC0) | `[x]` 已入库 |
-| 怪物与人声 | `demon_roar.mp3` / `demon_howl.mp3` / `grunt_attack.mp3` / `grunt_pain.mp3` / `punch_thud.wav` | 2/3 & 1/3 血巨兽咆哮、死神嚎叫、挥刀呐喊、受击闷哼、重拳顿击 | VibeAssets (`pknjjavj12`/`ya6b7su0e1`/`6xdsnxfatd`/`nkhyvoyy09`/`vu1rwpe16f`) | `[x]` 已入库 |
+| 怪物与人声 | `demon_roar.mp3` / `demon_howl.mp3` / `grunt_attack.mp3` / `grunt_pain.mp3` / `punch_thud.wav` | 巨兽咆哮和亡灵嚎叫的合成底层、挥刀呐喊、受击闷哼、重拳顿击 | VibeAssets (`pknjjavj12`/`ya6b7su0e1`/`6xdsnxfatd`/`nkhyvoyy09`/`vu1rwpe16f`) | `[x]` 已入库 |
 | 魔法采样 | `spell_fire.mp3` / `spell_shock.mp3` / `spell_ice.ogg` / `spell_heal.ogg` | 火、雷、冰、治疗 | VibeAssets、rubberduck | `[x]` 已入库 |
 | 行走与装备 | `footstep_stone.ogg` / `footstep_stone_alt.ogg` / `equip_metal.ogg` / `ui_click.ogg` | 交替脚步、换装、选项和物品选择 | Kenney | `[x]` 已入库 |
 | 城堡交互 | `chest_open.ogg` / `coin_clink.ogg` / `gate_grind.ogg` / `potion_pickup.wav` / `potion_drink.wav` | 开箱、拾金、开门、拾取和饮用药水 | Kenney、bonebrah、qubodup | `[x]` 已入库 |
 | 盾牌 | `shield_metal.ogg` / `shield_crack.ogg` | 格挡时叠加顿击，破盾时播放木材断裂声 | rubberduck | `[x]` 已入库 |
-| 程序合成 | 无独立音频文件 | 毒、盾、光、暗各有独立施法音，另有画符聚能与法术接触声；闪避、必杀、盾击、冲撞、重物落地、元素穿盾、拼刀连点与转阶段号角 | `src/audio/sfx_synth.gd` | 运行时生成 |
+| 程序合成 | 无独立音频文件 | 毒、盾、光、暗各有独立施法音，另有画符聚能与法术接触声；闪避、必杀、盾击、冲撞、重物落地、元素穿盾、拼刀连点与破绽提示 | `src/audio/sfx_synth.gd` | 运行时生成 |
 | 配乐与胜利号角 | `bgm_menu.mp3` / `bgm_battle.mp3` / `bgm_boss_epic.mp3` / `sfx_victory.mp3` | 探索、普通战、Boss 战切换循环曲，胜利时单次播放号角 | VibeAssets (`tfx956u4jn`/`ym0ar94ejb`/`j50jwl8ag7`/`pgd0maqxl9`) | `[x]` 已入库 |
+
+`assets/audio/voices/` 另有 31 条 32 kHz 单声道 Vorbis：10 条异语短句、21 条发力、受击、倒地与非人声。`src/audio/duel_voice.gd` 将其分配给 8 组声音角色，单独播放并按台词时间切换字幕和说话者。显著人声期间配乐最多降低 6 dB，不修改保存音量。素材来源见[三套开放录音及剪辑方法](../assets/ASSETS_CREDITS.md#duel-voices--edited-from-cc0-recordings)。
 
 ---
 
@@ -172,6 +174,7 @@ godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_integrat
 godot --headless --path . --fixed-fps 60 --script res://tests/test_duel_framing.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_enemy_codex.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_practice.gd
+godot --headless --path . --fixed-fps 60 --script res://tests/test_exchanges.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_touch_edges.gd
 godot --headless --path . --fixed-fps 60 --script res://tests/test_castle_routes.gd
 godot --headless --path . --script res://tests/test_hit_vfx.gd
@@ -193,6 +196,7 @@ godot --path . --audio-driver Dummy --resolution 1920x1080 --fixed-fps 60 --scri
 godot --path . --audio-driver Dummy --resolution 1280x720 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-rooms rooms
 godot --path . --audio-driver Dummy --resolution 1920x1080 --fixed-fps 60 --script res://tests/render_m35.gd -- /tmp/eb-codex codex
 godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_motion.gd -- /tmp/eb-motion motion
+godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --write-movie /tmp/eb-exchanges.avi --script res://tests/render_exchanges.gd -- /tmp/eb-exchanges
 godot --path . --audio-driver Dummy --resolution 1440x810 --disable-vsync --fixed-fps 60 --script res://tests/render_field_duels.gd -- /tmp/eb-live
 godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_spells.gd -- /tmp/eb-spells motion
 godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixed-fps 60 --script res://tests/render_spells.gd -- /tmp/eb-spells-tour tour motion
@@ -207,6 +211,8 @@ godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixe
 
 `motion` 额外保存双刃与巨锤的两组序列。[出招对照](screenshots/m35/attack-tempo.webp)从 `*-swing-000.png` 到 `*-swing-110.png`，每两帧取一张，左右同步、半速播放，命中时间用日志帧号除以 60；[第三阶段](screenshots/m35/phase-three.webp)取 `assassin-cut-*`、`iron_golem-cut-*`，每三帧一张、每张 50 ms，按原速依次播放。两者均不插帧。
 
+`render_exchanges.gd` 在城门、庭院和地牢预设站位、开场连招及后两场的生命阶段，向实际视口发送防守、点按蓝圈、反击手势。`--write-movie` 同步录制游戏混音和画面；去掉它并在输出目录后追加 `ui`，可单独检查[音量与字幕](screenshots/m35/voice-settings.webp)和[图鉴蓝圈](screenshots/m35/codex-opening.webp)。[有声实录](screenshots/m35/duel-voices.mp4)由 AVI 转成 H.264 和 AAC，未后配音。
+
 `render_field_duels.gd` 复用中高阶配装的触摸输入，不直接指定姿势。保存备战、画符、举盾、首次接触、松盾和可招架场次的交锋前后帧，打印每场内的帧号、战斗时钟和几何间距。固定模拟时间步不能用于测帧率，`Dummy` 音频驱动也不能验收听感。
 
 `render_spells.gd` 在测试档装备对应戒指，等待敌人蓄力，再把按键、笔迹和抬指送入游戏。默认在城门逐系取 8 帧，`tour` 换对手和机位；`motion` 改为隔帧取样，每系 39 帧，合计 312 帧。文件名为 `法术ID-帧号.png`，从画符开始计数。对照固定时刻可用 `render_m35.gd` 的默认模式：它直接施法，`spell_1_contact.png` 和 `spell_1.png` 分别取第 7 和第 15 个绘制帧。
@@ -216,6 +222,15 @@ godot --path . --audio-driver Dummy --resolution 1280x720 --disable-vsync --fixe
 几何测试检查三角形截面、指尖包围、握点随动、长柄副手偏移和盾把两端入板深度。它检验的是指定模型和采样动作，不是任意动画帧全身无相交的保证。
 
 ### 重新生成派生资源
+
+语音已入库，运行游戏不需要联网。如需重做，把[所列音源](../assets/ASSETS_CREDITS.md#duel-voices--edited-from-cc0-recordings)的原始 WAV 和两个未解压的 ZIP 按原文件名放在同一目录。保留项目现有两个 `demon_*.mp3`，在仓库根目录运行：
+
+```sh
+uv run --no-project --with soundfile==0.13.1 --with scipy tools/import/prepare_voices.py /录音目录
+godot --headless --path . --import
+```
+
+如改动音节长度，需同步 `duel_voice.gd` 中的重音时刻，重录有声回放检查回答是否抢拍。
 
 本轮新增的 18 件装备已在仓库中，无需重新下载。如需从[授权与下载清单](../assets/ASSETS_CREDITS.md#additional-m35-assets-included-in-the-totals-above)重建，把对应源文件按原始 slug 命名放进独立目录，运行 `python3 tools/import/prepare_gear.py /源文件目录`（需 Pillow），再导入 Godot。脚本只接受内嵌贴图，将大图缩到 512px、旧化清洁表面并移除部分展示底座与冲突握把。若上游网格改变，须复核切面和部件范围。四件环境 GLB 不经过这个脚本。
 

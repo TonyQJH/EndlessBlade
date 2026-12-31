@@ -315,13 +315,21 @@ func _refresh_moves() -> void:
 		var labels := _menu._column(row, 1, 0 if compact else 3)
 		labels.mouse_filter = MOUSE_FILTER_IGNORE
 		labels.alignment = BoxContainer.ALIGNMENT_CENTER
-		var name_label := _menu._label(_move_name(move), 25, EBSkinnedRig.tell_color(move).lightened(0.32))
+		var title := _move_name(move)
+		if move.get("opening", 0) != 0:
+			title += "  ·  破绽"
+		elif move.get("feint", false):
+			title += "  ·  虚晃"
+		var name_label := _menu._label(title, 25, EBSkinnedRig.tell_color(move).lightened(0.32))
 		labels.add_child(name_label)
 		var advice := _defense(move)
 		labels.add_child(_menu._label(advice, 20, Ink.QUIET))
 		var time := "蓄力 %.2f 秒\n命中 %.2f 秒" % [move.windup, move.windup + move.active * EBCombatEngine.IMPACT_FRACTION]
 		row.add_child(_menu._label(time, 20, Ink.QUIET))
 		button.accessibility_name = "演示 %s，%s，%s" % [name_label.text, time, advice]
+		if move.get("opening", 0) != 0:
+			button.tooltip_text = "蓄力时点蓝圈，可打断来招。每阶段可成功一次。"
+			button.accessibility_name += "，" + button.tooltip_text
 	_refresh_state()
 
 func _move_name(move: Dictionary) -> String:
@@ -341,6 +349,8 @@ static func _defense(move: Dictionary) -> String:
 	if move.kind == Kind.STEPBACK_CHARGE:
 		return ("可格挡" if move.blockable else "只能闪避") + "   ·   闪避后可突刺"
 	if not move.blockable and not move.parryable and move.dodge_safe == EBTypes.DodgeSide.EITHER:
+		if move.get("opening", 0) != 0:
+			return "蓝圈可打断   ·   左右均可闪"
 		return "只能闪避   ·   左右均可"
 	var actions := PackedStringArray()
 	if move.parryable:
