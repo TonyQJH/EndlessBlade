@@ -1,0 +1,31 @@
+name: Windows x64 debug
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets
+            tools
+      - name: Export and smoke-test the x64 game
+        shell: pwsh
+        run: >
+          python tools/export_debug.py windows --fetch-official
+          --smoke headless --out "$env:RUNNER_TEMP/eb-build"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EndlessBlade-windows-x64-debug
+          path: ${{ runner.temp }}/eb-build/run-*/windows/*
+          if-no-files-found: error
+          retention-days: 5

@@ -1,0 +1,32 @@
+name: macOS universal debug
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets
+            tools
+      - name: Export and smoke-test the universal app
+        run: >
+          python3 tools/export_debug.py macos --fetch-official
+          --smoke headless --out "$RUNNER_TEMP/eb-build"
+      - name: Preserve executable permissions in the app bundle
+        run: ditto -c -k --keepParent "$RUNNER_TEMP"/eb-build/run-*/macos/EndlessBlade.app "$RUNNER_TEMP/EndlessBlade-macOS.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EndlessBlade-macos-universal-debug
+          path: ${{ runner.temp }}/EndlessBlade-macOS.zip
+          if-no-files-found: error
+          retention-days: 5

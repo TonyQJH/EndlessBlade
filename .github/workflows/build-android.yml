@@ -1,0 +1,31 @@
+name: Android arm64 debug (disposable test certificate)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            src
+            assets
+            tools
+      - name: Export and check the APK with the runner's SDK
+        run: >
+          python3 tools/export_debug.py android --fetch-official --installable-apk
+          --android-sdk "$ANDROID_HOME" --java-home "$JAVA_HOME_21_X64"
+          --out "$RUNNER_TEMP/eb-build"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EndlessBlade-android-arm64-debug
+          path: ${{ runner.temp }}/eb-build/run-*/android/EndlessBlade-debug.apk
+          if-no-files-found: error
+          retention-days: 5
