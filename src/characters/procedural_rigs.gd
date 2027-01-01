@@ -32,6 +32,7 @@ var _shield_mesh_root: Node3D
 var _helm_mesh_root: Node3D
 
 var _idle_clock: float = 0.0
+var _breath := preload("res://src/characters/breath_cycle.gd").new()
 var _is_player: bool = false
 
 func build(p_archetype: int, primary_hex: String = "#586274", glow_hex: String = "#69d2ff", is_player: bool = false) -> void:
@@ -285,6 +286,8 @@ func apply_enemy_style(enemy_def: Dictionary) -> void:
 
 func _process(dt: float) -> void:
 	_idle_clock += dt
+	var load := 1.0 if archetype == EBTypes.EnemyArchetype.GIANT_TITAN else 0.25
+	_breath.advance(dt, false, archetype == EBTypes.EnemyArchetype.DUAL_BLADE, load, load)
 	_pose_time += dt
 	var t: float = clampf(_pose_time / _pose_duration, 0.0, 1.0)
 
@@ -307,9 +310,11 @@ func _process(dt: float) -> void:
 
 	match _pose:
 		"idle":
-			var breath: float = sin(_idle_clock * 2.4)
-			hip_offset.y = breath * 0.025
-			arm_r_rot.x = -0.35 + breath * 0.04
+			hip_offset.y = _breath.chest * 0.011
+			torso_rot = Vector3(-0.038 * _breath.chest, 0.029 * _breath.transfer, 0)
+			arm_r_rot.x -= 0.04 * _breath.shoulder
+			arm_l_rot.x -= 0.033 * _breath.wrist
+			forearm_r_rot.x += 0.052 * _breath.point
 			_cape.rotation.x = 0.14 + sin(_idle_clock * 1.9) * 0.05
 		"walk", "run":
 			var spd: float = 11.0 if _pose == "run" else 6.8

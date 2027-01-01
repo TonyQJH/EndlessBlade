@@ -7,13 +7,14 @@ static var _wheel: ArrayMesh
 static var _chains: ArrayMesh
 static var _pier_bands: ArrayMesh
 
-static func _mount(parent: Node3D, mesh: Mesh, material: Material, pos: Vector3) -> void:
+static func _mount(parent: Node3D, mesh: Mesh, material: Material, pos: Vector3) -> MeshInstance3D:
 	var piece := MeshInstance3D.new()
 	piece.mesh = mesh
 	piece.material_override = material
 	piece.position = pos
 	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(piece)
+	return piece
 
 static func _ring(inner: float, outer: float, sides: int) -> TorusMesh:
 	var ring := TorusMesh.new()
@@ -129,7 +130,7 @@ static func watch_pier(parent: Node3D, top: Vector3) -> void:
 
 # A pair of wall-mounted winding wheels identifies the lift even when its
 # portcullis is down. Neither the wheels nor their chains move with the gate.
-static func hoist(parent: Node3D, foot: Vector3) -> void:
+static func hoist(parent: Node3D, foot: Vector3) -> MeshInstance3D:
 	const AXLE_HEIGHT := 4.1
 	if not _wheel:
 		var tool := SurfaceTool.new()
@@ -158,4 +159,4 @@ static func hoist(parent: Node3D, foot: Vector3) -> void:
 		_chains = tool.commit()
 	var axle := foot + Vector3.UP * AXLE_HEIGHT
 	_mount(parent, _chains, EBMaterialsLib.forged_iron(), axle)
-	_mount(parent, _wheel, EBMaterialsLib.dark_gold(), axle)
+	return _mount(parent, _wheel, EBMaterialsLib.dark_gold(), axle)

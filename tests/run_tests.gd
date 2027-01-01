@@ -1,7 +1,7 @@
 extends SceneTree
 
 ## Headless CLI unit test runner:
-##   godot --headless --path /Users/jinhuqi/Documents/GitHub/EndlessBlade --script res://tests/run_tests.gd
+##   godot --headless --path . --script res://tests/run_tests.gd
 
 class Runner:
 	extends RefCounted

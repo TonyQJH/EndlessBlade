@@ -73,6 +73,9 @@ const SHIELDS := {
 }
 
 const HELMETS := {
+	"stone_sallet":            {"path": "res://assets/models/forge/stone_sallet.glb", "raw_h": 0.35, "ratio": 0.18},
+	"raven_mask":              {"path": "res://assets/models/forge/raven_mask.glb",  "raw_h": 0.35, "ratio": 0.18},
+	"toll_crown":              {"path": "res://assets/models/forge/toll_crown.glb",   "raw_h": 0.332, "ratio": 0.174},
 	"knight_great_helm":       {"path": "res://assets/models/cc0/helmets/knight_great_helm.glb",       "raw_h": 0.35,  "ratio": 0.18},
 	"dwarven_hammered_helm":   {"path": "res://assets/models/cc0/helmets/dwarven_hammered_helm.glb",   "raw_h": 0.50,  "ratio": 0.19},
 	"great_helm_brown_silver": {"path": "res://assets/models/cc0/helmets/great_helm_brown_silver.glb", "raw_h": 0.45,  "ratio": 0.22, "cap": Vector3(0.85, 0.84, 0.88)},
@@ -111,6 +114,7 @@ const ARMAMENTS := {
 	"battle_axe": "战斧", "crimson_greatsword": "绯红巨剑", "moonlight_greatsword": "月光大剑",
 	"holy_war_halberd": "双刃巨斧", "war_hammer": "铁战锤", "cutlass": "短弯刀",
 	"absolute_shadow_sword": "黑曜刃", "medieval_longsword": "十字长剑",
+	"trident": "分水三叉戟", "flanged_mace": "六棱锤", "rapier": "细刃刺剑",
 	"knight_shield": "彩绘圆盾", "viking_round_shield": "铁箍圆盾", "heraldic_shield": "纹章盾",
 	"black_knight_shield": "黑铁重盾", "medieval_kite_shield": "鸢盾", "buckler": "小圆盾", "tower_shield": "塔盾",
 }
@@ -146,9 +150,16 @@ static func enemy_visual_profile(enemy_id: String, archetype: int) -> Dictionary
 		"iron_golem":      {"model": "stone_golem",         "weapon": "boss_war_hammer",            "shield": "",                     "scale": 1.12},
 		"plated_golem":    {"model": "stone_golem",         "weapon": "holy_war_halberd",           "shield": "",                     "scale": 1.18, "crest": "shards"},
 		"stone_titan":     {"model": "stone_golem",         "weapon": "colossal_rusted_greatsword", "shield": "",                     "scale": 1.24, "crest": "wings"},
+		"wick_keeper":     {"model": "captain",             "weapon": "runic_fantasy_sword",        "shield": "buckler",              "scale": 1.04, "helmet": "knight_visored_helmet", "crest": "swept"},
+		"bell_founder":    {"model": "armored_knight_gold", "weapon": "flanged_mace",               "shield": "tower_shield",         "scale": 1.10, "helmet": "dwarven_hammered_helm", "crest": "comb", "wide_guard": true},
+		"sluice_diver":    {"model": "inquisitor",          "weapon": "cutlass",                    "shield": "",                     "scale": 1.03, "crest": "swept"},
+		"bone_fisher":     {"model": "knight",              "weapon": "trident",                    "shield": "",                     "scale": 1.09, "helmet": "viking_helmet", "crest": "shards"},
+		"tide_bearer":     {"model": "brute",               "weapon": "war_hammer",                 "shield": "",                     "scale": 1.43, "crest": "crown"},
+		"mute_cantor":     {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "medieval_kite_shield", "scale": 1.10, "helmet": "great_helm_brown_silver", "crest": "wings"},
+		"stone_scribe":    {"model": "skeleton_warrior",    "weapon": "inquisitor_mace",            "shield": "black_knight_shield",  "scale": 1.18, "wide_guard": true, "crest": "shards"},
 		# Boss loadouts
-		"the_dark_knight": {"model": "knight",              "weapon": "crimson_greatsword",         "shield": "black_knight_shield",  "scale": 1.14, "wide_guard": true, "helmet": "knight_visored_helmet"},
-		"the_god_king":    {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "heraldic_shield",      "scale": 1.18, "helmet": "great_helm", "crest": "sunburst"},
+		"the_dark_knight": {"model": "knight",              "weapon": "crimson_greatsword",         "shield": "black_knight_shield",  "scale": 1.14, "wide_guard": true, "helmet": "raven_mask"},
+		"the_god_king":    {"model": "knight",              "weapon": "moonlight_greatsword",       "shield": "heraldic_shield",      "scale": 1.18, "helmet": "toll_crown"},
 		"kuero":           {"model": "dragonkin",           "weapon": "chaos_katana",               "shield": "",                     "scale": 1.20, "crest": "crown"},
 		"gortoel":         {"model": "stone_golem",         "weapon": "war_hammer",                 "shield": "",                     "scale": 1.28, "crest": "sunburst"},
 		"ealoseum":        {"model": "wraith",              "weapon": "dragon_fossil_blade",        "shield": "black_knight_shield",  "scale": 1.24},

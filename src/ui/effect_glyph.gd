@@ -5,11 +5,8 @@ extends Control
 enum Kind { ELEMENT, RUNE, BONUS }
 const E := EBTypes.Element
 const B := EBTypes.BonusType
-const COLORS := {
-	E.NONE: Color("#d8e1ee"), E.FIRE: Color("#ff9066"), E.ICE: Color("#84e6ff"),
-	E.SHOCK: Color("#ffdb70"), E.POISON: Color("#9be08b"), E.LIGHT: Color("#fff0b9"),
-	E.DARK: Color("#cbadff"), E.DRAIN: Color("#ff8193"), E.SPECTRUM: Color.WHITE,
-}
+const Palette := preload("res://src/combat/edge_palette.gd")
+const COLORS := Palette.LABEL
 const GOLD := Color("#ffda79")
 const BLUE := Color("#9bcaff")
 const CENTER := Vector2(16, 16)
@@ -29,6 +26,13 @@ func _init(kind: Kind, id: int, extent := 30.0) -> void:
 		accessibility_name = EBTypes.element_name_zh(id)
 	elif kind == Kind.RUNE:
 		accessibility_name = EBTypes.spell_name_zh(id) + "，" + rune_effect(id)
+
+func set_element(id: int) -> void:
+	if _kind != Kind.ELEMENT or _id == id:
+		return
+	_id = id
+	accessibility_name = EBTypes.element_name_zh(id)
+	queue_redraw()
 
 func _draw() -> void:
 	var factor := minf(size.x, size.y) / 32.0

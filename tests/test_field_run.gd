@@ -34,19 +34,24 @@ const VIALS := ["enc_courtyard", "enc_bridge_titan", "enc_balcony2", "chest_elev
 # Victory screen, before camp: wallet, combat HP before level healing, level,
 # remaining character XP, unspent points, affordable unowned items. Both runs
 # share the opening; the second half checks the actual cost of changing gear.
-# Seed 204 now selects the polearm thrust (×1.15) and vertical giant
-# opener (×1.40). The replay intentionally takes the first hit in each duel.
-const BRIDGE_START := [[710, 1064, 1, 325, 0, 10], [1410, 1040, 1, 795, 0, 16], [2290, 1039, 2, 380, 3, 21]]
+# With seed 204, playing through the end of chains changes later opener
+# rolls and the combo bonus. The gate now yields 68 XP in each slot.
+# With one super per duel and level-scaled vitality the number of
+# counters before the next opener changes, not the unit price of loot.
+# Unupgraded dark knight fights now exceed 45s (10% rather than 18%
+# speed bonus), leaving 695 XP for the last uncapped slot instead of 733.
+# test_weapon_elements checks both exchanges without the route RNG.
+const BRIDGE_START := [[710, 1064, 1, 340, 0, 10], [1410, 1039, 1, 810, 0, 16], [2290, 1031, 2, 392, 3, 21]]
 const BRIDGE_END := {
-	false: [[3010, 1007, 2, 985, 4, 25], [4040, 896, 2, 1379, 6, 30],
-		[5970, 733, 3, 276, 8, 35], [9420, 903, 3, 1009, 8, 44]],
-	true: [[1331, 888, 2, 1355, 3, 11], [2619, 777, 3, 1325, 5, 20],
-		[5032, 797, 4, 1160, 7, 30], [2945, 784, 5, 619, 13, 21]],
+	false: [[3010, 998, 2, 994, 4, 25], [4040, 857, 2, 1382, 6, 30],
+		[5970, 693, 3, 279, 8, 35], [9420, 843, 3, 974, 8, 44]],
+	true: [[1331, 878, 2, 1367, 3, 11], [2619, 735, 3, 1337, 5, 20],
+		[5032, 742, 4, 1172, 7, 30], [2945, 724, 5, 631, 13, 21]],
 }
-const WELL_START := [[1425, 944, 2, 148, 3, 16], [1915, 1013, 2, 772, 4, 20]]
+const WELL_START := [[1425, 896, 2, 148, 3, 16], [1915, 996, 2, 772, 4, 20]]
 const WELL_END := {
-	false: [[3575, 916, 2, 1371, 6, 28], [7025, 734, 3, 654, 8, 39]],
-	true: [[2130, 797, 3, 1057, 6, 17], [6443, 779, 5, 172, 12, 35]],
+	false: [[3575, 861, 2, 1353, 6, 28], [7025, 624, 3, 598, 8, 39]],
+	true: [[2130, 742, 3, 1057, 6, 17], [6443, 724, 5, 172, 12, 35]],
 }
 
 var wins := 0
@@ -71,6 +76,14 @@ func _run() -> void:
 	quit(0 if failed == 0 else 1)
 
 func _walk_to(goal: Vector2) -> bool:
+	# A lift now plays in real time and can leave the camera looking
+	# along a different corridor. Do not press the stick during a ride.
+	for i in 480:
+		if not game.campaign.busy():
+			break
+		await process_frame
+	if not _check(game._can_explore(), "Control returned after the trip"):
+		return false
 	var origin := Vector2(260, 760)
 	var drag := InputEventScreenDrag.new()
 	drag.index = 1
@@ -79,7 +92,7 @@ func _walk_to(goal: Vector2) -> bool:
 		var offset := goal - Vector2(game.player.position.x, game.player.position.z)
 		if offset.length() < 0.3:
 			break
-		drag.position = origin + offset.limit_length() * EBInputRouter.JOY_MAX_RADIUS
+		drag.position = origin + offset.rotated(game.cam_director.yaw).limit_length() * EBInputRouter.JOY_MAX_RADIUS
 		root.push_input(drag, true)
 		await process_frame
 	_touch(drag.position, false)
@@ -115,7 +128,7 @@ func _route(bridge: bool, trade: bool) -> void:
 			if not await _encounter(point, old, kit, armor, ledger.pop_front()):
 				return
 		elif point.kind == EBInteractable.Kind.PORTAL:
-			_check(p.castle_state.current_room == point.payload.room and p.current_hp == old.current_hp,
+			_check(game.campaign.journey.travelling and p.castle_state.current_room == point.payload.room and p.current_hp == old.current_hp,
 				id + ": travel without healing")
 		else:
 			_check(point.consumed and p.current_hp == old.current_hp
@@ -154,6 +167,8 @@ func _encounter(point: EBInteractable, old: Dictionary, kit: bool, armor: bool, 
 		id + ": live HP, level, armor, weapon, shield and spell enter the next encounter")
 	_check(c.player_shield_hp == c.player_shield_stat and c.super_charge == 0 and c.magic_charge == 100,
 		id + ": defenses and charge reset, not HP")
+	_check(c.enemy_max_hp == point.payload.enemy_def.max_hp and (old.level == 1 or c.enemy_max_hp > c.enemy.base_max_hp),
+		id + ": the scouted health includes all levels gained along this road")
 	await _fight()
 	if not _check(not game._in_combat and hud._victory_panel.visible and c.phase == Phase.VICTORY
 			and point.consumed and game.progression.castle_state.defeated_rooms.count(id) == 1,
@@ -197,13 +212,21 @@ func _fight() -> void:
 	var c := game.combat
 	var next := 0
 	var right := true
-	for frame in 3600:
+	var saw_break := false
+	for frame in 7200:
 		await process_frame
 		if not game._in_combat:
 			return
 		if c.is_blocking and c.move_resolved:
 			_touch(game.hud.get_shield_rect().get_center(), false)
+		if c.phase == Phase.BREAK_WINDOW and not saw_break:
+			next = maxi(next, frame + 16) # Let the guard visibly recoil.
+		saw_break = c.phase == Phase.BREAK_WINDOW
 		if frame < next or game._impact_frozen:
+			continue
+		if game.hud.stab_visible():
+			_tap(game.hud._btn_stab)
+			next = frame + 21
 			continue
 		match c.phase:
 			Phase.ENEMY_WINDUP:
@@ -219,10 +242,6 @@ func _fight() -> void:
 			Phase.CLASH_QTE:
 				_tap(game.hud._btn_clash)
 				next = frame + 8
-			Phase.STAB_QTE:
-				if game.hud.stab_visible():
-					_tap(game.hud._btn_stab)
-					next = frame + 17
 			Phase.BREAK_WINDOW:
 				_swipe(EBTypes.Dir8.RIGHT if right else EBTypes.Dir8.LEFT)
 				right = not right
@@ -236,6 +255,7 @@ func _check_rewards(id: String, old: Dictionary, expected: Array) -> void:
 	var c := game.combat
 	var p := game.progression
 	var rewards := c.compute_battle_rewards()
+	_check(c.stats.supers_used <= 1, id + ": no self-funding super chain")
 	var share := floori((rewards.base_xp + rewards.bonus_xp_total) / 5.0)
 	var xp: Dictionary = old.item_xp.duplicate()
 	var mastered: Dictionary = old.mastered_items.duplicate()
@@ -257,6 +277,9 @@ func _check_rewards(id: String, old: Dictionary, expected: Array) -> void:
 	_check(p.skill_points == mastered.size() + (p.level - 1) * 2, id + ": mastery +1 and each level +2")
 	_check(c.stats.blocks == 1 and c.stats.damage_taken > 0 and c.player_hp == old.current_hp - c.stats.damage_taken
 		and p.current_hp == (p.get_max_hp() if p.level > old.level else c.player_hp), id + ": wounds persist until leveling")
+	_check(p.journal.wins == old.journal.get("wins", 0) + 1 and p.journal.damage_taken == old.journal.get("damage_taken", 0) + c.stats.damage_taken
+		and p.journal.elemental_taken == old.journal.get("elemental_taken", 0) + c.stats.elemental_taken
+		and p.journal.physical_dealt + p.journal.elemental_dealt == p.journal.damage_dealt, id + ": single journal entry with exact damage split")
 	print("%s %.1fs +%d → %d G (%d 可买), 药%d, HP %d→%d→%d, 五槽%s +%d XP, Lv.%d:%d, 精通%d+升级%d=%d" % [
 		c.enemy.name_zh, c.battle_time, p.gold - old.gold, p.gold, offers, p.potions, old.current_hp, c.player_hp,
 		p.current_hp, slots, gained, p.level, p.char_xp, mastered.size(), (p.level - 1) * 2, p.skill_points])

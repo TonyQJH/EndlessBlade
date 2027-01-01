@@ -36,6 +36,15 @@ static func run(t: RefCounted, stage: Node) -> bool:
 		var radius := cut.size.length() / sqrt(8.0)
 		t.expect(cut.has_area() and offset < 0.0015 and radius > 0.009 and radius < 0.035,
 			"%s grip: section centre offset %.2f mm, radius %.2f mm" % [id, offset * 1000.0, radius * 1000.0])
+		# A centred hilt can still be a quarter turn out. _section returns
+		# (X, Z) in the fist: the wide axis belongs along the knuckles.
+		if def.has("heel"):
+			t.expect(tip.z > (inst.transform * def.heel).z, id + ": hook faces the knuckles")
+		elif not id.ends_with("_mace") and not id.ends_with("_hammer"):
+			var edge := _section(inst, rig.socket_weapon_r, tip.y * 0.78)
+			t.expect(edge.size.y > 1.4 * edge.size.x, id + ": edge, not flat, in fist plane")
+			if id in ["battle_axe", "halberd", "holy_war_halberd"]:
+				t.expect(edge.get_center().y > 0.0, id + ": bit forward, not towards the elbow")
 	for id: String in EBAssetRegistry.SHIELDS:
 		rig._mount_shield(id, Color.WHITE)
 		_check_shield(t, rig, id)
@@ -48,6 +57,7 @@ static func run(t: RefCounted, stage: Node) -> bool:
 			bodies[item.mesh_key] = true
 			if item.mesh_key == "armored_knight_gold":
 				_check_crest(t, rig)
+			_check_kneel(t, rig)
 			for key: String in EBAssetRegistry.WEAPONS:
 				rig._mount_weapon(key)
 				_check_contact(t, rig, item.mesh_key + " / " + key, rig._weapon_holder_r, rig.socket_weapon_r)
@@ -96,6 +106,18 @@ static func _advance(rig: EBSkinnedRig, seconds: float) -> void:
 		var dt := minf(seconds, 1.0 / 60.0)
 		rig._process(dt)
 		seconds -= dt
+
+static func _check_kneel(t: RefCounted, rig: EBSkinnedRig) -> void:
+	for key: String in EBAssetRegistry.SHIELDS:
+		rig._mount_shield(key, Color.WHITE)
+		rig.play_pose("collapse", 1.26, EBTypes.Dir8.DOWN)
+		_advance(rig, 1.26)
+		var knee := rig._bone_local_xform("RightLeg").origin.y
+		var rim := rig.socket_shield_l.position.y - 0.5 * rig.shield_height()
+		t.expect(absf(knee - 0.10) < 0.01 and rim >= 0.0 and rim < 0.04,
+			"%s / %s: kneeling joint %.3f m, rim %.3f m" % [rig._model_key, key, knee, rim])
+		rig.play_pose("idle")
+		_advance(rig, 0.45)
 
 static func _check_player_cuts(t: RefCounted, rig: EBSkinnedRig, stage: Node) -> void:
 	# Use the actual shoulder camera, off the world axes. A correct local
@@ -203,6 +225,7 @@ static func _check_guard_contacts(t: RefCounted, hero: EBSkinnedRig, stage: Node
 		["wpn_poison_scythe", "shd_night_ward", "arm_adamant"],
 	]
 	var worst := 0.0
+	var farthest_shove := 0.0
 	for id in ["iron_guard", "assassin", "horned_guardian", "iron_golem", "iron_warden", "feral_troll",
 			"skeleton_knight", "inferno_paladin", "the_dark_knight", "the_god_king"]:
 		var enemy := EBEnemyCatalog.build_enemy(id)
@@ -219,6 +242,16 @@ static func _check_guard_contacts(t: RefCounted, hero: EBSkinnedRig, stage: Node
 			foe.duel_spacing = gap
 			hero.duel_opponent_height = foe.rig_height
 			foe.duel_opponent_height = hero.rig_height
+			var shove := 0.0
+			for hz: int in [30, 60, 120]:
+				hero.play_pose("idle")
+				hero.advance_pose(0.30)
+				hero.play_pose("super_cast", 0.50)
+				for frame in ceili(hz * 0.15):
+					hero.advance_pose(1.0 / hz)
+				shove = maxf(shove, hero.shield_contact(0.0).distance_to(hero.burst_target()))
+			farthest_shove = maxf(farthest_shove, shove)
+			t.expect(shove < 0.05, "%s / %s: shield to burst flash %.1f mm" % [id, kit[1], shove * 1000.0])
 			hero.play_pose("block")
 			hero.advance_pose(0.3)
 			var plate := hero.shield_contact()
@@ -243,7 +276,8 @@ static func _check_guard_contacts(t: RefCounted, hero: EBSkinnedRig, stage: Node
 			t.expect(error < 0.025, "%s / %s: guard contact missed by %.1f mm (%s)" % [id, kit[1], error * 1000, worst_case])
 			worst = maxf(worst, error)
 		foe.free()
-	print("Raised shield: 10 opponents × 3 kits at 30/60/120 Hz; maximum axis error %.2f mm" % (worst * 1000))
+	print("Raised shield: 10 opponents × 3 kits at 30/60/120 Hz; maximum axis error %.2f mm, burst %.2f mm" %
+		[worst * 1000.0, farthest_shove * 1000.0])
 	hero.transform = Transform3D.IDENTITY
 	hero.duel_spacing = 0.0
 	hero.duel_opponent_height = 0.0
@@ -279,6 +313,23 @@ static func _check_clash(t: RefCounted, hero: EBSkinnedRig, stage: Node) -> void
 						_bind_start(hero), _bind_end(hero), _bind_start(foe), _bind_end(foe))
 					worst = maxf(worst, contact[0].distance_to(contact[1]))
 			t.expect(worst < 0.025, "%s / %s: settled clash centre lines separated by %.3f m" % [id, weapon, worst])
+			var origin := hero.clash_contact()
+			var hand := hero.socket_weapon_r.global_position
+			var toward := hero.global_position.direction_to(foe.global_position)
+			for tap in range(1, EBCombatEngine.CLASH_TAPS_NEEDED):
+				for actor: EBSkinnedRig in [hero, foe]:
+					actor.push_bind(float(tap) / EBCombatEngine.CLASH_TAPS_NEEDED)
+				for frame in 6:
+					hero.advance_pose(1.0 / 60)
+					foe.advance_pose(1.0 / 60)
+					var joint := hero.clash_contact()
+					worst = maxf(worst, joint.distance_to(foe.clash_contact()))
+					for actor: EBSkinnedRig in [hero, foe]:
+						var on_weapon := Geometry3D.get_closest_point_to_segment(joint, _bind_start(actor), _bind_end(actor))
+						worst = maxf(worst, joint.distance_to(on_weapon))
+			var push := (hero.clash_contact() - origin).dot(toward)
+			t.expect(push > 0.16 and (hero.socket_weapon_r.global_position - hand).dot(toward) > 0.09 and worst < 0.025,
+				"%s / %s: seven taps moved the bind %.3f m, max contact gap %.3f m" % [id, weapon, push, worst])
 			_check_parry_contact(t, hero, foe, enemy, weapon)
 		foe.free()
 	hero.transform = Transform3D.IDENTITY

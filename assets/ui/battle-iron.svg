@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 480 320">
+  <defs>
+    <linearGradient id="brass" x1="0" y1=".14" x2=".91" y2=".76">
+      <stop stop-color="#896039"/><stop offset=".17" stop-color="#edd69c"/>
+      <stop offset=".31" stop-color="#fff3ca"/><stop offset=".52" stop-color="#c29b68"/>
+      <stop offset=".74" stop-color="#795231"/><stop offset=".93" stop-color="#ebd39c"/>
+      <stop offset="1" stop-color="#fff2c1"/>
+    </linearGradient>
+    <linearGradient id="silver" x1=".36" y1="0" x2=".58" y2="1">
+      <stop stop-color="#86919a"/><stop offset=".25" stop-color="#e8e4d4"/>
+      <stop offset=".49" stop-color="#fff9e5"/><stop offset=".5" stop-color="#8292a1"/>
+      <stop offset=".79" stop-color="#d7e2e0"/><stop offset="1" stop-color="#697988"/>
+    </linearGradient>
+    <linearGradient id="blueSteel" x1=".1" y1=".08" x2=".9" y2=".55">
+      <stop stop-color="#455867"/><stop offset=".22" stop-color="#1f3546"/>
+      <stop offset=".51" stop-color="#101e2d"/><stop offset=".55" stop-color="#0c1520"/>
+      <stop offset="1" stop-color="#223545"/>
+    </linearGradient>
+    <radialGradient id="smoke">
+      <stop stop-color="#05090f" stop-opacity=".84"/><stop offset=".6" stop-color="#050910" stop-opacity=".57"/>
+      <stop offset="1" stop-color="#04090c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="fire" cx=".42" cy=".32" r=".7">
+      <stop stop-color="#ce752b"/><stop offset=".45" stop-color="#763415"/>
+      <stop offset=".85" stop-color="#311409"/><stop offset="1" stop-color="#110f11"/>
+    </radialGradient>
+    <radialGradient id="frost" cx=".51" cy=".48" r=".54">
+      <stop stop-color="#62d7ef"/><stop offset=".45" stop-color="#11627d"/>
+      <stop offset=".85" stop-color="#052036"/><stop offset="1" stop-color="#0b0d16"/>
+    </radialGradient>
+    <linearGradient id="crystal" x1=".02" y1="0" x2=".95" y2=".91">
+      <stop stop-color="#cefdff"/><stop offset=".5" stop-color="#83cee8"/>
+      <stop offset=".53" stop-color="#4887b4"/><stop offset="1" stop-color="#defdff"/>
+    </linearGradient>
+  </defs>
+  <!-- One swept wing, reflected at draw time for a rightward sidestep. -->
+  <g>
+    <ellipse cx="80" cy="80" rx="80" ry="76" fill="url(#smoke)"/>
+    <path d="M123 17L37 80l86 63-23-41 22-22-22-22Z" fill="#0b1522" opacity=".54"/>
+    <path d="M117 21L61 80l56 59M150 37L104 80l46 43" fill="none" stroke="#0a1019" stroke-width="10"/>
+    <path d="M153 32Q125 56 93 80q32 24 60 48l-34-48Z" fill="url(#brass)" opacity=".84"/>
+    <path d="M124 12Q69 50 9 80q60 30 115 68l-25-37-41-31 41-31Z" fill="url(#silver)" stroke="#101721" stroke-width="4"/>
+    <path d="M115 21L39 80h20l38-31Z" fill="#f7f6e9"/>
+    <path d="M14 80h25l76 59Q76 111 14 80Z" fill="#81a0a8"/>
+    <path d="M97 30L8 80l89 50M59 80l43-33m-43 33 43 33" fill="none" stroke="#fff8df" stroke-width="2"/>
+    <path d="M54 29L4 72l30-18zm0 102L4 88l30 18z" fill="#d1b989" opacity=".77"/>
+  </g>
+  <!-- The shield face is clear in the centre for the live durability. -->
+  <g transform="translate(160)">
+    <ellipse cx="80" cy="89" rx="80" ry="71" fill="url(#smoke)"/>
+    <path d="M80 4Q47 24 11 17l5 55q3 42 64 84 61-42 64-84l5-55Q113 24 80 4Z" fill="#090e14" stroke="#06080b" stroke-width="5"/>
+    <path d="M80 4Q50 23 12 18l6 54q5 46 62 82 57-36 62-82l6-54Q110 23 80 4Z" fill="url(#brass)"/>
+    <path d="M80 11Q51 28 19 25l5 46q5 42 56 76 51-34 56-76l5-46Q109 28 80 11Z" fill="url(#silver)" stroke="#463424" stroke-width="2"/>
+    <path d="M80 16Q53 31 24 30l5 40q6 39 51 71 45-32 51-71l5-40Q107 31 80 16Z" fill="url(#blueSteel)" stroke="#131719" stroke-width="3"/>
+    <path d="M80 16Q53 31 24 30l5 40q6 39 51 71Z" fill="#a8d0e1" opacity=".09"/>
+    <path d="M31 37l4 32q5 34 45 65 40-31 45-65l4-32M43 38l24-3m50 3-24-3" fill="none" stroke="url(#brass)" stroke-width="1.7"/>
+    <path d="M48 27l23-7 9-16 9 16 23 7-23 4-9 13-9-13zM54 118l19 10 7-14 7 14 19-10-26 29z" fill="url(#brass)" stroke="#493b2c" stroke-width="1.4"/>
+    <path d="M80 14l6 12-6 10-6-10zM80 124l4 7-4 6-4-6z" fill="url(#crystal)" stroke="#172127" stroke-width="2"/>
+    <path d="M11 16l26 7-14 5-4 16zm138 0-26 7 14 5 4 16z" fill="url(#silver)"/>
+    <g fill="url(#brass)">
+      <circle cx="40" cy="46" r="3"/><circle cx="120" cy="46" r="3"/>
+      <circle cx="45" cy="88" r="2.6"/><circle cx="115" cy="88" r="2.6"/>
+    </g>
+  </g>
+  <!-- Recessed amber and ice sockets. The charge is not in this image. -->
+  <g transform="translate(320)">
+    <circle cx="80" cy="80" r="76" fill="#0c0d11" stroke="#22180f" stroke-width="5"/>
+    <circle cx="80" cy="80" r="73" fill="none" stroke="url(#brass)" stroke-width="5"/>
+    <circle cx="80" cy="80" r="58" fill="url(#fire)" stroke="url(#brass)" stroke-width="2"/>
+    <path fill="#ffb854" d="M20 80l28-4 14 4-14 4zm120 0-28-4-14 4 14 4zM34 36l26 17 6 14-14-8zm92 0-26 17-6 14 14-8zM41 124l9-20 16-6zm78 0-9-20-16-6z"/>
+    <path d="M80 21l12 27-6 39 23-2 4-9 5 16-26 5-7 7v10l4 6-9 11-9-11 4-6v-10l-7-7-26-5 5-16 4 9 23 2-6-39z" fill="url(#silver)" stroke="#341508" stroke-width="3"/>
+    <path d="M80 24v69l8-45z" fill="#fffcf3"/>
+    <path d="M44 90l26-2 10 4 10-4 26 2-25 5-11 9-11-9z" fill="url(#brass)"/>
+  </g>
+  <g transform="translate(0 160)">
+    <circle cx="80" cy="80" r="76" fill="#07151e" stroke="#0a1317" stroke-width="5"/>
+    <circle cx="80" cy="80" r="73" fill="none" stroke="url(#silver)" stroke-width="5"/>
+    <circle cx="80" cy="80" r="58" fill="url(#frost)" stroke="url(#crystal)" stroke-width="2"/>
+    <circle cx="80" cy="80" r="43" fill="none" stroke="#92fcff" stroke-opacity=".7" stroke-dasharray="7 4" stroke-width="2"/>
+    <path d="M42 42l38 21 38-21-21 38 21 38-38-21-38 21 21-38Z" stroke="#cdf9f9" stroke-width="3" fill="none"/>
+    <path d="M80 17l11 48 51 15-51 15-11 48-11-48-51-15 51-15Z" fill="url(#crystal)" stroke="#eaffff" stroke-width="3"/>
+    <path d="M80 38l14 42-14 42-14-42Z" fill="#063148"/><path d="M80 61l7 19-7 19-7-19Z" fill="#eeffff"/>
+  </g>
+  <g transform="translate(160 160)">
+    <circle cx="80" cy="80" r="77" fill="url(#smoke)"/>
+    <path d="M80 3l70 77-70 77L10 80Z" fill="#0b131d" fill-opacity=".87" stroke="url(#brass)" stroke-width="5"/>
+    <path d="M80 19l56 61-56 61L24 80Z" fill="none" stroke="#f1ce91" stroke-width="2" opacity=".7"/>
+    <path fill="#fcf1d6" d="M53 54l17-11v74l-17-11zm54 0-17-11v74l17-11Z"/>
+  </g>
+  <!-- Victory crest: the same eight-point compass carried by the standards. -->
+  <g transform="translate(320 160)">
+    <path d="M8 46q22 60 62 61L48 87ZM4 68q24 49 60 53l-27-20zM20 99q25 32 53 34l-35-20zm132-53q-22 60-62 61l22-20zm4 22q-24 49-60 53l27-20zm-16 31q-25 32-53 34l35-20z" fill="url(#brass)"/>
+    <path d="M80 9l40 59-40 75-40-75Z" fill="none" stroke="url(#brass)" stroke-width="3"/>
+    <path d="M80 2l6 50 21-16-10 23 42 9-42 9 10 23-21-16-6 70-6-70-21 16 10-23-42-9 42-9-10-23 21 16Z" fill="url(#brass)"/>
+    <path d="M80 39l9 29-9 29-9-29Z" fill="#16202a"/><path d="M80 55l4 13-4 13-4-13Z" fill="#fae9b0"/>
+  </g>
+</svg>

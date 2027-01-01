@@ -41,15 +41,25 @@ class ComboTracker:
 	extends RefCounted
 
 	var history: Array[int] = []
+	# The final direction must be readable too. This snapshot is for the HUD
+	# only; the recognizer starts the next chain with an empty history.
+	var completed: Array[int] = []
 
 	func reset() -> void:
 		history.clear()
+		completed.clear()
+
+	func _finish(length: int, kind: int, multiplier: float, label: String) -> Dictionary:
+		completed = history.slice(-length)
+		history.clear()
+		return {"combo": kind, "multiplier": multiplier, "label": label}
 
 	## Push a valid Dir8 slash during a Break window.
 	## Returns {combo: EBTypes.ComboKind, multiplier: float, label: String}.
 	func push_slash(dir: int) -> Dictionary:
 		if dir < EBTypes.Dir8.RIGHT or dir > EBTypes.Dir8.UP_RIGHT:
 			return {"combo": EBTypes.ComboKind.NONE, "multiplier": 1.0, "label": ""}
+		completed.clear()
 		history.append(dir)
 		if history.size() > 8:
 			history.pop_front()
@@ -62,8 +72,7 @@ class ComboTracker:
 			var c: int = history[n - 3]
 			var d: int = history[n - 2]
 			if EBTypes.is_opposite(a, b) and EBTypes.is_orthogonal(a, c) and EBTypes.is_opposite(c, d):
-				history.clear()
-				return {"combo": EBTypes.ComboKind.ULTRA, "multiplier": 3.0, "label": "ULTRA HIT!"}
+				return _finish(5, EBTypes.ComboKind.ULTRA, 3.0, "五连击")
 
 		# Check Mega Hit (4-hit): [A, A, -A, -A] -> 250%
 		if n >= 4:
@@ -72,8 +81,7 @@ class ComboTracker:
 			var c4: int = history[n - 2]
 			var d4: int = history[n - 1]
 			if a4 == b4 and EBTypes.is_opposite(a4, c4) and c4 == d4:
-				history.clear()
-				return {"combo": EBTypes.ComboKind.MEGA, "multiplier": 2.5, "label": "MEGA HIT!"}
+				return _finish(4, EBTypes.ComboKind.MEGA, 2.5, "四连击")
 
 		# Check Huge Hit (3-hit): [A, -A, A] -> 200%
 		# Note: we do NOT clear history immediately if user might be starting an Ultra Hit?
@@ -84,7 +92,6 @@ class ComboTracker:
 			var b3: int = history[n - 2]
 			var c3: int = history[n - 1]
 			if EBTypes.is_opposite(a3, b3) and c3 == a3:
-				history.clear()
-				return {"combo": EBTypes.ComboKind.HUGE, "multiplier": 2.0, "label": "HUGE HIT!"}
+				return _finish(3, EBTypes.ComboKind.HUGE, 2.0, "三连击")
 
 		return {"combo": EBTypes.ComboKind.NONE, "multiplier": 1.0, "label": ""}

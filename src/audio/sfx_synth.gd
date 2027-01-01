@@ -1,24 +1,48 @@
 class_name EBSfxSynth
 extends Node
 
-## CC0 audio clips plus synthesized effects.
+## Recorded voices and music, and independent duel and workshop banks.
 
 const SAMPLE_RATE := 22050
 const DuelVoice := preload("res://src/audio/duel_voice.gd")
+const Role := preload("res://src/combat/duel_performance.gd")
+const Impact := preload("res://src/audio/impact_bank.gd")
+const UiSounds := preload("res://src/ui/ui_sounds.gd")
+const E := EBTypes.Element
+const EDGE_SFX := {
+	E.FIRE: "edge_fire", E.ICE: "edge_ice", E.SHOCK: "edge_shock",
+	E.POISON: "edge_poison", E.LIGHT: "edge_light", E.DARK: "edge_dark", E.DRAIN: "edge_drain",
+}
+# Body rate, surface rate, surface level (dB). Ribs have a bright crack
+# over a large cavity; shoulder and leg damp the outside of the blow.
+const CONTACT_REGIONS := {
+	"head": Vector3(1.14, 1.06, 0.7),
+	"shoulder": Vector3(1.07, 0.94, -0.6),
+	"torso": Vector3(1.0, 1.0, 0.0),
+	"ribs": Vector3(0.96, 1.10, 0.3),
+	"leg": Vector3(0.90, 0.86, -1.8),
+}
+
 var voice := DuelVoice.new()
+var _ui := UiSounds.new()
+var _bank := Impact.new()
 var _streams: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _bgm_player: AudioStreamPlayer
 var _bgm_mode: String = ""
 var _next_player := 0
+var _contact_take := 0
+var _rng := RandomNumberGenerator.new()
 var _alternate_step := false
 var _music_db := 0.0
 var _effects_db := 0.0
 var _duck_db := 0.0
+var rush_focus := 0.0
 var muted: bool = false:
 	set(value):
 		muted = value
 		voice.silent = muted
+		_ui.set_gain(-80.0 if muted else _effects_db)
 		if muted:
 			voice.stop()
 			stop_bgm()
@@ -26,26 +50,8 @@ var muted: bool = false:
 				player.stop()
 
 const CC0_SFX_PATHS := {
-	"parry": "res://assets/audio/cc0/parry_ring.mp3",
-	"clash": "res://assets/audio/cc0/parry_ring.mp3",
-	"hit_heavy": "res://assets/audio/cc0/armor_hit.mp3",
-	"hit_light": "res://assets/audio/cc0/flesh_hit.mp3",
-	"armor_hit": "res://assets/audio/cc0/armor_hit.mp3",
-	"slash": "res://assets/audio/cc0/sword_whoosh.mp3",
-	"heavy_slash": "res://assets/audio/cc0/heavy_whoosh.mp3",
-	"stab": "res://assets/audio/cc0/stab_swish.mp3",
 	"victory": "res://assets/audio/cc0/sfx_victory.mp3",
-	"demon_roar": "res://assets/audio/cc0/demon_roar.mp3",
-	"demon_howl": "res://assets/audio/cc0/demon_howl.mp3",
-	"spell_fire": "res://assets/audio/cc0/spell_fire.mp3",
-	"spell_ice": "res://assets/audio/cc0/spell_ice.ogg",
-	"spell_shock": "res://assets/audio/cc0/spell_shock.mp3",
 	"spell_heal": "res://assets/audio/cc0/spell_heal.ogg",
-	"grunt_attack": "res://assets/audio/cc0/grunt_attack.mp3",
-	"grunt_pain": "res://assets/audio/cc0/grunt_pain.mp3",
-	"impact": "res://assets/audio/cc0/punch_thud.wav",
-	"shield_block": "res://assets/audio/cc0/shield_metal.ogg",
-	"shield_crack": "res://assets/audio/cc0/shield_crack.ogg",
 	"chest_open": "res://assets/audio/cc0/chest_open.ogg",
 	"coin": "res://assets/audio/cc0/coin_clink.ogg",
 	"equip": "res://assets/audio/cc0/equip_metal.ogg",
@@ -71,7 +77,7 @@ const SPELL_SFX := {
 const ATTACK_SFX := {
 	EBTypes.AttackKind.SLASH: "slash",
 	EBTypes.AttackKind.BASH: "shield_rush",
-	EBTypes.AttackKind.KICK: "grunt_attack",
+	EBTypes.AttackKind.KICK: "kick_rush",
 	EBTypes.AttackKind.THRUST: "stab",
 	EBTypes.AttackKind.TITAN_SMASH: "heavy_slash",
 	EBTypes.AttackKind.STEPBACK_CHARGE: "charge_rush",
@@ -94,6 +100,7 @@ func _ready() -> void:
 	_bgm_player.bus = "Master"
 	_bgm_player.volume_db = -14.0
 	add_child(_bgm_player)
+	add_child(_ui)
 	_load_cc0_and_synth()
 
 func _exit_tree() -> void:
@@ -104,53 +111,47 @@ func _exit_tree() -> void:
 		player.stream = null
 
 func _load_cc0_and_synth() -> void:
+	# Neither rendering noise nor varying a playback should roll game RNG.
+	_rng.seed = 0xEB510
 	for key in CC0_SFX_PATHS.keys():
 		var p: String = CC0_SFX_PATHS[key]
 		if ResourceLoader.exists(p):
 			var st := load(p) as AudioStream
 			if st != null:
 				_streams[key] = st
-	if not _streams.has("slash"): _streams["slash"] = _make_noise_whoosh(0.16, 1800.0, 420.0)
-	if not _streams.has("parry"): _streams["parry"] = _make_metallic_ring(0.55, 1380.0, 2110.0)
-	if not _streams.has("clash"): _streams["clash"] = _make_metallic_ring(0.45, 920.0, 1620.0)
-	if not _streams.has("hit_heavy"): _streams["hit_heavy"] = _make_impact(0.24, 150.0, 55.0)
-	if not _streams.has("hit_light"): _streams["hit_light"] = _make_impact(0.14, 320.0, 120.0)
-	if not _streams.has("shield_block"): _streams["shield_block"] = _make_impact(0.20, 240.0, 95.0)
+	_bank.load_into(_streams)
+	# Legacy names still resolve to a single, isolated strike.
+	if _streams.has("strike/slash/0"):
+		_streams["cut_body"] = _streams["strike/slash/0"]
+		_streams["hit_heavy"] = _streams["strike/blunt/0"]
+		_streams["hit_light"] = _streams["strike/slash/1"]
 	if not _streams.has("victory"): _streams["victory"] = _make_chord(0.75, [440.0, 554.37, 659.25, 880.0])
-	if not _streams.has("shield_crack"): _streams["shield_crack"] = _make_noise_whoosh(0.32, 3200.0, 220.0)
 	if not _streams.has("coin"): _streams["coin"] = _make_metallic_ring(0.22, 2600.0, 3900.0)
 	if not _streams.has("step"): _streams["step"] = _make_impact(0.06, 120.0, 58.0)
 	if not _streams.has("step_alt"): _streams["step_alt"] = _streams["step"]
-	_streams["clash_tap"] = _make_metallic_ring(0.09, 920.0, 1620.0)
-	_streams["guard_bleed"] = _make_chord(0.22, [659.25, 698.46, 1318.51])
-	# Motion, not contact: the defender may still evade the incoming blow.
-	_streams["shield_rush"] = _make_noise_whoosh(0.18, 2350.0, 310.0)
-	_streams["charge_rush"] = _make_noise_whoosh(0.32, 245.0, 1900.0)
-	_streams["heavy_land"] = _make_impact(0.31, 119.0, 39.0)
-	_streams["dodge"] = _make_noise_whoosh(0.13, 950.0, 320.0)
-	_streams["rune_gather"] = _make_noise_whoosh(0.22, 260.0, 2450.0)
-	_streams["spell_impact"] = _make_impact(0.21, 154.0, 46.0)
 	_streams["spell"] = _make_chord(0.58, [523.25, 659.25, 783.99, 1046.5])
-	_streams["spell_poison"] = _make_noise_whoosh(0.53, 420.0, 2400.0)
 	_streams["spell_shield"] = _make_metallic_ring(0.68, 659.25, 987.77)
-	_streams["spell_light"] = _make_chord(0.72, [659.25, 987.77, 1318.51, 1975.53])
-	_streams["spell_dark"] = _make_chord(0.78, [98.0, 146.83, 196.0, 233.08])
-	_streams["super"] = _make_chord(0.52, [220.0, 330.0, 440.0, 660.0])
-	_streams["opening"] = _make_metallic_ring(0.17, 1540.0, 2240.0)
 
 func set_levels(music: int, effects: int, voices := 100) -> void:
 	_music_db = linear_to_db(clampf(music / 100.0, 0.0001, 1.0))
 	_effects_db = linear_to_db(clampf(effects / 100.0, 0.0001, 1.0))
+	_ui.set_gain(-80.0 if muted else _effects_db)
 	voice.gain_db = linear_to_db(clampf(voices / 100.0, 0.0001, 1.0))
 	if voices == 0:
 		voice.stop()
 	if _bgm_player:
 		_update_music_level()
 
+func play_ui(cue: String) -> void:
+	_ui.play_cue(cue)
+
+func bind_ui(root: Node) -> void:
+	_ui.bind_ui(root)
+
 func _process(dt: float) -> void:
-	# Only pull the score down during a prominent vocal. Preserve attack
-	# transients; restore the music gradually without changing preferences.
-	var target := -6.0 if voice.playing and voice.volume_db > -9.0 else 0.0
+	# Leave space for the air rushing back in and the first counter. Don't
+	# stretch attack samples or multiply the score dip under a voice line.
+	var target := minf(-5.5 * rush_focus, -6.0 if voice.playing and voice.volume_db > -9.0 else 0.0)
 	if target != _duck_db:
 		_duck_db = move_toward(_duck_db, target, dt * (66.0 if target < _duck_db else 16.0))
 		_update_music_level()
@@ -158,8 +159,17 @@ func _process(dt: float) -> void:
 func _update_music_level() -> void:
 	_bgm_player.volume_db = _music_db + _duck_db + (-15.0 if _bgm_mode == "explore" else -12.0)
 
+func _duck_for_hit(power: float) -> void:
+	# Make room for the first few cycles of a blow. Release through the
+	# existing music envelope; don't stack dips under dialogue or a rush.
+	if muted or _effects_db <= -79.9 or not _bgm_player.playing:
+		return
+	_duck_db = minf(_duck_db, -(1.2 + power * 1.6) * db_to_linear(_effects_db))
+	_update_music_level()
+
 func reset_duel() -> void:
 	voice.clear_scene()
+	rush_focus = 0.0
 	_duck_db = 0.0
 	_update_music_level()
 	for p in _players:
@@ -169,7 +179,7 @@ func drain_for_close() -> void:
 	# stop() queues deletion on the mixer thread. Observe its last references
 	# without retaining them or relying on an accelerated simulation timer.
 	var pending: Array[WeakRef] = []
-	for player: AudioStreamPlayer in _players + [_bgm_player, voice]:
+	for player: AudioStreamPlayer in _players + [_bgm_player, voice, _ui]:
 		if player.has_stream_playback():
 			pending.append(weakref(player.get_stream_playback()))
 	muted = true
@@ -200,11 +210,112 @@ func stop_bgm() -> void:
 
 func play_spell(spell_id: int, resisted := false) -> void:
 	var key: String = SPELL_SFX.get(spell_id, "spell")
-	play(key if _streams.has(key) else "spell", -9.0 if resisted else -4.0)
+	var level := -4.0 if spell_id in [EBTypes.SpellId.HEAL, EBTypes.SpellId.SHIELD] else -7.5
+	play(key if _streams.has(key) else "spell", level - (5.0 if resisted else 0.0))
 
-func play_attack(kind: int, weight := 0.0) -> void:
+func play_attack(kind: int, weight := 0.0, travel := 0.0) -> void:
+	if kind in [EBTypes.AttackKind.SLASH, EBTypes.AttackKind.TITAN_SMASH]:
+		var heavy := kind == EBTypes.AttackKind.TITAN_SMASH
+		play_swing(travel if travel > 0.0 else (0.16 if heavy else 0.12), heavy)
+		return
 	var cue: String = ATTACK_SFX[kind]
-	play(cue, -8.0 if cue == "grunt_attack" else -3.0, 0.035, 1.04 - 0.24 * weight)
+	play(cue, -3.0 if kind == EBTypes.AttackKind.THRUST else -10.5, 0.025, 1.04 - 0.20 * weight)
+
+func play_swing(travel: float, heavy: bool) -> void:
+	# Start at silence instead of seeking into a loud waveform. Let each
+	# gust crest shortly before the physical contact, even on a fast cut.
+	var peak := 0.108 if heavy else 0.075
+	var pitch := clampf(peak / maxf(0.055, travel - 0.031), 0.78, 1.29)
+	play("heavy_slash" if heavy else "slash", -16.0, 0.017, pitch)
+
+func play_guard(power: float, plate: float, wooden := false) -> void:
+	power = clampf(power, 0.0, 1.0)
+	plate = clampf(plate, 0.0, 1.0)
+	_duck_for_hit(power)
+	play("shield_wood" if wooden else "shield_block", -8.5 + 2.4 * power, 0.02, 1.12 - 0.27 * plate - 0.10 * power)
+	play("impact", -9.0 + 3.6 * power, 0.02, 1.12 - 0.25 * power)
+
+func play_parry(clean: bool) -> void:
+	_duck_for_hit(0.88 if clean else 0.52)
+	play("parry", -5.0 if clean else -4.4, 0.02, 1.045 if clean else 0.96)
+	if clean:
+		play("parry_clean", -8.5, 0.016)
+
+func play_dodge_break(count: int) -> void:
+	var chain := clampi(count, 1, 4) - 1
+	play("dodge_break", -6.5 + 0.6 * chain, 0.015, 0.97 + 0.07 * chain)
+
+func play_contact(power: float, surface: String, technique: String, region: String, incoming: bool) -> void:
+	if muted or _effects_db <= -79.9:
+		return
+	power = clampf(power, 0.0, 1.0)
+	if technique not in Impact.TECHNIQUES:
+		technique = "slash"
+	if surface not in Impact.SURFACES:
+		surface = "flesh"
+	_duck_for_hit(power)
+	var shape: Vector3 = CONTACT_REGIONS.get(region, CONTACT_REGIONS.torso)
+	# Three takes against two give six pairs before pitch scatter. The
+	# defender hears a darker, more internal blow under the pain vocal.
+	var body := "strike/%s/%d" % [technique, _contact_take % Impact.STRIKE_TAKES]
+	var shell := "surface/%s/%d" % [surface, _contact_take % Impact.SURFACE_TAKES]
+	_contact_take += 1
+	var body_rate := shape.x * lerpf(1.10, 0.85, power) * (0.93 if incoming else 1.0)
+	var shell_rate := shape.y * lerpf(1.04, 0.95, power) * (0.84 if incoming else 1.0)
+	# Keep the short mid-bass impact in front of the ring of the armour.
+	# A louder tail masks both the next cut and the opponent's exhale.
+	play(body, lerpf(-8.8, -1.7, power), 0.017, body_rate)
+	play(shell, lerpf(-12.8, -9.7, power) + shape.z - (2.0 if incoming else 0.0), 0.019, shell_rate)
+
+func play_cut(power: float, body: String) -> void:
+	# Surface and force are independent. A light sword still rings on
+	# plate; a heavy cut into stone should not sound like a steel shield.
+	var surface := "flesh"
+	match body:
+		"stone_golem": surface = "stone"
+		"skeleton_warrior": surface = "bone"
+		"robot_mech": surface = "machine"
+		"wraith": surface = "spectral"
+		"knight", "captain", "armored_knight_gold", "man_at_arms": surface = "plate"
+	play_contact(power, surface, "slash", "torso", false)
+
+func play_edge(element: int, resisted: bool) -> void:
+	if element == E.NONE:
+		return
+	if resisted:
+		play("ward", -12.0, 0.02)
+	elif EDGE_SFX.has(element):
+		play(EDGE_SFX[element], -12.5 if element in [E.LIGHT, E.DARK] else -13.5, 0.025)
+
+func play_challenge(role: Role) -> void:
+	if muted:
+		return
+	match role.opening:
+		Role.Call.ROAR, Role.Call.HOIST, Role.Call.IGNITE:
+			# The breath starts before the hoist; don't retrigger the
+			# vocal on the metallic accent at the top of the lift.
+			play("settle", -15.0, 0.02, 0.72)
+		Role.Call.CROSS, Role.Call.HUNT:
+			play("slash", -10.0, 0.01, 1.21)
+		Role.Call.KNOCK, Role.Call.WALL, Role.Call.RAM:
+			play("shield_block", -10.0, 0.01, 0.82 if role.opening != Role.Call.KNOCK else 1.09)
+		Role.Call.WHEEL, Role.Call.POINT:
+			play("heavy_slash", -10.0)
+		Role.Call.PLANT:
+			play("impact", -12.0, 0.01, 0.81)
+		_:
+			play("settle", -14.0)
+
+func play_last_support(role: Role) -> void:
+	match role.loss:
+		Role.Loss.RIM, Role.Loss.TOWER, Role.Loss.DRAG:
+			play("shield_block", -11.0, 0.02, 0.69)
+		Role.Loss.PROP, Role.Loss.LEVER, Role.Loss.STALL, Role.Loss.RATTLE:
+			play("settle", -13.0, 0.02, 0.81)
+		Role.Loss.KNEEL, Role.Loss.ROCK, Role.Loss.ROLL:
+			play("heavy_land", -11.0, 0.02, 0.77)
+		_:
+			play("step_alt", -13.0, 0.02, 0.92)
 
 func play_phase(style: String) -> void:
 	# Foley only. Speech and creature calls have their own timed channel.
@@ -215,28 +326,37 @@ func play_phase(style: String) -> void:
 		"brace", "retreat": play("shield_block", -12.0)
 		"wall": play("shield_rush", -10.0)
 		"roar", "plant": play("step_alt", -7.0, 0.02, 0.70)
-		_: play("equip", -12.0)
+		_: play("settle", -14.0)
 
 func play_step() -> void:
 	play("step_alt" if _alternate_step else "step", -10.0, 0.04)
 	_alternate_step = not _alternate_step
 
-func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06, pitch := 1.0) -> void:
-	var vocal := sfx_name in ["grunt_attack", "grunt_pain", "demon_roar", "demon_howl"]
+func play(sfx_name: String, volume_db: float = -3.0, pitch_jitter: float = 0.06, pitch := 1.0, start := 0.0) -> void:
+	var vocal := sfx_name in ["grunt_attack", "grunt_pain"]
 	var gain := voice.gain_db if vocal else _effects_db
 	if muted or gain <= -79.9 or not _streams.has(sfx_name):
 		return
+	# Repeated taps and passing air must leave space for a real hit.
+	var trim := 2.5
+	match sfx_name:
+		"stab": trim = 13.0
+		"clash_tap", "guard_bleed": trim = 5.5
+		"clash": pitch *= 0.83
+		"dodge": trim = 9.5
+		"super": trim = 4.5
+	var stream := _bank.choose(sfx_name, _streams[sfx_name])
+	_play_stream(stream, volume_db + gain - trim, pitch_jitter, pitch, start)
+
+func _play_stream(stream: AudioStream, volume_db: float, pitch_jitter: float, pitch: float, start: float) -> void:
+	if muted or volume_db <= -79.9:
+		return
 	var p: AudioStreamPlayer = _players[_next_player]
 	_next_player = (_next_player + 1) % _players.size()
-	p.stream = _streams[sfx_name]
-	# These short swishes peak much higher than their integrated level.
-	# Leave room for the impact and grunt immediately behind the swing.
-	var trim := 6.0 if sfx_name in ["slash", "heavy_slash", "stab"] else 2.5
-	p.volume_db = volume_db + gain - trim
-	# The bind and a normal parry share one recording. A lower, longer
-	# strike distinguishes a bind without layering the same transient.
-	p.pitch_scale = (0.78 if sfx_name == "clash" else pitch) + randf_range(-pitch_jitter, pitch_jitter)
-	p.play()
+	p.stream = stream
+	p.volume_db = volume_db
+	p.pitch_scale = pitch + _rng.randf_range(-pitch_jitter, pitch_jitter)
+	p.play(start)
 
 func _make_wav(samples: PackedByteArray) -> AudioStreamWAV:
 	var wav := AudioStreamWAV.new()
@@ -251,20 +371,6 @@ func _push_i16(buf: PackedByteArray, idx: int, val: float) -> void:
 	buf[idx * 2] = s & 0xFF
 	buf[idx * 2 + 1] = (s >> 8) & 0xFF
 
-func _make_noise_whoosh(dur: float, f_start: float, f_end: float) -> AudioStreamWAV:
-	var n := int(dur * SAMPLE_RATE)
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	var lp := 0.0
-	for i in range(n):
-		var t := float(i) / float(n)
-		var env := sin(t * PI) * pow(1.0 - t, 0.5)
-		var cutoff := lerpf(f_start, f_end, t) / float(SAMPLE_RATE)
-		var white := randf_range(-1.0, 1.0)
-		lp = lp + clampf(cutoff * 6.0, 0.02, 0.9) * (white - lp)
-		_push_i16(data, i, lp * env * 0.85)
-	return _make_wav(data)
-
 func _make_metallic_ring(dur: float, f1: float, f2: float) -> AudioStreamWAV:
 	var n := int(dur * SAMPLE_RATE)
 	var data := PackedByteArray()
@@ -275,7 +381,7 @@ func _make_metallic_ring(dur: float, f1: float, f2: float) -> AudioStreamWAV:
 		var attack := minf(1.0, sec / 0.004)
 		var decay := exp(-t * 5.5)
 		var mod := sin(TAU * f2 * sec) * 2.2 * exp(-t * 8.0)
-		var s := (sin(TAU * f1 * sec + mod) * 0.55 + sin(TAU * f1 * 2.38 * sec) * 0.25 + randf_range(-1.0, 1.0) * exp(-t * 28.0) * 0.5)
+		var s := (sin(TAU * f1 * sec + mod) * 0.55 + sin(TAU * f1 * 2.38 * sec) * 0.25 + _rng.randf_range(-1.0, 1.0) * exp(-t * 28.0) * 0.5)
 		_push_i16(data, i, s * attack * decay * 0.85)
 	return _make_wav(data)
 
@@ -289,7 +395,7 @@ func _make_impact(dur: float, f_start: float, f_end: float) -> AudioStreamWAV:
 		var f := lerpf(f_start, f_end, pow(t, 0.5))
 		phase += TAU * f / float(SAMPLE_RATE)
 		var env := exp(-t * 9.0)
-		var s := sin(phase) * 0.8 + randf_range(-1.0, 1.0) * exp(-t * 22.0) * 0.45
+		var s := sin(phase) * 0.8 + _rng.randf_range(-1.0, 1.0) * exp(-t * 22.0) * 0.45
 		_push_i16(data, i, s * env * 0.9)
 	return _make_wav(data)
 

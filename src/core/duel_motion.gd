@@ -4,43 +4,80 @@ extends RefCounted
 ## longer to redirect. Resolve once at assembly, never in the animation loop.
 const Family := EBTypes.EnemyArchetype
 const Kind := EBTypes.AttackKind
+const Zone := EBTypes.HitZone
 enum Beat { OPEN, RETURN, FINISH }
 enum Spot { NONE, LEFT_SHOULDER, RIGHT_SHOULDER, RIBS, KNEE, CHEST, COLLAR }
+enum Form { COMMON, HIGH, WALL, FLICK, HOOK }
+
+# A fighter keeps their school even when a trial changes their enchantment.
+const FORMS := {
+	"inferno_paladin": Form.HIGH, "frost_paladin": Form.WALL,
+	"storm_paladin": Form.FLICK, "venom_paladin": Form.HOOK,
+}
+
+# A failed rush or overcommitted swing must clear the player before the
+# opening. These are our tuning values, shared with the single-move demo.
+const RECOIL := 0.14
+const STAB_SPAN := 0.60
+const OVERREACH := RECOIL + STAB_SPAN + 0.08
 
 # Only the last cut of the named phrase. No last-frame random direction
 # changes: the same fighter always gives away the same tell in practice.
 const FEINT_CHAIN := {
 	"assassin": 1, "shadow_reaver": 0, "horned_guardian": 1, "rookbane": 0,
-	"iron_warden": 1, "inferno_paladin": 1, "the_dark_knight": 0,
+	"iron_warden": 1, "inferno_paladin": 1, "venom_paladin": 1, "the_dark_knight": 0,
+	"wick_keeper": 0, "bone_fisher": 1, "sluice_diver": 1, "mute_cantor": 0,
 }
 
-## A tell is a chance to interrupt, not a pause. The same time span drives
-## the turntable, live targeting and input acceptance, including chilled moves.
-static func opening_ratio(move: Dictionary, remaining: float) -> float:
-	if move.get("opening", Spot.NONE) == Spot.NONE:
-		return 0.0
-	var span := minf(move.windup * 0.78, clampf(move.windup * 0.64, 0.25, 0.54))
-	var left := remaining - minf(0.16, move.windup * 0.14)
-	return left / span if left > 0.0 and left <= span else 0.0
-
-static func _opening(family: int, move: Dictionary) -> int:
+## This describes where a committed attack can leave the opponent open
+## *if evaded*. It never authorizes a tap while an attack is winding up.
+static func _overreach(family: int, move: Dictionary, index: int, finisher: bool) -> int:
+	if move.kind == Kind.STEPBACK_CHARGE:
+		return Spot.CHEST
 	match family:
 		Family.SWORD_SHIELD:
-			if move.kind == Kind.BASH:
+			if finisher and move.kind == Kind.SLASH and move.dir == EBTypes.Dir8.DOWN:
 				return Spot.RIBS
 		Family.DUAL_BLADE:
-			if move.kind == Kind.KICK:
-				return Spot.KNEE
+			if finisher and move.dir == EBTypes.Dir8.UP_RIGHT:
+				return Spot.CHEST
 		Family.POLEARM:
-			if move.kind == Kind.THRUST:
+			if index == 0 and move.kind == Kind.THRUST:
 				return Spot.RIBS
 		Family.HEAVY_SHIELD:
-			if move.kind == Kind.BASH:
+			if finisher and move.dir == EBTypes.Dir8.DOWN:
 				return Spot.COLLAR
 		Family.GIANT_TITAN:
 			if move.kind == Kind.TITAN_SMASH and move.dir == EBTypes.Dir8.DOWN:
-				return Spot.CHEST
+				return Spot.CHEST if finisher else Spot.KNEE
 	return Spot.NONE
+
+static func opening_ratio(elapsed: float) -> float:
+	if elapsed < -0.000000001:
+		return 0.0
+	return clampf(1.0 - elapsed / STAB_SPAN, 0.0, 1.0)
+
+static func stab_zone(spot: int) -> int:
+	match spot:
+		Spot.LEFT_SHOULDER: return Zone.LEFT_ARM
+		Spot.RIGHT_SHOULDER, Spot.COLLAR: return Zone.RIGHT_ARM
+		Spot.KNEE: return Zone.LEFT_LEG
+		Spot.RIBS: return Zone.RIBS
+	return Zone.TORSO
+
+## Aimed at the standing line before the strike, never homing in on a dodge.
+static func attack_zone(move: Dictionary) -> int:
+	match int(move.get("kind", Kind.SLASH)):
+		Kind.KICK: return Zone.RIBS
+		Kind.THRUST, Kind.STEPBACK_CHARGE, Kind.BASH: return Zone.TORSO
+	match int(move.get("dir", EBTypes.Dir8.NONE)):
+		EBTypes.Dir8.DOWN: return Zone.HEAD
+		EBTypes.Dir8.LEFT: return Zone.RIGHT_ARM
+		EBTypes.Dir8.RIGHT: return Zone.LEFT_ARM
+		EBTypes.Dir8.UP_LEFT: return Zone.RIGHT_LEG
+		EBTypes.Dir8.UP_RIGHT: return Zone.LEFT_LEG
+		EBTypes.Dir8.UP: return Zone.RIBS
+	return Zone.TORSO
 
 static func leverage(weapon: String) -> float:
 	match weapon:
@@ -57,6 +94,18 @@ static func load_for(height: float, family: int, weapon: String) -> float:
 		head *= 0.25 # Their paired blades are shortened to fit.
 	return clampf(0.84 * size + 0.30 * head, 0.0, 1.0)
 
+## Perceived impulse only. A quick return and a committed drop from the
+## same fighter shouldn't produce identical audio and camera motion.
+static func impact_force(move: Dictionary, weight: float) -> float:
+	var swing := clampf(float(move.get("damage_mult", 1.0)) - 1.0, -0.2, 0.65)
+	var force := 0.23 + 0.48 * weight + 0.46 * swing
+	match int(move.get("beat", Beat.OPEN)):
+		Beat.RETURN: force -= 0.11
+		Beat.FINISH: force += 0.16
+	if move.get("kind") == Kind.STEPBACK_CHARGE:
+		force += 0.23
+	return clampf(force, 0.10, 1.0)
+
 ## Only the freshly built base chains pass here. Stage haste and frost
 ## operate on copies afterwards. The viewer and the duel use the same data.
 static func pace(chains: Array, family: int, weight: float, opponent: String) -> void:
@@ -69,17 +118,23 @@ static func pace(chains: Array, family: int, weight: float, opponent: String) ->
 			var paired := family == Family.DUAL_BLADE
 			var load := weight * (0.55 if move.kind in [Kind.KICK, Kind.BASH] else 1.0)
 			move.weight = weight
-			move.opening = _opening(family, move)
+			move.overreach = _overreach(family, move, i, finisher)
 			move.beat = Beat.RETURN if quick else (Beat.FINISH if finisher else Beat.OPEN)
 			move.offhand = paired and move.kind == Kind.SLASH and move.dir in [
 				EBTypes.Dir8.LEFT, EBTypes.Dir8.DOWN_LEFT, EBTypes.Dir8.UP_LEFT]
-			var beat := 0.86 if quick else (1.12 if finisher else 1.0)
+			# Borrow time from the return and spend it on the last tell.
+			# Polearms and hammers need the recovery to redirect their mass.
+			var beat := 0.78 if quick else (1.20 if finisher else 1.0)
+			if paired and move.kind == Kind.KICK:
+				beat = 0.94
 			move.windup = maxf(0.32, move.windup * beat * (1.0 + 0.40 * load))
 			if finisher and move.kind == Kind.SLASH and index == FEINT_CHAIN.get(opponent, -1):
 				move.feint = true
 				move.windup += 0.16
 			move.active *= (0.93 if paired else 1.0) + 0.62 * load
 			move.recovery *= (0.95 if paired else 1.0) + 0.84 * load
+			if not finisher and family in [Family.SWORD_SHIELD, Family.DUAL_BLADE]:
+				move.recovery *= 0.82 if paired else 0.89
 
 static func interlude(family: int, stage: int) -> String:
 	var final := stage == 3

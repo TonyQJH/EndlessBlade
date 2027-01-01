@@ -1,10 +1,11 @@
 class_name EBCastleMap
 extends Node3D
 
-## The bridge and the well are independent routes to the elevator hall.
+## Bridge, upper walk, cells and watercourse meet in the elevator hall.
 
 const Fit = preload("res://src/characters/gear_fit.gd")
 const Dressing = preload("res://src/world/castle_dressing.gd")
+const Wings := preload("res://src/world/castle_wings.gd")
 
 const CHECKPOINTS := {
 	"entry_gate": Vector3(0, 0.1, 1.8),
@@ -17,6 +18,10 @@ const CHECKPOINTS := {
 	"elevator_room": Vector3(-6.2, 4.6, -71.0),
 	"altar_room": Vector3(-21.0, -4.9, -70.9),
 	"throne_room": Vector3(0, 12.1, -89.0),
+	"bell_walk": Vector3(14, 0.1, -30.2),
+	"bell_stairs": Vector3(12.5, 2.35, -46),
+	"cistern": Vector3(-26.0, -4.9, -21.0),
+	"choir": Vector3(-21, -4.9, -84.3),
 }
 
 var interactables: Array[EBInteractable] = []
@@ -25,8 +30,12 @@ var enemy_rigs: Dictionary = {}   # {interact_id: EBSkinnedRig}
 var _cleared: Dictionary = {}     # Defeated encounters and opened gates for this build only.
 var _torches: Array[Dictionary] = [] # [{light: OmniLight3D, pos: Vector3, base_e: float, phase: float}]
 var _flicker_clock: float = 0.0
+var _profile: EBProgression
+var _level := 0
 
 func build_castle(prog: EBProgression) -> void:
+	_profile = prog
+	_level = prog.level
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -44,7 +53,21 @@ func build_castle(prog: EBProgression) -> void:
 	_build_zone_staircase_and_balcony2(prog)
 	_build_zone_elevator_and_altar(prog)
 	_build_zone_throne_room(prog)
+	Wings.belfry(self, prog)
+	Wings.cistern(self, prog)
+	Wings.depths(self, prog)
+	Wings.rooftop(self)
 	sync_locks()
+
+## A level gained in camp or at the last victory should affect every
+## upcoming fight immediately. Never reroll a resistance or a watch.
+func refresh_vitality() -> void:
+	if not _profile or _level == _profile.level:
+		return
+	_level = _profile.level
+	for point in interactables:
+		if point.kind == EBInteractable.Kind.ENEMY and not point.consumed:
+			EBEnemyCatalog.match_vitality(point.payload.enemy_def, _level)
 
 func _dungeon_clear() -> bool:
 	return _cleared.has("enc_dungeon_1") and _cleared.has("enc_dungeon_2")
@@ -55,18 +78,29 @@ func checkpoint_position(room: String = "entry_gate") -> Vector3:
 	var court := _cleared.has("gate_courtyard")
 	var bridge := _cleared.has("gate_bridge")
 	var well := _dungeon_clear()
-	var hall := (entry and court and bridge) or well
+	var bell := entry and _cleared.has("gate_gallery") and _cleared.has("gate_chime")
+	var hall := (entry and court and bridge) or well or (bell and _cleared.has("gate_belfry")) \
+		or _cleared.has("enc_cistern")
+	if room.begins_with("vault_"):
+		var key := room.trim_prefix("vault_")
+		if Wings.VAULTS.has(key) and hall and _cleared.has("gate_elevator") and _cleared.has("seal_" + key):
+			return Vector3(Wings.VAULTS[key][1], -4.9, -101)
+		return CHECKPOINTS.entry_gate
 	var reachable := false
 	match room:
-		"entry_gate", "dungeon_cells":
+		"entry_gate", "dungeon_cells", "cistern":
 			reachable = true
+		"bell_walk":
+			reachable = entry and _cleared.has("gate_gallery")
+		"bell_stairs":
+			reachable = bell
 		"courtyard", "balcony1":
-			reachable = entry or (well and bridge and court)
+			reachable = entry or (hall and bridge and court)
 		"long_bridge":
-			reachable = (entry and court) or (well and bridge)
+			reachable = (entry and court) or (hall and bridge)
 		"staircase", "balcony2", "elevator_room":
 			reachable = hall # The stairs are accessible in reverse from the well exit.
-		"altar_room", "throne_room":
+		"altar_room", "throne_room", "choir":
 			reachable = hall and _cleared.has("gate_elevator")
 	return CHECKPOINTS[room] if reachable else CHECKPOINTS.entry_gate
 
@@ -90,9 +124,27 @@ func sync_locks() -> void:
 			_cleared[it.interact_id] = true
 			open_gate(it.payload["unlocks_gate"], true)
 
+	if _profile and _profile.castle_state.altar_unlocked:
+		for key: String in Wings.VAULTS:
+			if key != "zero_mech" or _profile.all_deathless_defeated():
+				open_gate("seal_" + key, true)
 	for it in interactables:
 		var reason := ""
 		match it.interact_id:
+			"portal_postern":
+				if not _cleared.has("enc_sluice"):
+					reason = "击败水闸守卫，打开返城矿道"
+			"chest_bell":
+				if not _cleared.has("enc_bell_high"):
+					reason = "先击败钟楼守卫"
+			"chest_cistern", "portal_waterlift", "portal_waterlift_back":
+				if not _cleared.has("enc_cistern"):
+					reason = "从井底西渠开启水闸"
+			"chest_choir":
+				if not _cleared.has("enc_choir"):
+					reason = "先击败前庭守卫"
+			"altar_endless_blade":
+				it.label_zh = "查看封印" if _profile.castle_state.altar_unlocked else "调查封印祭坛"
 			"chest_balcony1":
 				if not _cleared.has("enc_balcony1"):
 					reason = "先击败庭院阳台守卫"
@@ -109,7 +161,10 @@ func sync_locks() -> void:
 				if not _cleared.has("gate_throne_inner"):
 					reason = "先击败王座厅守卫"
 			_:
-				continue
+				if not it.interact_id.begins_with("enc_deep_"):
+					continue
+				if not _cleared.has("seal_" + str(it.payload.enemy_id)):
+					reason = "先解除三道封印" if _profile.castle_state.altar_unlocked else "在祭坛唤醒永劫之刃"
 		it.locked = not it.consumed and not reason.is_empty()
 		if it.locked:
 			it.payload["locked_reason"] = reason
@@ -161,7 +216,7 @@ func _build_zone_entry(prog: EBProgression) -> void:
 
 	# The well is available before the first duel.
 	_build_well(Vector3(-6.0, 0, -11.2))
-	_add_portal("portal_well", "下井前往地牢", Vector3(-6.0, 0.2, -11.2), CHECKPOINTS.dungeon_cells, "dungeon_cells")
+	_add_portal("portal_well", "下井前往地牢 · 单程", Vector3(-6.0, 0.2, -11.2), CHECKPOINTS.dungeon_cells, "dungeon_cells")
 
 	_add_chest("chest_entry_tree", Vector3(-4.2, 0, -4.2), 220, prog)
 	_add_gold_bag("gold_entry_1", Vector3(5.2, 0, -3.2), 85, prog)
@@ -203,18 +258,16 @@ func _build_zone_courtyard_and_balcony1(prog: EBProgression) -> void:
 	_floor("balcony1", Vector3(14.5, -0.5, -24.0), Vector3(9.0, 1.0, 9.0), floor_m)
 	_solid_box(Vector3(19.2, 1.1, -24.0), Vector3(0.8, 2.2, 9.4), wall_m)
 	_solid_box(Vector3(14.5, 1.1, -19.2), Vector3(9.4, 2.2, 0.8), wall_m)
-	_solid_box(Vector3(14.5, 1.1, -28.8), Vector3(9.4, 2.2, 0.8), wall_m)
 	var posts: Array[Vector3] = []
 	for i in 5:
 		posts.append(Vector3(19.2, 2.2, -21.0 - i * 1.6))
-		posts.append(Vector3(11.1 + i * 1.8, 2.2, -28.8))
 		posts.append(Vector3(11.1 + i * 1.8, 2.2, -19.2))
 	_parapet_posts(posts, 0.8)
 	_add_torch(Vector3(18.5, 2.4, -21.0), -PI / 2)
 
 	_add_gold_bag("gold_court_1", Vector3(-7.6, 0, -23.5), 140, prog)
 	_add_chest("chest_court_side", Vector3(-8.2, 0, -31.0), 340, prog)
-	_add_enemy("enc_balcony1", "horned_guardian", "庭院阳台", Vector3(14.8, 0, -24.0), -PI * 0.5, "", prog)
+	_add_enemy("enc_balcony1", "horned_guardian", "庭院阳台", Vector3(14.8, 0, -24.0), -PI * 0.5, "gate_gallery", prog)
 	_add_chest("chest_balcony1", Vector3(17.4, 0, -24.0), 520, prog)
 	_add_enemy("enc_courtyard", "assassin", "雕像庭院", Vector3(0, 0, -31.2), 0.0, "gate_courtyard", prog)
 
@@ -225,7 +278,9 @@ func _build_zone_dungeon_cells(prog: EBProgression) -> void:
 	var y: float = -5.0
 
 	_floor("dungeon_cells", Vector3(-18.0, y - 0.5, -22.0), Vector3(10.0, 1.0, 26.0), floor_m)
-	_solid_box(Vector3(-23.4, y + 2.8, -22.0), Vector3(1.0, 5.6, 26.8), wall_m)
+	_solid_box(Vector3(-23.4, y + 2.8, -13.3), Vector3(1.0, 5.6, 9.4), wall_m)
+	_solid_box(Vector3(-23.4, y + 2.8, -29.7), Vector3(1.0, 5.6, 11.4), wall_m)
+	_solid_box(Vector3(-23.4, y + 4.9, -21), Vector3(1.0, 1.4, 6.0), wall_m)
 	_solid_box(Vector3(-12.6, y + 2.8, -22.0), Vector3(1.0, 5.6, 26.8), wall_m)
 	_solid_box(Vector3(-18.0, y + 2.8, -8.8), Vector3(10.8, 5.6, 1.0), wall_m)
 	_solid_box(Vector3(-18.0, y + 2.8, -35.2), Vector3(10.8, 5.6, 1.0), wall_m)
@@ -236,7 +291,9 @@ func _build_zone_dungeon_cells(prog: EBProgression) -> void:
 
 	# The sling ends inside the ceiling at 5.2 m. Each lantern rests on
 	# the cage deck, well above the route along either wall.
-	for anchor: Vector2 in [Vector2(-21.9, -20.7), Vector2(-21.9, -29.0), Vector2(-14.1, -33.1)]:
+	# Keep the full 4 m spring-arm sweep through the west opening clear.
+	# The hanging cages have no collision; the eye cannot dodge their bars.
+	for anchor: Vector2 in [Vector2(-21.9, -16.4), Vector2(-21.9, -29.0), Vector2(-14.1, -33.1)]:
 		var base := Vector3(anchor.x, y + 2.4, anchor.y)
 		var yaw := 0.86 if anchor.x < -18.0 else -0.86
 		Dressing.suspend(_spawn_prop("prison_cage", base, 1.0, yaw))
@@ -247,7 +304,7 @@ func _build_zone_dungeon_cells(prog: EBProgression) -> void:
 	_add_enemy("enc_dungeon_1", "iron_golem", "井底地牢", Vector3(-18.0, y, -18.5), 0.0, "", prog)
 	_add_enemy("enc_dungeon_2", "skeleton_knight", "地牢深处", Vector3(-18.0, y, -28.0), 0.0, "", prog)
 	_add_chest("chest_dungeon_cell", Vector3(-21.4, y, -31.0), 680, prog)
-	_add_portal("portal_dungeon_up", "地牢出口 · 前往升降梯大厅", Vector3(-18.0, y + 0.2, -33.2), CHECKPOINTS.elevator_room, "elevator_room")
+	_add_portal("portal_dungeon_up", "前往升降梯大厅 · 单程", Vector3(-18.0, y + 0.2, -33.2), CHECKPOINTS.elevator_room, "elevator_room")
 
 # ==================== ZONE 2: THE LONG BRIDGE ====================
 func _build_zone_long_bridge(prog: EBProgression) -> void:
@@ -296,10 +353,12 @@ func _build_zone_staircase_and_balcony2(prog: EBProgression) -> void:
 	# Balcony 2 (high overlook guarded by Inferno Paladin!)
 	_floor("balcony2", Vector3(9.6, b2_y - 0.5, -60.0), Vector3(9.4, 1.0, 8.6), floor_m)
 	_solid_box(Vector3(14.5, b2_y + 1.0, -60.0), Vector3(0.8, 2.0, 9.0), wall_m)
-	_solid_box(Vector3(9.6, b2_y + 1.0, -55.4), Vector3(9.4, 2.0, 0.8), wall_m)
+	_solid_box(Vector3(6.0, b2_y + 1.0, -55.4), Vector3(2.2, 2.0, 0.8), wall_m)
 	_solid_box(Vector3(9.6, b2_y + 1.0, -64.6), Vector3(9.4, 2.0, 0.8), wall_m)
 	for x in [5.75, 10.0, 14.55]:
 		for z in [-55.0, -65.0]:
+			if z == -55.0 and x == 10.0:
+				continue
 			Dressing.watch_pier(self, Vector3(x, b2_y + 2.65, z))
 	Dressing.watch_pier(self, Vector3(14.8, b2_y + 2.4, -60.0))
 	_add_torch(Vector3(13.85, b2_y + 2.3, -60.0), -PI / 2)
@@ -344,7 +403,7 @@ func _build_zone_elevator_and_altar(prog: EBProgression) -> void:
 		Dressing.hoist(self, Vector3(x, y, -77.62))
 	_add_portcullis("gate_elevator", Vector3(0, y, -78.2), 6.4, 5.2, prog)
 	_add_chest("chest_elevator", Vector3(6.8, y, -80.5), 1200, prog)
-	_add_portal("portal_elevator_up", "乘升降梯前往王座厅", Vector3(0, y + 0.3, -81.2), CHECKPOINTS.throne_room, "throne_room")
+	_add_portal("portal_elevator_up", "升至王座厅", Vector3(0, y + 0.3, -81.2), CHECKPOINTS.throne_room, "throne_room")
 	_add_portal("portal_to_altar", "前往封印祭坛", Vector3(-6.8, y + 0.2, -80.5), CHECKPOINTS.altar_room, "altar_room")
 
 	# Underground altar
@@ -353,7 +412,6 @@ func _build_zone_elevator_and_altar(prog: EBProgression) -> void:
 	_solid_box(Vector3(-29.4, ay + 3.2, -74.0), Vector3(1.0, 6.4, 16.8), EBMaterialsLib.dungeon_wall())
 	_solid_box(Vector3(-12.6, ay + 3.2, -74.0), Vector3(1.0, 6.4, 16.8), EBMaterialsLib.dungeon_wall())
 	_solid_box(Vector3(-21.0, ay + 3.2, -65.6), Vector3(16.8, 6.4, 1.0), EBMaterialsLib.dungeon_wall())
-	_solid_box(Vector3(-21.0, ay + 3.2, -82.4), Vector3(16.8, 6.4, 1.0), EBMaterialsLib.dungeon_wall())
 
 	# Iconic White Obelisk + Real CC0 Cursed Altar Pedestal in center!
 	_spawn_prop("altar", Vector3(-21.0, ay, -74.0), 1.45, 0.0)
@@ -460,7 +518,7 @@ func _add_portcullis(gate_id: String, pos: Vector3, width: float, height: float,
 	Dressing.portcullis(gate_root, width, height, gate_id == "gate_throne_inner")
 	add_child(gate_root)
 	gates[gate_id] = gate_root
-	if defeated.has(gate_id):
+	if not gate_id.begins_with("seal_") and defeated.has(gate_id):
 		open_gate(gate_id, true)
 
 # One stone surface per doorway. The iron gate can move independently.
@@ -676,6 +734,7 @@ func _add_firelight(pos: Vector3, color: Color, energy: float, radius: float) ->
 ## A fresh, detached view of this run. The codex must not keep references to
 ## live actors or roll a second version of an already placed opponent.
 func encounter_snapshot() -> Dictionary:
+	refresh_vitality()
 	var result := {}
 	for point in interactables:
 		if point.kind == EBInteractable.Kind.ENEMY:
@@ -687,7 +746,9 @@ func encounter_snapshot() -> Dictionary:
 
 func _add_enemy(id: String, enemy_id: String, location: String, pos: Vector3, yaw: float, unlocks_gate: String, prog: EBProgression) -> void:
 	var defeated: Array = prog.castle_state.get("defeated_rooms", [])
-	var def: Dictionary = EBEnemyCatalog.build_enemy(enemy_id, prog.bloodline, prog.god_king_kills, prog.level)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([id, prog.bloodline, prog.ng_plus_level, prog.god_king_kills])
+	var def: Dictionary = EBEnemyCatalog.build_enemy(enemy_id, prog.bloodline, prog.god_king_kills, prog.level, rng)
 	var rig := EBSkinnedRig.new()
 	rig.apply_enemy_style(def)
 	rig.position = pos
@@ -790,6 +851,13 @@ func _add_altar_interactable(pos: Vector3) -> void:
 ## Cull local lights beyond 26 m. Device frame times are measured separately.
 func step_torches(dt: float, player_pos: Vector3) -> void:
 	_flicker_clock += dt
+	# A hidden vault on the far side of the map need not solve two IK
+	# chains every frame. The duel controller always enables its actors.
+	for rig: EBSkinnedRig in enemy_rigs.values():
+		if rig.duel_spacing <= 0.0:
+			var nearby := rig.visible and player_pos.distance_squared_to(rig.position) < 32.0 * 32.0
+			if rig.is_processing() != nearby:
+				rig.set_process(nearby)
 	for t in _torches:
 		var light: OmniLight3D = t["light"]
 		var dist_sq: float = player_pos.distance_squared_to(t["pos"])

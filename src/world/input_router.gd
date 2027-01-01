@@ -13,7 +13,7 @@ enum Mode { EXPLORE, COMBAT, RUNE_DRAW, MENU }
 signal pause_requested
 signal explore_look(delta: Vector2)
 signal combat_swipe(start_pos: Vector2, end_pos: Vector2)
-signal combat_swipe_preview(points: PackedVector2Array)
+signal combat_press(pos: Vector2)
 signal combat_tap(pos: Vector2)
 signal rune_stroke_updated(points: PackedVector2Array)
 signal rune_stroke_finished(points: PackedVector2Array)
@@ -37,7 +37,12 @@ var _mouse_look_down: bool = false
 var _swipe_finger: int = -1 # -2 denotes desktop mouse
 var _committed := false
 var _swipe_start: Vector2 = Vector2.ZERO
-var _swipe_points: PackedVector2Array = PackedVector2Array()
+var _tip := Vector2.ZERO
+var _can_turn := false
+# Only a deliberate reversal or a new axis counts. The distance is
+# measured from the last extremum, not from the original finger-down.
+const RETURN_LENGTH := EBGestureDetector.DEFAULT_MIN_SWIPE_PX * 1.5
+const TURN_COS := 0.38 # About 68 degrees; tolerate a slightly curved right angle.
 var _rune_finger: int = -1
 var _rune_points: PackedVector2Array = PackedVector2Array()
 var _shield_finger: int = -1
@@ -61,12 +66,12 @@ func cancel_contacts() -> void:
 	_mouse_look_down = false
 	_swipe_finger = -1
 	_committed = false
+	_can_turn = false
 	_rune_finger = -1
 	_shield_finger = -1
 	joy_active = false
 	move_vector = Vector2.ZERO
 	is_sprinting = false
-	_swipe_points.clear()
 	_rune_points.clear()
 
 func _process(_dt: float) -> void:
@@ -174,8 +179,29 @@ func cancel_shield_gesture() -> void:
 func _start_swipe(finger: int, pos: Vector2) -> void:
 	_swipe_finger = finger
 	_committed = false
+	_can_turn = false
 	_swipe_start = pos
-	_swipe_points = PackedVector2Array([pos])
+	combat_press.emit(pos)
+
+func allow_counter_turns(enabled: bool) -> void:
+	# Only the owner of a committed drag in an earned opening can chain.
+	# A lift, new defense, new battle or slide from a stale shield cannot.
+	_can_turn = enabled and _committed and _swipe_finger != -1
+
+func _commit_drag(pos: Vector2) -> void:
+	_tip = pos
+	_committed = true
+	_can_turn = false
+	combat_swipe.emit(_swipe_start, pos)
+
+func _track_return(pos: Vector2) -> void:
+	var change := pos - _tip
+	var forward := _swipe_start.direction_to(_tip)
+	if change.dot(forward) > TURN_COS * change.length():
+		_tip = pos
+	elif change.length_squared() >= RETURN_LENGTH * RETURN_LENGTH:
+		_swipe_start = _tip
+		_commit_drag(pos)
 
 func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 	var is_touch := event is InputEventScreenTouch or event is InputEventScreenDrag
@@ -200,35 +226,25 @@ func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 	if finger != _swipe_finger:
 		return
 	if _committed:
-		# The contact is spent, even if the blade has opened a tap QTE.
 		if not motion:
 			_swipe_finger = -1
+			_can_turn = false
+		elif _can_turn and _shield_finger == -1:
+			_track_return(pos)
 		return
 	if motion:
-		# A clear free-hand stroke starts on the drag, not after the finger
-		# stops. A second finger while guarding must still be cancellable.
-		if not from_shield and _shield_finger == -1 and pos.distance_to(_swipe_start) >= EBGestureDetector.DEFAULT_MIN_SWIPE_PX * 1.5:
-			_committed = true
-			_finish_combat_stroke(pos)
-			return
-		_swipe_points.append(pos)
-		combat_swipe_preview.emit(_swipe_points)
+		# Fire at the same displacement as a released slash, including a
+		# slide out of the shield. A second finger must remain cancellable.
+		if _shield_finger == -1 and EBGestureDetector.classify_swipe(_swipe_start, pos).valid:
+			_commit_drag(pos)
 	else:
 		_swipe_finger = -1
 		if event.is_canceled():
-			_swipe_points.clear()
+			return
+		if EBGestureDetector.classify_swipe(_swipe_start, pos).valid:
+			combat_swipe.emit(_swipe_start, pos)
 		else:
-			_finish_combat_stroke(pos)
-
-func _finish_combat_stroke(end_pos: Vector2) -> void:
-	# Use the same tolerance as the actual slash, including diagonal touches
-	# whose single-precision length rounds just below the cutoff.
-	if EBGestureDetector.classify_swipe(_swipe_start, end_pos).valid:
-		combat_swipe.emit(_swipe_start, end_pos)
-	else:
-		combat_tap.emit(end_pos)
-	_swipe_points.clear()
-	combat_swipe_preview.emit(_swipe_points)
+			combat_tap.emit(pos)
 
 func _handle_rune(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
@@ -238,10 +254,7 @@ func _handle_rune(event: InputEvent) -> void:
 			_rune_points = PackedVector2Array([e.position])
 			rune_stroke_updated.emit(_rune_points)
 		elif not e.pressed and e.index == _rune_finger:
-			_rune_finger = -1
-			var finished := _rune_points.duplicate()
-			_rune_points.clear()
-			rune_stroke_finished.emit(finished)
+			_finish_rune(e)
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
 		if d.index == _rune_finger:
@@ -255,11 +268,17 @@ func _handle_rune(event: InputEvent) -> void:
 				_rune_points = PackedVector2Array([mb.position])
 				rune_stroke_updated.emit(_rune_points)
 			elif not mb.pressed and _rune_finger == -2:
-				_rune_finger = -1
-				var finished := _rune_points.duplicate()
-				_rune_points.clear()
-				rune_stroke_finished.emit(finished)
+				_finish_rune(mb)
 	elif event is InputEventMouseMotion and _rune_finger == -2:
 		var mm := event as InputEventMouseMotion
 		_rune_points.append(mm.position)
 		rune_stroke_updated.emit(_rune_points)
+
+func _finish_rune(event: InputEvent) -> void:
+	_rune_finger = -1
+	var finished := _rune_points
+	_rune_points = PackedVector2Array()
+	if not event.is_canceled():
+		if not finished.is_empty() and finished[-1] != event.position:
+			finished.append(event.position)
+		rune_stroke_finished.emit(finished)

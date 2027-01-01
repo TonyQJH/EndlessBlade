@@ -44,6 +44,7 @@ func _run() -> void:
 		_explore_edges()
 		_duel_edges()
 		_interrupt()
+		_counter_turns()
 		game._end_combat_to_explore()
 	game.hud._apply_safe_area(Vector2(view.size), Rect2())
 	_expect(game.hud._combat_root.get_global_rect().is_equal_approx(view.get_visible_rect()), "No stale insets after a layout reset")
@@ -102,6 +103,9 @@ func _explore_edges() -> void:
 		and not scout.intersects(hud._interact_lbl.get_global_rect()), "A low/right interaction never overlaps scout")
 	_tap(hud._interact_ring_btn)
 	_drag(2, origin + Vector2.RIGHT * 180)
+	_expect(game.campaign.journey.travelling and not game._can_explore() and not router.joy_active,
+		"The old contact cannot steer during a descent")
+	game.campaign.skip()
 	_expect(game.player.global_position.is_equal_approx(well.payload.dest) and not router.joy_active
 		and router.move_vector.is_zero_approx() and not hud._joy_active, "Second-finger travel retires the old stick")
 	_touch(2, origin, false)
@@ -180,3 +184,49 @@ func _interrupt() -> void:
 		and game.combat.magic_charge == 100 and hud._rune_stroke.is_empty(), "A stale lift cannot spend or cancel a fresh spell")
 	_tap(hud._btn_shield)
 	_expect(not game.combat.magic_drawing and not game.combat.is_blocking, "New contacts still interrupt and release normally")
+
+func _counter_turns() -> void:
+	var c := game.combat
+	var p := safe.get_center()
+	strokes.clear()
+	_touch(4, p, true)
+	_drag(4, p + Vector2.RIGHT * 190)
+	_drag(4, p)
+	_touch(4, p, false)
+	_expect(strokes.size() == 1, "An ordinary held drag outside a break never auto-attacks")
+	c._enter_break(EBTypes.BreakKind.BLOCK)
+	game._step_combat(0.001)
+	strokes.clear()
+	var hp := c.enemy_hp
+	_touch(0, p, true)
+	_drag(0, p + Vector2.RIGHT * 47)
+	_expect(strokes.is_empty(), "Do not convert a short reticle tap")
+	_drag(0, p + Vector2.RIGHT * 48)
+	_expect(strokes.size() == 1 and c.enemy_hp < hp, "React on drag at the same threshold as lift")
+	var after := c.enemy_hp
+	_drag(0, p + Vector2.RIGHT * 220)
+	_drag(0, p + Vector2.RIGHT * 150)
+	_drag(1, p)
+	_expect(strokes.size() == 1 and game._buffered_cut.is_empty(), "Long continuation, jitter and another finger do not queue")
+	_drag(0, p + Vector2.RIGHT * 110)
+	_drag(0, p)
+	_drag(0, p + Vector2.UP * 110)
+	_expect(strokes.size() == 3 and strokes[1] == Vector2.LEFT * 110 and strokes[2] == Vector2.UP * 110
+		and game._buffered_cut.dir == EBTypes.Dir8.UP and c.enemy_hp == after,
+		"Reverse from the extremum, turn a corner, keep just the latest buffered cut")
+	game._on_dodge_pressed(EBTypes.DodgeSide.RIGHT)
+	_drag(0, p)
+	_cancel(0, p)
+	_expect(strokes.size() == 3 and game._buffered_cut.is_empty() and not game.input_router._can_turn,
+		"A defense supersedes the running stroke, including a late drag and cancellation")
+	game._on_menu_toggled()
+	game.hud.restart_battle_pressed.emit()
+	strokes.clear()
+	game.combat._enter_break(EBTypes.BreakKind.BLOCK)
+	var shield := game.hud.get_shield_rect().get_center()
+	_touch(3, shield, true)
+	_drag(3, shield + Vector2.UP * 130)
+	_expect(strokes.size() == 1 and not game.combat.is_blocking and game.player_rig._pose == "swing",
+		"Sliding clear of a held shield cuts immediately, not on finger-up")
+	_touch(3, shield, false)
+	_expect(strokes.size() == 1 and not game.input_router._can_turn, "A lift back over the button is not a return stroke")

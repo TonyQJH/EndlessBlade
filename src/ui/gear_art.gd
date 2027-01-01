@@ -29,10 +29,13 @@ static func icon(item_id: String) -> AtlasTexture:
 		_load_sheet(_icons, TEXTURE, INDEX, COLUMNS)
 	return _icons.get(item_id)
 
-static func portrait(enemy_id: String, extent: float) -> TextureRect:
+static func portrait_icon(enemy_id: String) -> AtlasTexture:
 	if _portraits.is_empty():
 		_load_sheet(_portraits, PORTRAITS, PORTRAIT_INDEX, PORTRAIT_COLUMNS)
-	return _image(_portraits.get(enemy_id), extent)
+	return _portraits.get(enemy_id)
+
+static func portrait(enemy_id: String, extent: float) -> TextureRect:
+	return _image(portrait_icon(enemy_id), extent)
 
 static func thumbnail(item_id: String, extent: float) -> TextureRect:
 	return _image(icon(item_id), extent)

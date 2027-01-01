@@ -80,6 +80,10 @@ func _duel() -> void:
 		cooldown = maxi(0, cooldown - 1)
 		if cooldown > 0 or game._impact_frozen:
 			continue
+		if game.hud.stab_visible():
+			_tap(game.hud._btn_stab)
+			cooldown = 21
+			continue
 		match c.phase:
 			Phase.ENEMY_WINDUP:
 				if c.phase_timer > 0.10 or blocking:
@@ -95,10 +99,6 @@ func _duel() -> void:
 			Phase.CLASH_QTE:
 				_tap(game.hud._btn_clash)
 				cooldown = 6
-			Phase.STAB_QTE:
-				if game.hud.stab_visible():
-					_tap(game.hud._btn_stab)
-					cooldown = 17
 			Phase.BREAK_WINDOW:
 				_swipe([EBTypes.Dir8.RIGHT, EBTypes.Dir8.LEFT, EBTypes.Dir8.RIGHT][combo % 3])
 				combo += 1

@@ -5,6 +5,8 @@ extends "res://tests/test_duel_integration.gd"
 ## advanced by the move sweep; the live world, combat RNG and save stay put.
 const Book := preload("res://src/ui/enemy_codex.gd")
 const Viewer := Book.Preview
+const Trial := preload("res://src/core/trial_run.gd")
+const REPORT := "res://docs/m35-opponents.txt"
 var book: Book
 var sequences_tested := 0
 var attacks_tested := 0
@@ -45,7 +47,7 @@ func _run() -> void:
 	menu.demo_strike.connect(func(kind: int): sounds.append(kind))
 	await _touch_controls()
 	await _layout()
-	_expect(book.roster.buttons.size() == 35 and placed.size() == 10, "35 profiles including ten actual castle entries")
+	_expect(book.roster.buttons.size() == 42 and placed.size() == 20, "42 profiles including twenty actual castle entries")
 	var icons := {}
 	for id in book.roster.buttons:
 		book.select_enemy(id)
@@ -57,8 +59,10 @@ func _run() -> void:
 			_expect(book.selected == placed[id].enemy and not placed[id].location.is_empty(),
 				id + ": exact current encounter including resistances")
 		_profile(id)
-	_expect(icons.size() == 35, "One distinct baked portrait cell per profile")
-	_expect(sequences_tested == 358 and attacks_tested == 1230,
+	_expect(icons.size() == 42, "One distinct baked portrait cell per profile")
+	# Fourteen new base phrases, each available with and without the
+	# stage 2/3 stepback: 37*5 authored attacks plus 14*2 prefixes.
+	_expect(sequences_tested == 428 and attacks_tested == 1443,
 		"Stage and optional stepback coverage: %d / %d" % [sequences_tested, attacks_tested])
 	_tap(book.play)
 	menu.buy_requested.emit("shd_iron_guard", true)
@@ -100,13 +104,18 @@ func _run() -> void:
 	menu.closed.emit()
 	_expect(not menu.visible and not book.preview.is_processing(), "Can exit directly from the read-only tab")
 	game.free()
+	var report := "灰钟城 · 第 1 轮回，等级 1。城堡 / 试炼首轮站点 / 常规属性（附魔招数:基础招数） / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体） / 动作→出招音源\n"
+	report += "由 tests/test_enemy_codex.gd -- --record 生成。未布置表示本轮没有独立战点。六处守卫按轮回轮换，刻名人在机房连战第二场登场。\n"
+	report += "\n".join(records) + "\n"
+	if failed == 0 and OS.get_cmdline_user_args().has("--record"):
+		var file := FileAccess.open(REPORT, FileAccess.WRITE)
+		if file:
+			file.store_string(report)
+			file.close()
+	_expect(FileAccess.get_file_as_string(REPORT).replace("\r\n", "\n") == report,
+		"Review encounter, element or equipment changes and regenerate the roster with -- --record")
 	print("对手图鉴：%d 档案，%d 组连招，%d 次出招，%d 项检查，%d 失败" % [
 		records.size(), sequences_tested, attacks_tested, checks, failed])
-	if failed == 0 and OS.get_cmdline_user_args().has("--record"):
-		var file := FileAccess.open("res://docs/m35-opponents.txt", FileAccess.WRITE)
-		file.store_line("M3.5 · 第 1 轮回，等级 1。战点 / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体）/ 动作→出招音源")
-		file.store_line("由 tests/test_enemy_codex.gd -- --record 生成。核对骨架动作、发声事件和音源映射，不代表剧情通关或真机听感。")
-		file.store_line("\n".join(records))
 	quit(0 if failed == 0 else 1)
 
 func _drag(index: int, pos: Vector2) -> void:
@@ -159,7 +168,12 @@ func _touch_controls() -> void:
 		and viewer.phase == Viewer.Phase.IDLE, "Whole chain preserves the order of cues")
 	_tap(book.filters[2])
 	await process_frame
-	_expect(_visible_rows() == 25 and not book._placed.has(book.selected.id), "Filter out all castle enemies")
+	_expect(_visible_rows() == 22 and not book._placed.has(book.selected.id), "Filter out all castle enemies")
+	# Put the roster at a deterministic scroll offset after a filter change.
+	_tap(book.filters[0])
+	await process_frame
+	await process_frame
+	book.roster.scroll_vertical = 0
 	var current: String = book.selected.id
 	var row := book.roster.get_global_rect().get_center()
 	_touch(3, row, true)
@@ -169,7 +183,7 @@ func _touch_controls() -> void:
 	_tap(book.filters[1])
 	await process_frame
 	_tap(book.roster.buttons.assassin)
-	_expect(_visible_rows() == 10 and book.selected.id == "assassin", "A row tap selects the dual-wield actor")
+	_expect(_visible_rows() == 20 and book.selected.id == "assassin", "A row tap selects the dual-wield actor")
 	_tap(book.stages[2])
 	await process_frame
 	_tap(book.stepback)
@@ -180,6 +194,16 @@ func _touch_controls() -> void:
 	_tap(book.stages[0])
 	_expect(viewer.phase == Viewer.Phase.IDLE and not book.stepback.visible and book.moves.size() == 4,
 		"Changing scenario aborts the current move and clears the optional charge")
+	var rising: Dictionary = book.moves.back()
+	book.strikes.back().pressed.emit()
+	viewer._process(rising.windup + rising.active * 0.5)
+	_expect(not viewer._opening.visible and viewer.phase == Viewer.Phase.STRIKE,
+		"Codex does not teach a preemptive stab before the blade passes")
+	viewer._process(rising.active * 0.5 + rising.recovery + EBEnemyCatalog.Motion.RECOIL + 0.05)
+	_expect(viewer.phase == Viewer.Phase.OPENING and viewer._opening.visible and viewer._rig._pose == "staggered",
+		"Only the dodged single-move lesson shows the follow-through target")
+	viewer.stop()
+	_expect(not viewer._opening.visible, "Reset removes the simulated opportunity")
 	_tap(book.filters[0])
 	await process_frame
 	book.select_enemy("zero_mech")
@@ -231,7 +255,15 @@ func _profile(id: String) -> void:
 				book.stepback.pressed.emit()
 				var ok := _sequence(stage, i, choice, cues)
 				_expect(ok, "%s: stage %d chain %d prefix %d" % [id, stage, i, choice])
-	var place: String = book._placed[id].location if book._placed.has(id) else "仅预览"
+	var place: String = book._placed[id].location if book._placed.has(id) else "未布置"
+	var station := Trial.WATCH.find(id) + 1
+	var enchanted := 0
+	var base_count := 0
+	for combo: Array in enemy.chains:
+		base_count += combo.size()
+		for move: Dictionary in combo:
+			enchanted += int(move.element != EBTypes.Element.NONE)
+	var edge := "%s（%d:%d）" % [EBTypes.element_name_zh(enemy.element), enchanted, base_count]
 	var offhand: String = style.weapon if rig._is_dual_wield else style.shield
 	if rig.archetype == EBTypes.EnemyArchetype.POLEARM:
 		offhand = "同握长柄"
@@ -239,8 +271,8 @@ func _profile(id: String) -> void:
 	for key in ["helmet", "crest"]:
 		if style.has(key):
 			ornaments.append(style[key])
-	records.append("%s %s · %s / %s / %s / %s / %s / %d / %d / %s" % [
-		enemy.name_zh, id, place, style.model, style.weapon, offhand if offhand else "—",
+	records.append("%s %s · %s / %s / %s / %s / %s / %s / %s / %d / %d / %s" % [
+		enemy.name_zh, id, place, str(station) if station else "—", edge, style.model, style.weapon, offhand if offhand else "—",
 		"+".join(ornaments) if not ornaments.is_empty() else "—",
 		enemy.chains.size(), attacks_tested - previous, ", ".join(cues.keys())])
 

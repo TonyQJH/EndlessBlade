@@ -52,8 +52,12 @@ static func run(t: RefCounted) -> void:
 	prog.enter_negative_bloodline()
 	t.expect(prog.bloodline == -1 and String(prog.equipped[EBTypes.EquipSlot.WEAPON]) == "wpn_dark_xsc2", "Negative BL -1 equips Dark X-SC2")
 	t.expect(not prog.equip_item("wpn_oathborn"), "Cannot unequip Dark gear during Negative Bloodlines")
+	var prior := prog.god_king_kills
+	prog.advance_bloodline(false)
+	t.expect(prog.bloodline == -1 and not prog.dark_gear_unlocked, "Refusing to fight cannot advance the shadow ladder")
 	for _i in range(9):
-		prog.advance_bloodline(false)
+		prog.advance_bloodline(true)
+	t.expect(prog.god_king_kills == prior, "Borrowed equipment cannot advance the normal king")
 	t.expect(prog.bloodline == -10 and prog.dark_gear_unlocked, "Reaching Bloodline -10 permanently unlocks Dark gear in store")
 	prog.restart_bloodline_1()
 	t.expect(prog.bloodline == 1 and prog.is_item_purchasable("wpn_dark_xsc2"), "Restart Bloodline 1 returns to BL1 with Dark gear purchasable")
@@ -88,7 +92,7 @@ static func run(t: RefCounted) -> void:
 	t.expect(a_cnt == 9, "9 armor entries (got %d)" % a_cnt)
 	t.expect(r_cnt == 23, "23 ring entries (got %d)" % r_cnt)
 	t.expect(EBItemCatalog.all_items().size() == 146, "146 catalog entries")
-	t.expect(EBEnemyCatalog.all_standard_enemy_ids().size() == 28, "28 standard profiles")
+	t.expect(EBEnemyCatalog.all_standard_enemy_ids().size() == 35, "35 standard profiles")
 	t.expect(EBEnemyCatalog.all_boss_ids().size() == 7, "7 boss profiles")
 	var missing_assets := 0
 	for k in EBAssetRegistry.CHARACTERS.keys():
@@ -103,7 +107,7 @@ static func run(t: RefCounted) -> void:
 		if not ResourceLoader.exists(String(EBAssetRegistry.PROPS[k])): missing_assets += 1
 	t.expect(missing_assets == 0, "All CC0 character/weapon/shield/helmet/prop GLBs exist on disk (missing=%d)" % missing_assets)
 
-	print("PASS: TestProgressionAndSave (146 items, 28 enemies + 7 bosses, all CC0 GLBs verified, exact stats/XP/mastery/BL/NG+/JSON save)")
+	print("PASS: TestProgressionAndSave (146 items, 35 enemies + 7 bosses, all CC0 GLBs verified, exact stats/XP/mastery/BL/NG+/JSON save)")
 
 static func _test_transactions(t: RefCounted) -> void:
 	var p := EBProgression.new()

@@ -12,7 +12,9 @@ var _opening := true
 ## roll. Returning a copy lets practice disable story choices safely.
 static func opponent_for(profile: EBProgression, opponent: Dictionary, level: int) -> Dictionary:
 	if level == opponent.level:
-		return opponent.duplicate(true)
+		var fixed := opponent.duplicate(true)
+		fixed.max_hp = fixed.get("base_max_hp", fixed.max_hp)
+		return fixed
 	var rolls := RandomNumberGenerator.new()
 	rolls.seed = 35
 	return EBEnemyCatalog.build_enemy(opponent.id, profile.bloodline, profile.god_king_kills, profile.level, rolls, level)

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="384" viewBox="0 0 384 192">
+  <defs>
+    <linearGradient id="edge" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#e2e2e2"/><stop offset=".41" stop-color="#fff"/>
+      <stop offset=".75" stop-color="#bcbcbc"/><stop offset="1" stop-color="#fafafa"/>
+    </linearGradient>
+    <radialGradient id="face" cx=".37" cy=".29" r=".73">
+      <stop stop-color="#fbe29d"/><stop offset=".6" stop-color="#bc8239"/>
+      <stop offset=".8" stop-color="#614120"/><stop offset=".89" stop-color="#f1cb76"/>
+      <stop offset="1" stop-color="#885323"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".32" y2="1">
+      <stop stop-color="#fff6d2"/><stop offset=".45" stop-color="#dfa350"/>
+      <stop offset=".59" stop-color="#98602d"/><stop offset="1" stop-color="#fae8ae"/>
+    </linearGradient>
+  </defs>
+  <!-- Arms. The two facets are greyscale so selected and unselected states can be tinted. -->
+  <g fill="url(#edge)">
+    <g transform="rotate(43 32 32)">
+      <path d="M32 0l7 12-3 28-4 5-4-5-3-28z"/>
+      <path d="M32 4l4.7 9-3 25-1.7 3z" fill="#929292"/>
+      <path d="M12 36l5 2 9 1 6 5 6-5 9-1 5-2-4 7-10 1-4 3v7l3 4-5 5-5-5 3-4v-7l-4-3-10-1z"/>
+      <path d="M32 39l4 4-4 5-4-5z" stroke="#868686" stroke-width="1.5"/>
+    </g>
+    <g transform="translate(64)">
+      <path fill-rule="evenodd" d="M32 4C26 9 14 11 7 11c0 21 3 34 25 50 22-16 25-29 25-50-7 0-19-2-25-7zm0 5c8 5 13 5 21 6-1 15-4 28-21 41C15 43 12 30 11 15c8-1 13-1 21-6z"/>
+      <path d="M32 13l-17 5q0 17 17 34zM34 14l15 4q0 14-15 30l5-20z"/>
+    </g>
+    <g transform="translate(128)">
+      <path d="M31 6q-19 1-20 19l3-1 15 5zM35 6l-2 23 17-5 3 1Q51 8 35 6zM28 3l4-3 4 3-4 22z"/>
+      <path fill-rule="evenodd" d="M8 27l24 7 24-7-4 11v11L36 59l-3-22-4 22-17-10V38zm8 10v10l2 1V38zm5 2v11l2 1V40zm5 1v13l1 1V41zm20-2v10l2-1V37zm-5 2v11l2-1V39zm-4 1v13l1-1V40z"/>
+    </g>
+    <g transform="translate(192)">
+      <path d="M17 9Q7 8 3 21l-2 8 13-5 6-12zM47 9q10-1 14 12l2 8-13-5-6-12z"/>
+      <path d="M21 7l5-2q6 7 12 0l5 2-4 7-7 5-7-5zM16 26l6-12 10 8 10-8 6 12-4 10-12 6-12-6z"/>
+      <path d="M19 28l13 7 13-7-2 6-11 6-11-6z" fill="#949494"/>
+      <path d="M20 39l12 6 12-6 1 6-13 6-13-6zM18 48l14 6 14-6 3 7-17 5-17-5z"/>
+    </g>
+    <g transform="translate(256)">
+      <path d="M19 10l6-6h14l6 6-13 14zM15 12l12 12-11-3zM49 12l-1 9-11 3z"/>
+      <path fill-rule="evenodd" d="M32 16c-14 0-24 9-24 22s10 22 24 22 24-9 24-22-10-22-24-22zm0 11a17 15 0 1 0 .01 0z"/>
+      <path d="M21 39q6-19 25-6-14-7-25 6" opacity=".5"/>
+    </g>
+    <g transform="translate(320)">
+      <path d="M32 61Q6 38 6 23C6 8 23 5 30 17l-3 13 5 4zM34 17c7-12 24-9 24 6 0 9-7 20-23 34l2-24 5-4z"/>
+      <path d="M32 6l4 18 8 3-9 3-3 18-3-18-9-3 8-3z" fill="#fff"/>
+    </g>
+    <!-- Magic, currency, potion, bag, anvil and text view. -->
+    <g transform="translate(0 64)">
+      <path d="M32 0l5 21 14-8-8 14 20 5-20 5 8 14-14-8-5 21-5-21-14 8 8-14-20-5 20-5-8-14 14 8z"/>
+      <path d="M32 14l7 18-7 18-7-18z" fill="#757575"/><path d="M32 26l3 6-3 6-3-6z" fill="white"/>
+    </g>
+    <g transform="translate(64 64)">
+      <circle cx="32" cy="32" r="29" fill="url(#face)" stroke="url(#rim)" stroke-width="3"/>
+      <circle cx="32" cy="32" r="24" fill="none" stroke="#ffe8a0" stroke-dasharray="2 3" stroke-width="2"/>
+      <path fill="#82511d" stroke="#ffdea0" stroke-width="1.5" d="M32 10l5 15 13 7-13 6-5 15-5-15-13-6 13-7z"/>
+      <path fill="url(#rim)" d="M32 20l4 12-4 12-4-12z"/>
+    </g>
+    <g transform="translate(128 64)">
+      <path fill-rule="evenodd" d="M22 9h20v6l-3 2v6c24 12 15 37-7 37S1 35 25 23v-6l-3-2zm6 8v9c-19 8-13 29 4 29s23-21 4-29v-9z"/>
+      <path d="M20 37c7 5 14-5 24-1 3 11-7 16-12 16-8 0-14-7-12-15zM26 2h12v5H26z"/>
+    </g>
+    <g transform="translate(192 64)">
+      <path d="M15 24V13l7-5h20l7 5v11l-6 6H21zM8 23l5-3v31l-5-2zM56 23l-5-3v31l5-2zM15 28l5 6h24l5-6v25l-4 4H19l-4-4z"/>
+      <path d="M26 10V6q6-7 12 0v4M22 41h20v11H22zM32 24v13" fill="none" stroke="white" stroke-width="3"/>
+      <path d="M21 41h22M32 25v14" stroke="#969696" stroke-width="3"/>
+    </g>
+    <g transform="translate(256 64)">
+      <path d="M3 24l20 2v-5h33v8h-6v5H23C13 34 9 30 3 24zM26 37h20c-6 8 1 13 7 14v5H16v-5c7-1 14-6 10-14z"/>
+      <path d="M8 4l4-3 16 9-6 10L7 11l1-3 10 5zM26 17l16 1-13-6z"/>
+    </g>
+    <path transform="translate(320 64)" d="M10 12h8v8h-8zm14 2h31v4H24zM10 28h8v8h-8zm14 2h31v4H24zM10 44h8v8h-8zm14 2h31v4H24z"/>
+    <!-- Gallery, full view, return to trade, orbit, compare, and a simple closure. -->
+    <path transform="translate(0 128)" d="M11 11h17v17H11zm25 0h17v17H36zM11 36h17v17H11zm25 0h17v17H36z"/>
+    <path transform="translate(64 128)" d="M6 6h21l-5 5h-8l12 13-3 3-12-13v9l-5 5zm52 0H37l5 5h8L38 24l3 3 12-13v9l5 5zM6 58h21l-5-5h-8l12-13-3-3-12 13v-9l-5-5zm52 0H37l5-5h8L38 40l3-3 12 13v-9l5-5z"/>
+    <path transform="translate(128 128)" d="M27 27H7l5-5h7L6 10l4-4 12 13v-7l5-5zM37 27h20l-5-5h-7l13-12-4-4-12 13v-7l-5-5zM27 37H7l5 5h7L6 54l4 4 12-13v7l5 5zM37 37h20l-5 5h-7l13 12-4 4-12-13v7l-5 5z"/>
+    <g transform="translate(192 128)">
+      <path d="M30 12a3 3 0 1 0 4 0l-1 26h-2zM37 24c29 3 32 22-5 22l-3-4c37-1 35-14 8-18zM26 24C1 30 2 40 24 42l-3 5C-5 42-3 27 26 24z"/>
+      <path d="M31 45 17 34l3 10-3 10z"/>
+    </g>
+    <path transform="translate(256 128)" d="M3 22l15-13-4 10h40l-4 5H14l4 9zm58 20L46 29l4 10H10l4 5h36l-4 10z"/>
+    <path transform="translate(320 128)" d="M8 8l11 6 13 14 13-14 11-6-6 11-14 13 14 13 6 11-11-6-13-14-13 14-11 6 6-11 14-13-14-13z"/>
+  </g>
+</svg>

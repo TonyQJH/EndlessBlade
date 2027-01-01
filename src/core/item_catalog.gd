@@ -10,6 +10,12 @@ extends RefCounted
 ##   - 23 Magic Rings
 ##   = 146 inventory entries, not 146 distinct meshes.
 
+## Acquisition tiers, not another attack or mastery multiplier. The shop
+## uses the original catalogue price, never a sale value or the player's XP.
+enum Rarity { COMMON = 1, FINE, RARE, EPIC, LEGENDARY }
+const RARITY_LABELS := ["", "I 普通", "II 精良", "III 稀有", "IV 史诗", "V 传说"]
+const RARITY_FLOORS := [0, 2000, 10000, 50000, 400000]
+
 static var _cache: Dictionary = {}
 
 static func all_items() -> Dictionary:
@@ -31,6 +37,13 @@ static func items_by_slot(slot: int) -> Array[Dictionary]:
 		return int(a["cost"]) < int(b["cost"])
 	)
 	return out
+
+static func _weapon_rarity(item: Dictionary) -> int:
+	match item.unlock:
+		"starter": return Rarity.COMMON
+		"god_king", "boss_drop", "ng_plus", "dark_neg10": return Rarity.LEGENDARY
+	# Upper bound = number of price floors reached, i.e. the one-based tier.
+	return RARITY_FLOORS.bsearch(item.cost, false)
 
 static func _mk(
 	id: String,
@@ -159,7 +172,7 @@ static func _build_catalog() -> Dictionary:
 		_mk("shd_dark_tempest", "暗黑风暴盾", "Dark Tempest", S.SHIELD, 1450600, 25000, {"shield": 25, "attack": 25}, {"unlock": "dark_neg10", "resistances": [E.SPECTRUM, E.DRAIN], "mesh_key": "black_knight_shield", "color": "#1a1426", "glow": "#b03aff"}),
 
 		# ==================== 31 HELMETS ====================
-		_mk("hlm_steel", "精钢头盔", "Steel Helm", S.HELM, 0, 180, {"health": 2}, {"unlock": "starter", "bonuses": {B.LIFE_DROP: 1}, "mesh_key": "knight_great_helm", "color": "#87909f"}),
+		_mk("hlm_steel", "精钢头盔", "Steel Helm", S.HELM, 0, 180, {"health": 2}, {"unlock": "starter", "bonuses": {B.LIFE_DROP: 1}, "mesh_key": "stone_sallet", "color": "#cfd5db"}),
 		_mk("hlm_iron_pot", "铁桶战盔", "Iron Great Helm", S.HELM, 240, 620, {"health": 3}, {"mesh_key": "great_helm", "color": "#737a87"}),
 		_mk("hlm_gold_fury", "黄金狂怒盔", "Gold Fury", S.HELM, 360, 920, {"attack": 1}, {"bonuses": {B.GOLD: 1}, "mesh_key": "great_helm_brown_silver", "color": "#c9a449"}),
 		_mk("hlm_plated_crown", "板甲王冠", "Plated Crown", S.HELM, 420, 1200, {"shield": 4}, {"bonuses": {B.ITEM_DROP: 1}, "mesh_key": "great_helm", "crest": "crown", "color": "#9ca6b8"}),
@@ -229,6 +242,9 @@ static func _build_catalog() -> Dictionary:
 	]
 	var out: Dictionary = {}
 	for it in list:
+		if it.slot == S.WEAPON:
+			it.rarity = _weapon_rarity(it)
+			it.rarity_label = RARITY_LABELS[it.rarity]
 		out[it["id"]] = it
 	return out
 

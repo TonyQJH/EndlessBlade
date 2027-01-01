@@ -33,7 +33,8 @@ func _input(event: InputEvent) -> void:
 	var local: Vector2 = get_global_transform().affine_inverse() * event.position
 	var inside := Rect2(Vector2.ZERO, size).has_point(local)
 	if event is InputEventScreenTouch and event.pressed:
-		if not inside or get_v_scroll_bar().get_global_rect().has_point(event.position):
+		var scroll_bar := get_v_scroll_bar()
+		if not inside or (scroll_bar.is_visible_in_tree() and scroll_bar.get_global_rect().has_point(event.position)):
 			return
 		get_viewport().set_input_as_handled()
 		if _finger != -1:

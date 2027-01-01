@@ -17,13 +17,16 @@ signal shield_pointer(event: InputEvent, rect: Rect2)
 signal super_pressed
 signal magic_pressed
 signal clash_tapped
-signal stab_tapped
+signal faceoff_skipped
 signal reward_gear_requested(item_id: String)
 signal mastery_preview_requested
 signal stats_requested
 signal interact_tapped(interact_id: String)
 signal scout_tapped
 signal inspect_opponent_requested(id: String)
+signal scout_gear_requested(id: String)
+signal retry_save_requested
+signal discard_result_requested
 signal menu_toggled
 signal overlay_changed
 signal combat_resume_pressed
@@ -32,8 +35,15 @@ signal retreat_battle_pressed
 signal combat_setting_toggled(key: String)
 signal god_king_choice(join_him: bool)
 signal rune_stroke_completed(pts: PackedVector2Array)
+signal altar_confirmed
+signal itinerary_requested
 
 const Glyph := preload("res://src/ui/effect_glyph.gd")
+const DuelFeedback := preload("res://src/ui/duel_feedback.gd")
+const Affinity := preload("res://src/ui/element_readout.gd")
+const UI := preload("res://src/ui/citadel_style.gd")
+const VitalStrip := preload("res://src/ui/vital_strip.gd")
+const Strokes := preload("res://src/ui/stroke_strip.gd")
 
 const GearArt := preload("res://src/ui/gear_art.gd")
 const EXPLORE_HINT := "向前探索   ·   靠近目标后点击光环交互"
@@ -41,11 +51,14 @@ const EXPLORE_HINT := "向前探索   ·   靠近目标后点击光环交互"
 var _combat_root: Control
 var _explore_root: Control
 var _cutscene_root: Control
+var in_faceoff := false
 var _top_bar: Control
 var armory_menu: EBArmoryMenu
 var _modal_blocker: Control
+var _veil := ShaderMaterial.new()
 var _combat_pause_modal: PanelContainer
 var practice_rate := 0.0
+var trial_round := 0
 var practice_result := ""
 var _cp_title: Label
 var _cp_resume: Button
@@ -55,29 +68,49 @@ var _cp_mute_btn: Button
 var _cp_inv_btn: Button
 var _scout_panel: Control
 var _god_king_modal: Control
+var _altar: Control
+var _altar_text: Label
+var _altar_action: Button
+var _pledge: Button
+var _bargain: Label
 var _victory_panel: Control
+var _save_panel: PanelContainer
+var _notice: PanelContainer
+var _notice_text: Label
+var _notice_left := 0.0
 
 # Top bars
-var _player_frame: Panel
-var _p_hp_bg: ColorRect
-var _p_hp_fill: ColorRect
+var _player_frame: VitalStrip
+var _enemy_frame: VitalStrip
+var _top_shade: TextureRect
 var _p_hp_lbl: Label
 var _p_meta_lbl: Label
+var _p_kit_lbl: Label
+var _p_dot_lbl: Label
+var _incoming_icon: Glyph
 var _e_hp_box: Control
 var _e_hp_fill: ColorRect
+var _e_hp_loss: ColorRect
+var feedback := DuelFeedback.new()
 var _e_hp_lbl: Label
 var _e_chill_lbl: Label
 var _e_dot_lbl: Label
 var _e_name_lbl: Label
 var _e_stun_lbl: Label
+var _counter_steps := Strokes.new()
+var _counter_rail := ColorRect.new()
+var _counter_time := ColorRect.new()
+var _window_span := 0.0
+var _window_kind := EBTypes.BreakKind.NONE
 var _hit_result: Label
 var _hit_left := 0.0
 
-# Pure forged-metallic IB1 icon buttons!
+# Touch targets stay fixed when their artwork responds to a press.
 var _btn_dodge_l: EBIbIconButton
 var _btn_dodge_r: EBIbIconButton
 var _btn_shield: EBIbIconButton
 var _btn_super: EBIbIconButton
+var _spent: Label
 var _btn_magic: EBIbIconButton
 var _btn_pause: EBIbIconButton
 var _btn_scout: EBIbIconButton
@@ -99,6 +132,7 @@ var _interact_lbl: Label
 var _active_interact_id: String = ""
 var _explore_hint: Label
 var _gold_lbl: Label
+var _gold_coin: TextureRect
 var _explore_stats: Button
 var _guides: Control
 var _guide_points := PackedVector2Array()
@@ -107,6 +141,7 @@ var _guide_kinds := PackedInt32Array()
 # Floating combat callout (PARRY BREAK!! / HUGE HIT! / ULTRA HIT!)
 var _callout_lbl: Label
 var _callout_timer: float = 0.0
+var _callout_length := 0.0
 
 # Real-time translucent hand-drawn magic rune pad
 var _rune_pad: Control
@@ -125,16 +160,24 @@ var _joy_pos: Vector2 = Vector2.ZERO
 var _joy_sprint: bool = false
 
 var _scout_body: Label
+var _scout_name: Label
+var _scout_portrait: TextureRect
+var _scout_matchup: Label
+var _scout_gear: Button
+var scout_item := ""
+var scout_target := {}
 var _scout_effects: GridContainer
 var _scout_id := ""
 var _scout_inspect: Button
 var _victory_title: Label
 var _victory_body: Label
+var _victory_damage: Label
 var _victory_stats: Button
 var _victory_alternative: Button
+var _victory_continue: Button
 var _victory_level: Label
 var _victory_loot: Label
-var _victory_items: VBoxContainer
+var _victory_items: HBoxContainer
 var _victory_xp: Label
 var _reward_item := ""
 
@@ -167,8 +210,7 @@ func _build_ui() -> void:
 	var root := Control.new()
 	# Attach after import. A project-wide font setting asks the editor for
 	# a .fontdata file before it exists on a fresh checkout.
-	root.theme = Theme.new()
-	root.theme.default_font = load("res://assets/ui/citadel-sc.ttf")
+	root.theme = UI.theme()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
@@ -237,6 +279,9 @@ func _build_ui() -> void:
 	_btn_ff.offset_top = -104
 	_btn_ff.offset_bottom = -8
 	_btn_ff.accessibility_name = "按住快进"
+	_btn_ff.icon_pressed.connect(func():
+		if in_faceoff:
+			faceoff_skipped.emit())
 	_cutscene_root.add_child(_btn_ff)
 
 	# Virtual Joystick Visual Layer
@@ -253,43 +298,36 @@ func _build_ui() -> void:
 	_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_top_bar)
 
-	# Top-Left: Player Carved Steel HP Bar
-	var p_frame := Panel.new()
-	_player_frame = p_frame
-	p_frame.position = Vector2(28, 18)
-	p_frame.size = Vector2(560, 40)
-	p_frame.add_theme_stylebox_override("panel", _steel_frame_style(Color(0.55, 0.64, 0.78)))
-	_top_bar.add_child(p_frame)
-
-	_p_hp_bg = ColorRect.new()
-	_p_hp_bg.position = Vector2(4, 4)
-	_p_hp_bg.size = Vector2(552, 32)
-	_p_hp_bg.color = Color(0.06, 0.08, 0.11, 0.94)
-	p_frame.add_child(_p_hp_bg)
-
-	_p_hp_fill = ColorRect.new()
-	_p_hp_fill.position = Vector2(4, 4)
-	_p_hp_fill.size = Vector2(552, 32)
-	_p_hp_fill.color = Color(0.18, 0.72, 0.36)
-	p_frame.add_child(_p_hp_fill)
-
-	_p_hp_lbl = Label.new()
-	_p_hp_lbl.position = Vector2(16, 4)
-	_p_hp_lbl.size = Vector2(360, 32)
-	_p_hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_p_hp_lbl.add_theme_font_size_override("font_size", 21)
-	_p_hp_lbl.add_theme_color_override("font_color", Color(0.96, 0.98, 1.0))
-	_p_hp_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_p_hp_lbl.add_theme_constant_override("outline_size", 4)
-	p_frame.add_child(_p_hp_lbl)
-
-	_p_meta_lbl = Label.new()
-	_p_meta_lbl.position = Vector2(32, 62)
-	_p_meta_lbl.add_theme_font_size_override("font_size", 18)
-	_p_meta_lbl.add_theme_color_override("font_color", Color(0.94, 0.85, 0.60))
-	_p_meta_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_p_meta_lbl.add_theme_constant_override("outline_size", 3)
-	_top_bar.add_child(_p_meta_lbl)
+	# One edge fade keeps names legible against sky or torchlight, without
+	# painting opaque labels over a weapon that crosses the centre.
+	_top_shade = TextureRect.new()
+	_top_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_shade.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_top_shade.offset_bottom = 204
+	_top_shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var fade := GradientTexture2D.new()
+	fade.width = 2
+	fade.height = 128
+	fade.fill_to = Vector2.DOWN
+	fade.gradient = Gradient.new()
+	fade.gradient.colors = PackedColorArray([Color("#04070ef0"), Color("#060b1291"), Color("#060a0e00")])
+	fade.gradient.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+	_top_shade.texture = fade
+	_top_bar.add_child(_top_shade)
+	_player_frame = VitalStrip.new(false)
+	_player_frame.position = Vector2(28, 12)
+	_top_bar.add_child(_player_frame)
+	_p_hp_lbl = _player_frame.value
+	_p_meta_lbl = _player_frame.caption
+	_p_kit_lbl = _hint_label("", 23, true)
+	_p_kit_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_p_kit_lbl.position = Vector2(8, 68)
+	_player_frame.add_child(_p_kit_lbl)
+	_p_dot_lbl = _hint_label("", 23, true)
+	_p_dot_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_p_dot_lbl.position = Vector2(122, 104)
+	_p_dot_lbl.hide()
+	_player_frame.add_child(_p_dot_lbl)
 
 	# Top-Center: Minimal Forged Pause || Medallion
 	_btn_pause = _make_icon(EBIbIconButton.IconKind.PAUSE, Vector2(68, 68))
@@ -306,90 +344,60 @@ func _build_ui() -> void:
 	_e_hp_box = Control.new()
 	_e_hp_box.anchor_left = 1.0
 	_e_hp_box.anchor_right = 1.0
-	_e_hp_box.offset_left = -588
+	_e_hp_box.offset_left = -596
 	_e_hp_box.offset_right = -28
-	_e_hp_box.offset_top = 18
-	_e_hp_box.offset_bottom = 110
+	_e_hp_box.offset_top = 12
+	_e_hp_box.offset_bottom = 204
+	_e_hp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_e_hp_box.visible = false
 	_top_bar.add_child(_e_hp_box)
-
-	var e_frame := Panel.new()
-	e_frame.position = Vector2.ZERO
-	e_frame.size = Vector2(560, 40)
-	e_frame.add_theme_stylebox_override("panel", _steel_frame_style(Color(0.84, 0.36, 0.32)))
-	_e_hp_box.add_child(e_frame)
-
-	var e_bg := ColorRect.new()
-	e_bg.position = Vector2(4, 4)
-	e_bg.size = Vector2(552, 32)
-	e_bg.color = Color(0.08, 0.04, 0.05, 0.94)
-	e_frame.add_child(e_bg)
-
-	_e_hp_fill = ColorRect.new()
-	_e_hp_fill.position = Vector2(4, 4)
-	_e_hp_fill.size = Vector2(552, 32)
-	_e_hp_fill.color = Color(0.82, 0.16, 0.18)
-	e_frame.add_child(_e_hp_fill)
-
-	# Etched golden phase notches at 1/3 (33.3%) and 2/3 (66.7%) HP!
-	for frac in [0.333, 0.667]:
-		var notch := ColorRect.new()
-		notch.position = Vector2(4.0 + 552.0 * frac - 1.5, 2.0)
-		notch.size = Vector2(3.0, 36.0)
-		notch.color = Color(1.0, 0.85, 0.44, 0.88)
-		e_frame.add_child(notch)
-
-	_e_hp_lbl = Label.new()
-	_e_hp_lbl.position = Vector2(16, 4)
-	_e_hp_lbl.size = Vector2(528, 32)
-	_e_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_e_hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_e_hp_lbl.add_theme_font_size_override("font_size", 21)
-	_e_hp_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.92))
-	_e_hp_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_e_hp_lbl.add_theme_constant_override("outline_size", 4)
-	e_frame.add_child(_e_hp_lbl)
-
-	# Use the first two health-bar segments, clear of the HP value, the
-	# incoming-attack warning and the charged spell button below it.
-	_e_chill_lbl = _hint_label("", 21)
-	_e_dot_lbl = _hint_label("", 21)
+	_enemy_frame = VitalStrip.new(true)
+	_e_hp_box.add_child(_enemy_frame)
+	_e_hp_fill = _enemy_frame.fill
+	_e_hp_loss = _enemy_frame.loss
+	_e_hp_lbl = _enemy_frame.value
+	_e_name_lbl = _enemy_frame.caption
+	_e_chill_lbl = _hint_label("", 23, true)
+	_e_dot_lbl = _hint_label("", 23, true)
 	for status in [_e_chill_lbl, _e_dot_lbl]:
-		status.position = Vector2(4, 4)
-		status.size = Vector2(184, 32)
+		status.position = Vector2(230, 117)
+		status.size = Vector2(200, 36)
+		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		status.hide()
-		e_frame.add_child(status)
+		_e_hp_box.add_child(status)
 	_e_chill_lbl.modulate = Glyph.rune_color(EBTypes.SpellId.ICE).lightened(0.35)
 
-	_e_name_lbl = Label.new()
-	_e_name_lbl.position = Vector2(0, 44)
-	_e_name_lbl.size = Vector2(560, 26)
-	_e_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_e_name_lbl.add_theme_font_size_override("font_size", 20)
-	_e_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.56))
-	_e_name_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_e_name_lbl.add_theme_constant_override("outline_size", 3)
-	_e_hp_box.add_child(_e_name_lbl)
-
-	_e_stun_lbl = Label.new()
-	_e_stun_lbl.position = Vector2(0, 72)
-	# Keep both warning lines clear of the charged spell button and its halo.
-	_e_stun_lbl.size = Vector2(430, 28)
+	_e_stun_lbl = _hint_label("", 24, true)
+	_e_stun_lbl.position = Vector2(-50, 67)
+	_e_stun_lbl.size = Vector2(480, 38)
 	_e_stun_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_e_stun_lbl.add_theme_font_size_override("font_size", 22)
-	_e_stun_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0))
-	_e_stun_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_e_stun_lbl.add_theme_constant_override("outline_size", 4)
 	_e_stun_lbl.visible = false
 	_e_hp_box.add_child(_e_stun_lbl)
-	_hit_result = _hint_label("", 26)
-	_hit_result.position = Vector2(0, 106)
+	_incoming_icon = Glyph.new(Glyph.Kind.ELEMENT, EBTypes.Element.NONE, 30)
+	_incoming_icon.hide()
+	_e_stun_lbl.add_child(_incoming_icon)
+	_counter_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_counter_rail.position = Vector2(32, 108)
+	_counter_rail.size = Vector2(398, 5)
+	_counter_rail.color = Color("#111c21e6")
+	_counter_rail.hide()
+	_e_hp_box.add_child(_counter_rail)
+	_counter_time.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_counter_time.color = UI.ICE
+	_counter_time.anchor_right = 1.0
+	_counter_time.anchor_bottom = 1.0
+	_counter_rail.add_child(_counter_time)
+	_counter_steps.hide()
+	_counter_steps.outlined = true
+	_e_hp_box.add_child(_counter_steps)
+	_hit_result = _hint_label("", 26, true)
+	_hit_result.position = Vector2(-50, 155)
 	_hit_result.size = Vector2(_e_stun_lbl.size.x, 42)
 	_hit_result.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hit_result.hide()
 	_e_hp_box.add_child(_hit_result)
 
-	# Exploration Gold pill (top-right when NOT in combat)
+	# The same coin and digit grouping as the smith, without a second panel.
 	_gold_lbl = Label.new()
 	_gold_lbl.anchor_left = 1.0
 	_gold_lbl.anchor_right = 1.0
@@ -397,11 +405,15 @@ func _build_ui() -> void:
 	_gold_lbl.offset_right = -30
 	_gold_lbl.offset_top = 24
 	_gold_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_gold_lbl.add_theme_font_size_override("font_size", 25)
-	_gold_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36))
+	_gold_lbl.theme_type_variation = UI.HEADING
+	_gold_lbl.add_theme_font_size_override("font_size", 30)
+	_gold_lbl.add_theme_color_override("font_color", UI.GOLD)
 	_gold_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	_gold_lbl.add_theme_constant_override("outline_size", 4)
 	_top_bar.add_child(_gold_lbl)
+	_gold_coin = UI.stamp(UI.Mark.COIN, 35, Color.WHITE)
+	_gold_coin.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_gold_lbl.add_child(_gold_coin)
 
 	# ===================== EXPLORATION LAYER =====================
 	_explore_root = Control.new()
@@ -409,7 +421,7 @@ func _build_ui() -> void:
 	_explore_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_explore_root)
 
-	_explore_stats = _make_text_btn("", Vector2(216, 72), Color("#60421e"))
+	_explore_stats = UI.button("", Vector2(216, 72), UI.PRIMARY)
 	_explore_root.add_child(_explore_stats)
 	_explore_stats.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_explore_stats.offset_left = -498
@@ -465,8 +477,8 @@ func _build_ui() -> void:
 	_explore_hint.offset_left = 30
 	_explore_hint.offset_top = -50
 	_explore_hint.offset_right = 900
-	_explore_hint.add_theme_font_size_override("font_size", 17)
-	_explore_hint.add_theme_color_override("font_color", Color(0.84, 0.88, 0.94, 0.72))
+	_explore_hint.add_theme_font_size_override("font_size", 22)
+	_explore_hint.add_theme_color_override("font_color", UI.TEXT)
 	_explore_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	_explore_hint.add_theme_constant_override("outline_size", 3)
 	_explore_hint.text = EXPLORE_HINT
@@ -479,6 +491,16 @@ func _build_ui() -> void:
 	_combat_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_root.visible = false
 	root.add_child(_combat_root)
+	var lower_shade := TextureRect.new()
+	lower_shade.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	lower_shade.offset_top = -225
+	lower_shade.texture = fade
+	lower_shade.flip_v = true
+	lower_shade.modulate.a = 0.66
+	lower_shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	lower_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combat_root.add_child(lower_shade)
+	_combat_root.add_child(feedback)
 
 	# Top-Left (below Player HP): Circular Super Attack Sword Crest
 	_btn_super = _make_icon(EBIbIconButton.IconKind.SUPER, Vector2(102, 102))
@@ -486,6 +508,11 @@ func _build_ui() -> void:
 	_btn_super.charge_ratio = 0.0
 	_btn_super.icon_pressed.connect(func(): super_pressed.emit())
 	_combat_root.add_child(_btn_super)
+	_spent = _hint_label("本场已用", 21, true)
+	_spent.position = Vector2(0, 211)
+	_spent.size = Vector2(162, 32)
+	_spent.hide()
+	_combat_root.add_child(_spent)
 
 	# Top-Right (below Enemy HP): Circular Magic Arcane Rune Crest
 	_btn_magic = _make_icon(EBIbIconButton.IconKind.MAGIC, Vector2(102, 102))
@@ -555,23 +582,28 @@ func _build_ui() -> void:
 
 	_btn_stab = _make_icon(EBIbIconButton.IconKind.STAB_RETICLE, Vector2(150, 150))
 	_btn_stab.visible = false
-	_btn_stab.icon_pressed.connect(func(): stab_tapped.emit())
 	_combat_root.add_child(_btn_stab)
+	# The normal router distinguishes a tap from a counter-swipe, even
+	# when the swipe starts in the circle. The marker never captures input.
+	_btn_stab.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	# Center Callout Banner (PARRY BREAK!! / HUGE HIT! / ULTRA HIT!)
 	_callout_lbl = Label.new()
 	_callout_lbl.anchor_left = 0.22
 	_callout_lbl.anchor_right = 0.78
-	_callout_lbl.anchor_top = 0.16
-	_callout_lbl.anchor_bottom = 0.27
+	_callout_lbl.anchor_top = 0.11
+	_callout_lbl.anchor_bottom = 0.20
 	_callout_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_callout_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_callout_lbl.add_theme_font_size_override("font_size", 42)
+	_callout_lbl.theme_type_variation = UI.HEADING
+	_callout_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_callout_lbl.add_theme_font_size_override("font_size", 44)
 	_callout_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 	_callout_lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.03, 0.02, 0.94))
-	_callout_lbl.add_theme_constant_override("outline_size", 8)
+	_callout_lbl.add_theme_constant_override("outline_size", 6)
 	_callout_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_callout_lbl.visible = false
+	_callout_lbl.draw.connect(_draw_callout)
 	root.add_child(_callout_lbl)
 
 	# ===================== REAL-TIME HAND-DRAWN RUNE PAD =====================
@@ -594,12 +626,9 @@ func _build_ui() -> void:
 	_rune_pad.add_child(center)
 	var strip := PanelContainer.new()
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var backing := StyleBoxFlat.new()
-	backing.bg_color = Color(0.015, 0.032, 0.055, 0.76)
-	backing.set_corner_radius_all(6)
-	backing.set_content_margin_all(8)
-	backing.content_margin_left = 20
-	backing.content_margin_right = 20
+	var backing := UI.inlay(UI.DARK, 15, Color(0.82, 1.07, 1.38))
+	backing.content_margin_left = 30
+	backing.content_margin_right = 30
 	strip.add_theme_stylebox_override("panel", backing)
 	center.add_child(strip)
 	var hints := VBoxContainer.new()
@@ -610,12 +639,13 @@ func _build_ui() -> void:
 	_rune_guides.alignment = BoxContainer.ALIGNMENT_CENTER
 	_rune_guides.add_theme_constant_override("separation", 32)
 	hints.add_child(_rune_guides)
-	hints.add_child(_hint_label("从亮点起笔，一笔画完。受击会打断施法。", 22))
+	hints.add_child(_hint_label("从亮点起笔，一笔画完。来招放慢，受击仍会打断。", 22))
 
 	# ===================== MODALS & OVERLAYS =====================
 	# Catch presses outside the panels before they reach the HUD underneath.
 	var shade := ColorRect.new()
 	shade.color = Color(0.01, 0.02, 0.035, 0.56)
+	_veil.shader = preload("res://src/ui/decision_veil.gdshader")
 	_modal_blocker = shade
 	_modal_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_modal_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -624,13 +654,24 @@ func _build_ui() -> void:
 	root.add_child(_modal_blocker)
 	_build_scout_panel(root)
 	_build_god_king_modal(root)
+	_build_altar(root)
 	_build_victory_panel(root)
 	_build_menu_panel(root)
-	for panel in [_scout_panel, _god_king_modal, _victory_panel, _combat_pause_modal, armory_menu]:
+	_build_save_feedback(root)
+	# The achievement banner belongs to the receipt. Dismissing it must
+	# immediately clear the space occupied by the next page's navigation.
+	_victory_panel.hidden.connect(_clear_notice)
+	for panel in [_scout_panel, _god_king_modal, _altar, _victory_panel, _combat_pause_modal, armory_menu, _save_panel]:
 		panel.visibility_changed.connect(_on_overlay_changed)
 
 func _on_overlay_changed() -> void:
 	_modal_blocker.visible = is_any_overlay_open()
+	_modal_blocker.material = _veil if _modal_blocker.visible and not armory_menu.visible else null
+	# A reward or a scout sheet replaces the exploration readout. In a
+	# paused duel keep the frozen bars, but never a second pause target.
+	_btn_pause.visible = not _modal_blocker.visible
+	_top_bar.visible = not _modal_blocker.visible or _combat_pause_modal.visible
+	_explore_hint.visible = not _modal_blocker.visible
 	_explore_stats.visible = not _explore_stats.disabled and not _modal_blocker.visible
 	if _modal_blocker.visible:
 		_cancel_presses()
@@ -648,129 +689,214 @@ func _make_icon(icon_kind: int, sz: Vector2) -> EBIbIconButton:
 	b.size = sz
 	return b
 
-func _steel_frame_style(border_col: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.06, 0.09, 0.92)
-	sb.border_color = border_col
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(4)
-	sb.shadow_color = Color(0, 0, 0, 0.55)
-	sb.shadow_size = 6
-	return sb
-
 func _build_scout_panel(root: Control) -> void:
-	_scout_panel = _make_modal_box(root, Vector2(610, 428))
+	_scout_panel = _make_modal_box(root, Vector2(918, 572))
 	var vb := VBoxContainer.new()
-	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 16)
 	_scout_panel.add_child(vb)
-	var title := Label.new()
-	title.text = "敌人侦查情报"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 26)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.48))
-	vb.add_child(title)
-	_scout_body = Label.new()
-	_scout_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_scout_body.add_theme_font_size_override("font_size", 20)
-	vb.add_child(_scout_body)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 38)
+	top.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(top)
+	var portrait := PanelContainer.new()
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	portrait.add_theme_stylebox_override("panel", UI.inlay(UI.WELL, 8))
+	top.add_child(portrait)
+	_scout_portrait = GearArt.portrait("", 225)
+	portrait.add_child(_scout_portrait)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.add_theme_constant_override("separation", 10)
+	top.add_child(info)
+	_scout_name = _hint_label("", 44)
+	_scout_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_scout_name.modulate = UI.GOLD
+	info.add_child(_scout_name)
+	_scout_body = _hint_label("", 26)
+	_scout_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	info.add_child(_scout_body)
 	_scout_effects = GridContainer.new()
 	_scout_effects.columns = 2
-	_scout_effects.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scout_effects.add_theme_constant_override("h_separation", 22)
 	_scout_effects.add_theme_constant_override("v_separation", 8)
-	vb.add_child(_scout_effects)
-	var phases := Label.new()
-	phases.text = "剩余生命降至 2/3、1/3 时切换阶段"
-	phases.add_theme_font_size_override("font_size", 19)
-	phases.add_theme_color_override("font_color", Color("#c0cfe9"))
-	vb.add_child(phases)
+	info.add_child(_scout_effects)
+	var line := ColorRect.new()
+	line.custom_minimum_size.y = 2
+	line.color = Color("#38444e")
+	vb.add_child(line)
+	_scout_matchup = _hint_label("", 25)
+	_scout_matchup.add_theme_constant_override("line_spacing", 6)
+	_scout_matchup.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_scout_matchup.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_scout_matchup.modulate = Color("#b5deee")
+	vb.add_child(_scout_matchup)
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 12)
 	vb.add_child(buttons)
-	var close := _make_text_btn("关闭", Vector2(0, 76), Color("#243444"))
+	var close := UI.button("关闭", Vector2(0, 76), UI.LINK)
 	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close.pressed.connect(_scout_panel.hide)
 	buttons.add_child(close)
-	_scout_inspect = _make_text_btn("查看招式", Vector2(0, 76), Color("#765123"))
+	_scout_gear = UI.button("", Vector2(0, 76))
+	_scout_gear.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scout_gear.size_flags_stretch_ratio = 1.4
+	_scout_gear.pressed.connect(func(): scout_gear_requested.emit(scout_item))
+	buttons.add_child(_scout_gear)
+	_scout_inspect = UI.button("查看招式", Vector2(0, 76), UI.PRIMARY)
 	_scout_inspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scout_inspect.pressed.connect(func(): inspect_opponent_requested.emit(_scout_id))
 	buttons.add_child(_scout_inspect)
 
 func _build_god_king_modal(root: Control) -> void:
-	_god_king_modal = _make_modal_box(root, Vector2(720, 340))
+	_god_king_modal = _make_modal_box(root, Vector2(900, 400))
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vb.add_theme_constant_override("separation", 18)
 	_god_king_modal.add_child(vb)
 	var title := Label.new()
-	title.text = "不死之王 · 瑞德里亚的抉择"
+	title.theme_type_variation = UI.HEADING
+	title.text = "不死之王   ·   守钟之约"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 30)
 	title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36))
 	vb.add_child(title)
 	var body := Label.new()
-	body.text = "「在所有胆敢直面我的人中，你是第一个配得上这把剑的战士。向我效忠，领悟力量的真谛——你今日不必殒命。」"
+	_bargain = body
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	body.add_theme_font_size_override("font_size", 21)
+	body.add_theme_font_size_override("font_size", 25)
+	body.add_theme_constant_override("line_spacing", 6)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	vb.add_child(body)
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 34)
 	vb.add_child(hb)
-	var b_kneel := _make_text_btn("收剑，结束决斗", Vector2(280, 62), Color(0.45, 0.32, 0.14))
+	var b_kneel := UI.button("收剑，代守一夜", Vector2(330, 76))
+	_pledge = b_kneel
 	b_kneel.pressed.connect(func(): god_king_choice.emit(true))
-	var b_fight := _make_text_btn("紧握长剑 · 决战到底！", Vector2(280, 62), Color(0.62, 0.16, 0.18))
+	var b_fight := UI.button("拒绝，打碎灰钟", Vector2(330, 76), UI.PRIMARY)
 	b_fight.pressed.connect(func(): god_king_choice.emit(false))
 	hb.add_child(b_kneel)
 	hb.add_child(b_fight)
 
+func _build_altar(root: Control) -> void:
+	_altar = _make_modal_box(root, Vector2(950, 492))
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 20)
+	_altar.add_child(column)
+	var title := _hint_label("封印祭坛", 42)
+	title.modulate = UI.GOLD
+	column.add_child(title)
+	_altar_text = _hint_label("", 26)
+	_altar_text.add_theme_constant_override("line_spacing", 9)
+	_altar_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_altar_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(_altar_text)
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 18)
+	column.add_child(choices)
+	var cancel := UI.button("离开", Vector2(210, 76))
+	cancel.pressed.connect(_altar.hide)
+	choices.add_child(cancel)
+	var chart := UI.button("查看旅程", Vector2(210, 76))
+	chart.pressed.connect(itinerary_requested.emit)
+	choices.add_child(chart)
+	_altar_action = UI.button("", Vector2(0, 76), UI.PRIMARY)
+	_altar_action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_altar_action.pressed.connect(altar_confirmed.emit)
+	choices.add_child(_altar_action)
+
+func show_altar(prog: EBProgression) -> void:
+	var opened: bool = prog.castle_state.altar_unlocked
+	var forge := prog.can_forge_blade()
+	var seals := 0
+	for defeated in prog.deathless_killed.values():
+		seals += int(defeated)
+	var message := EBArmoryMenu.Itinerary.objective(prog)
+	if opened:
+		message = "已解开 %d / 3 道封印。\n" % seals + message
+		for key in EBEnemyCatalog.CUSTODIANS:
+			if not prog.deathless_killed[key]:
+				var guardian: Dictionary = EBEnemyCatalog.CUSTODIANS[key]
+				message += "\n%s   ·   %s" % [guardian.name, guardian.tip]
+	elif prog.is_negative_bloodline():
+		message = "借来的暗黑套装无法唤醒灰钟。请从「旅程」返回正轮回。"
+	elif forge:
+		message = "铭铁上的刻痕合成了阿禾的名字。\n可在此铸成一把永劫之刃，解开前庭的封室。每周目仅能铸造一次。"
+	elif prog.has_endless_blade():
+		message = "剑身传来三声回响。用永劫之刃开启前庭封室？\n剑仍留在背包，第四扇门需要三道印记。"
+	else:
+		message = "王座的胜利只会解锁铸剑的资格。携带永劫之刃才能打开封室。\n" + message
+	_altar_text.text = message
+	_altar_action.text = "铸剑并开启封室" if forge else "唤醒永劫之刃"
+	_altar_action.visible = not opened and not prog.is_negative_bloodline() and (forge or prog.has_endless_blade())
+	_altar.show()
+
 func _build_victory_panel(root: Control) -> void:
-	_victory_panel = _make_modal_box(root, Vector2(980, 796))
+	_victory_panel = _make_modal_box(root, Vector2(1260, 848))
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
+	vb.add_theme_constant_override("separation", 16)
 	_victory_panel.add_child(vb)
-	_victory_title = _hint_label("决斗胜利", 36)
-	_victory_title.add_theme_color_override("font_color", Color("#ffdc91"))
-	vb.add_child(_victory_title)
-	_victory_loot = _hint_label("", 25)
-	_victory_loot.add_theme_color_override("font_color", Color("#efcd88"))
-	vb.add_child(_victory_loot)
-	_victory_xp = _hint_label("", 21)
-	_victory_xp.add_theme_color_override("font_color", Color("#b8cbd8"))
+	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 24)
+	vb.add_child(heading)
+	var crest := UI.stamp(UI.Mark.MAGIC, 98, Color.WHITE)
+	crest.texture = EBIbIconButton.relief(EBIbIconButton.Relief.CREST)
+	heading.add_child(crest)
+	_victory_title = _hint_label("决斗胜利", 52)
+	heading.add_child(_victory_title)
+	_victory_loot = _hint_label("", 33)
+	_victory_loot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_victory_loot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_victory_loot.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_victory_loot.add_theme_color_override("font_color", UI.GOLD)
+	heading.add_child(_victory_loot)
+	_victory_xp = _hint_label("", 23)
+	_victory_xp.add_theme_constant_override("line_spacing", 6)
+	_victory_xp.add_theme_color_override("font_color", UI.QUIET)
 	vb.add_child(_victory_xp)
-	_victory_items = VBoxContainer.new()
+	_victory_damage = _hint_label("", 22)
+	_victory_damage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_victory_damage.modulate = UI.ICE
+	vb.add_child(_victory_damage)
+	vb.add_child(HSeparator.new())
+	_victory_items = HBoxContainer.new()
 	_victory_items.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_victory_items.add_theme_constant_override("separation", 6)
+	_victory_items.add_theme_constant_override("separation", 26)
 	vb.add_child(_victory_items)
-	_victory_level = _hint_label("", 23)
+	vb.add_child(HSeparator.new())
+	_victory_level = _hint_label("", 26)
 	vb.add_child(_victory_level)
 	_victory_body = _hint_label("", 24)
-	_victory_body.add_theme_color_override("font_color", Color("#ffdc91"))
+	_victory_body.add_theme_color_override("font_color", UI.GOLD)
 	vb.add_child(_victory_body)
 	var buttons := HBoxContainer.new()
 	buttons.add_theme_constant_override("separation", 16)
 	vb.add_child(buttons)
-	var equip := _make_text_btn("整理装备", Vector2(0, 82), Color("#243444"))
+	var equip := UI.button("整理装备", Vector2(0, 82))
 	equip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	equip.pressed.connect(func(): reward_gear_requested.emit(_reward_item))
 	buttons.add_child(equip)
-	_victory_alternative = _make_text_btn("", Vector2(0, 82), Color("#254150"))
+	_victory_alternative = UI.button("", Vector2(0, 82))
 	_victory_alternative.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_victory_alternative.size_flags_stretch_ratio = 1.26
+	_victory_alternative.add_theme_font_size_override("font_size", 21)
 	_victory_alternative.pressed.connect(mastery_preview_requested.emit)
 	buttons.add_child(_victory_alternative)
-	_victory_stats = _make_text_btn("分配属性点", Vector2(0, 82), Color("#765123"))
+	_victory_stats = UI.button("分配属性点", Vector2(0, 82), UI.PRIMARY)
 	_victory_stats.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_victory_stats.pressed.connect(stats_requested.emit)
 	buttons.add_child(_victory_stats)
-	var ok := _make_text_btn("继续探索", Vector2(0, 82), Color("#30485a"))
-	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ok.pressed.connect(_victory_panel.hide)
-	buttons.add_child(ok)
+	_victory_continue = UI.button("继续探索", Vector2(0, 82))
+	_victory_continue.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_victory_continue.pressed.connect(_victory_panel.hide)
+	buttons.add_child(_victory_continue)
 
 func _build_menu_panel(root: Control) -> void:
-	_combat_pause_modal = _make_modal_box(root, Vector2(540, 426))
+	_combat_pause_modal = _make_modal_box(root, Vector2(604, 538))
 	_combat_pause_modal.process_mode = Node.PROCESS_MODE_ALWAYS
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -778,18 +904,16 @@ func _build_menu_panel(root: Control) -> void:
 	vb.add_theme_constant_override("separation", 16)
 	_combat_pause_modal.add_child(vb)
 
-	_cp_title = Label.new()
-	_cp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_cp_title.add_theme_font_size_override("font_size", 28)
-	_cp_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+	_cp_title = _hint_label("", 44)
+	_cp_title.add_theme_color_override("font_color", UI.GOLD)
 	vb.add_child(_cp_title)
-	_cp_resume = _make_text_btn("继续战斗", Vector2(0, 62), Color(0.20, 0.46, 0.28))
+	_cp_resume = UI.button("继续战斗", Vector2(0, 72), UI.PRIMARY)
 	_cp_resume.pressed.connect(combat_resume_pressed.emit)
 	vb.add_child(_cp_resume)
-	_cp_restart = _make_text_btn("", Vector2(0, 62), Color(0.48, 0.34, 0.16))
+	_cp_restart = UI.button("", Vector2(0, 68))
 	_cp_restart.pressed.connect(restart_battle_pressed.emit)
 	vb.add_child(_cp_restart)
-	_cp_retreat = _make_text_btn("", Vector2(0, 62), Color(0.52, 0.18, 0.18))
+	_cp_retreat = UI.button("", Vector2(0, 68), UI.RISK)
 	_cp_retreat.pressed.connect(retreat_battle_pressed.emit)
 	vb.add_child(_cp_retreat)
 
@@ -801,22 +925,62 @@ func _build_menu_panel(root: Control) -> void:
 	var opt_row := HBoxContainer.new()
 	opt_row.add_theme_constant_override("separation", 12)
 	vb.add_child(opt_row)
-	_cp_mute_btn = _make_text_btn("", Vector2(0, 56), Color(0.20, 0.25, 0.35))
+	_cp_mute_btn = UI.button("", Vector2(0, 62), UI.LINK)
 	_cp_mute_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cp_mute_btn.pressed.connect(func(): combat_setting_toggled.emit("muted"))
 	opt_row.add_child(_cp_mute_btn)
 
-	_cp_inv_btn = _make_text_btn("", Vector2(0, 56), Color(0.20, 0.25, 0.35))
+	_cp_inv_btn = UI.button("", Vector2(0, 62), UI.LINK)
 	_cp_inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cp_inv_btn.pressed.connect(func(): combat_setting_toggled.emit("practice_speed" if practice_rate > 0 else "invert_y"))
 	opt_row.add_child(_cp_inv_btn)
 
-	# 2) Full 5-Page Non-Combat Armory & Character Suite (Character/Equip + Stats + 146 Store + Codex + Options)
 	armory_menu = EBArmoryMenu.new()
 	root.add_child(armory_menu)
 
+func _build_save_feedback(root: Control) -> void:
+	_save_panel = _make_modal_box(root, Vector2(690, 280))
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 16)
+	_save_panel.add_child(stack)
+	stack.add_child(_hint_label("战斗结果还未保存", 30))
+	stack.add_child(_hint_label("请检查可用空间后重试。放弃会回到本场战斗前的进度。", 22))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	stack.add_child(row)
+	var cancel := UI.button("放弃本场结果", Vector2(0, 72), UI.RISK)
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel.pressed.connect(discard_result_requested.emit)
+	row.add_child(cancel)
+	var retry := UI.button("重试保存", Vector2(0, 72), UI.PRIMARY)
+	retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	retry.pressed.connect(retry_save_requested.emit)
+	row.add_child(retry)
+	_notice = PanelContainer.new()
+	_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_notice.position.y = 108
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice.add_theme_stylebox_override("panel", UI.inlay(UI.DARK, 15))
+	_notice_text = _hint_label("", 23)
+	_notice.add_child(_notice_text)
+	_notice.hide()
+	root.add_child(_notice)
+
+func _clear_notice() -> void:
+	_notice_left = 0.0
+	_notice.hide()
+
+func notify_player(message: String, error := false) -> void:
+	_notice_text.text = message
+	_notice_text.modulate = Color("#ffae96") if error else Color("#ffe0a4")
+	_notice_left = 4.0 if error else 2.0
+	_notice.position.y = 30.0 if _victory_panel.visible else 108.0
+	_notice.show()
+	_notice.reset_size()
+
 func _make_modal_box(root: Control, sz: Vector2) -> PanelContainer:
-	var pc := PanelContainer.new()
+	var pc := UI.FocusPanel.new()
 	pc.anchor_left = 0.5
 	pc.anchor_right = 0.5
 	pc.anchor_top = 0.5
@@ -825,44 +989,33 @@ func _make_modal_box(root: Control, sz: Vector2) -> PanelContainer:
 	pc.offset_right = sz.x * 0.5
 	pc.offset_top = -sz.y * 0.5
 	pc.offset_bottom = sz.y * 0.5
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.07, 0.10, 0.94)
-	sb.border_color = Color(0.76, 0.62, 0.34, 0.92)
-	sb.set_border_width_all(3)
-	sb.set_corner_radius_all(12)
-	sb.set_content_margin_all(22)
-	pc.add_theme_stylebox_override("panel", sb)
+	pc.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
+	pc.add_theme_stylebox_override("panel", UI.sheet())
 	pc.visible = false
 	root.add_child(pc)
 	return pc
 
-func _make_text_btn(txt: String, sz: Vector2, bg: Color) -> Button:
-	var b := Button.new()
-	b.text = txt
-	b.custom_minimum_size = sz
-	b.add_theme_font_size_override("font_size", 20)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = bg.lightened(0.35)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(8)
-	b.add_theme_stylebox_override("normal", sb)
-	var sbh := sb.duplicate() as StyleBoxFlat
-	sbh.bg_color = bg.lightened(0.16)
-	b.add_theme_stylebox_override("hover", sbh)
-	b.add_theme_stylebox_override("pressed", sbh)
-	b.add_theme_color_override("font_color", Color(0.97, 0.95, 0.90))
-	return b
-
 # ===================== PUBLIC HUD API =====================
 func set_mode_combat(in_combat: bool) -> void:
 	practice_result = ""
+	_p_dot_lbl.hide()
+	_save_panel.hide()
+	_clear_notice()
+	feedback.clear()
+	_player_frame.clear_loss()
+	_enemy_frame.clear_loss()
+	_player_frame.fill.size.x = 0.0
+	_e_hp_fill.size.x = 0.0
+	_clear_window()
 	_cancel_presses()
 	close_rune_pad()
 	set_cutscene_active(false)
 	_combat_pause_modal.visible = false
 	_scout_panel.visible = false
 	_god_king_modal.visible = false
+	_altar.hide()
+	_spent.hide()
 	_victory_panel.visible = false
 	_btn_clash.visible = false
 	_btn_stab.visible = false
@@ -881,15 +1034,46 @@ func set_mode_combat(in_combat: bool) -> void:
 	_explore_root.visible = not in_combat
 	_gold_lbl.visible = not in_combat
 
-func set_cutscene_active(active: bool, caption: String = "", can_skip: bool = true) -> void:
+func begin_faceoff(enemy: Dictionary) -> void:
+	set_cutscene_active(true, "%s    ·    Lv.%d" % [enemy.name_zh, enemy.level], true, true)
+
+func faceoff_progress(t: float) -> void:
+	# Clear the portrait for the performance; the real hit areas never
+	# move. Bring back the guard as the camera finds the player again.
+	_combat_root.modulate.a = 0.32 * (1.0 - smoothstep(0.03, 0.14, t)) + smoothstep(0.79, 0.946, t)
+	_cutscene_root.modulate.a = 1.0 - smoothstep(0.852, 0.946, t)
+
+func end_faceoff() -> void:
+	# Another insert or the result may already have taken the letterbox.
+	if in_faceoff:
+		set_cutscene_active(false)
+
+func set_cutscene_active(active: bool, caption: String = "", can_skip: bool = true, faceoff := false) -> void:
+	in_faceoff = active and faceoff
+	_cutscene_root.modulate.a = 1.0
 	_cutscene_root.visible = active
 	_cutscene_caption.text = caption
 	set_dialogue("", "")
+	# The entrance is playable. Keep the real gesture targets alive under
+	# the bars and put skip above the right-hand dodge, away from magic.
+	_combat_root.modulate.a = 0.28 if in_faceoff else 1.0
+	_btn_ff.anchor_top = 0.0 if in_faceoff else 1.0
+	_btn_ff.anchor_bottom = _btn_ff.anchor_top
+	_btn_ff.offset_top = 3 if in_faceoff else -104
+	_btn_ff.offset_bottom = 99 if in_faceoff else -8
+	_btn_ff.accessibility_name = "进入战斗" if in_faceoff else "按住快进"
 	_btn_ff.visible = active and can_skip
+	if not _btn_ff.visible:
+		_btn_ff.cancel_press()
+	_top_shade.visible = not active
 	_player_frame.visible = not active
 	_p_meta_lbl.visible = not active
 	_e_hp_box.visible = not active and _combat_root.visible
 	if active:
+		feedback.clear()
+		_clear_window()
+		_player_frame.clear_loss()
+		_enemy_frame.clear_loss()
 		_cancel_presses()
 		_callout_lbl.hide()
 		_callout_timer = 0.0
@@ -898,12 +1082,8 @@ func set_cutscene_active(active: bool, caption: String = "", can_skip: bool = tr
 		_btn_clash.visible = false
 		_btn_stab.visible = false
 		_e_stun_lbl.visible = false
-	# Hide combat buttons during cinematic 2/3 HP, 1/3 HP & Death Execution cut-ins
-	_btn_dodge_l.visible = not active
-	_btn_dodge_r.visible = not active
-	_btn_shield.visible = not active
-	_btn_super.visible = not active
-	_btn_magic.visible = not active
+	for button in [_btn_dodge_l, _btn_dodge_r, _btn_shield, _btn_super, _btn_magic]:
+		button.visible = not active or in_faceoff
 
 func set_dialogue(speaker: String, text: String) -> void:
 	_dialogue.visible = _cutscene_root.visible and not text.is_empty()
@@ -924,10 +1104,7 @@ func set_large_dodge(enabled: bool) -> void:
 	_btn_dodge_r.offset_left = -40.0 - extent
 	_btn_dodge_r.offset_right = -40.0
 
-func track_stab(screen_pos: Vector2, ratio: float, optional := false) -> void:
-	# A windup opening is optional. Route through swipe classification so
-	# a parry that begins on the marker still works. A won QTE owns presses.
-	_btn_stab.mouse_filter = Control.MOUSE_FILTER_IGNORE if optional else Control.MOUSE_FILTER_STOP
+func track_stab(screen_pos: Vector2, ratio: float) -> void:
 	_btn_stab.charge_ratio = clampf(ratio, 0.0, 1.0)
 	_btn_stab.global_position = screen_pos - _btn_stab.size * 0.5
 	_btn_stab.visible = not _cutscene_root.visible
@@ -947,11 +1124,16 @@ func get_shield_rect() -> Rect2:
 func update_explore_status(prog: EBProgression) -> void:
 	var eff := prog.get_effective_stats()
 	var max_hp: int = int(eff["max_hp"])
-	_p_hp_fill.size.x = 552.0 * clampf(float(prog.current_hp) / float(maxi(1, max_hp)), 0.0, 1.0)
-	_p_hp_fill.color = Color(0.18, 0.72, 0.36)
-	_p_hp_lbl.text = "%d / %d" % [prog.current_hp, max_hp]
-	_p_meta_lbl.text = "Lv.%d · 第 %d 轮回 · 攻击 %d · 盾 %d" % [prog.level, prog.bloodline, int(eff["attack"]), int(eff["shield"])]
-	_gold_lbl.text = "%d G" % prog.gold
+	_player_frame.set_health(prog.current_hp, max_hp, false)
+	_p_meta_lbl.text = "%s   Lv.%d   ·   第 %d 轮回" % [prog.slot_name, prog.level, prog.bloodline]
+	_p_kit_lbl.position.x = 8
+	_p_kit_lbl.modulate = UI.TEXT
+	_p_kit_lbl.text = "攻击 %d     盾防 %d" % [eff.attack, eff.shield]
+	_gold_lbl.text = UI.number(prog.gold)
+	_gold_coin.offset_left = -_gold_lbl.get_minimum_size().x - 47
+	_gold_coin.offset_right = _gold_coin.offset_left + 35
+	_gold_coin.offset_top = -17.5
+	_gold_coin.offset_bottom = 17.5
 	_explore_stats.disabled = prog.skill_points <= 0
 	_explore_stats.visible = not _explore_stats.disabled and not is_any_overlay_open()
 	_explore_stats.text = "属性加点   %d" % prog.skill_points
@@ -961,30 +1143,40 @@ func update_combat_health(eng: EBCombatEngine, pending_cut: Dictionary = {}) -> 
 	# deltas on blade contact; intervening spell ticks must still be visible.
 	var player_hp := eng.player_hp - int(pending_cut.get("healed", 0))
 	var enemy_hp := eng.enemy_hp + int(pending_cut.get("damage", 0))
-	var pr := clampf(float(player_hp) / float(maxi(1, eng.player_max_hp)), 0.0, 1.0)
-	_p_hp_fill.size.x = 552.0 * pr
-	_p_hp_fill.color = Color(0.18, 0.72, 0.36) if pr > 0.35 else Color(0.86, 0.22, 0.18)
-	_p_hp_lbl.text = "%d / %d" % [player_hp, eng.player_max_hp]
-	var er := clampf(float(enemy_hp) / float(maxi(1, eng.enemy_max_hp)), 0.0, 1.0)
-	_e_hp_fill.size.x = 552.0 * er
-	_e_hp_lbl.text = "%d / %d" % [enemy_hp, eng.enemy_max_hp]
+	_player_frame.set_health(player_hp, eng.player_max_hp, _player_frame.visible)
+	_enemy_frame.set_health(enemy_hp, eng.enemy_max_hp, _e_hp_box.visible)
 
 func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut: Dictionary = {}) -> void:
 	update_combat_health(eng, pending_cut)
-	_p_meta_lbl.text = "Lv.%d · 第 %d 轮回" % [prog.level, prog.bloodline]
-	if practice_rate > 0:
+	_p_meta_lbl.text = "%s   Lv.%d   ·   第 %d 轮回" % [prog.slot_name, prog.level, prog.bloodline]
+	if trial_round:
+		_p_meta_lbl.text = "烽火试炼   ·   第 %d 站" % trial_round
+	elif practice_rate > 0:
 		_p_meta_lbl.text = "试战  ·  %s  ·  不计进度" % ("半速" if practice_rate < 1.0 else "常速")
+	_p_kit_lbl.position.x = 122
+	_p_kit_lbl.text = "%s +%d" % [EBTypes.element_name_zh(eng.player_element), eng.player_element_power] if eng.player_element else ""
+	if eng.player_element:
+		_p_kit_lbl.modulate = Glyph.COLORS[eng.player_element].lightened(0.32)
 
 	_e_name_lbl.text = "%s   Lv.%d    ·    阶段 %d" % [str(eng.enemy.get("name_zh", "泰坦")), int(eng.enemy.get("level", 1)), eng.enemy_stage]
-	_update_enemy_effects(eng)
+	_update_effects(eng, pending_cut.get("sustained", 0) > 0)
 
 	# Convey exceptional attack properties with words as well as light.
 	_e_stun_lbl.hide()
-	if eng.phase == EBTypes.CombatPhase.BREAK_WINDOW:
+	_incoming_icon.hide()
+	_update_window(eng)
+	if eng.stab_spot() != 0:
+		_e_stun_lbl.show()
+		_e_stun_lbl.add_theme_color_override("font_color", Color("#85e9ff"))
+		_e_stun_lbl.text = "划动连斩  /  点蓝圈突刺" if eng.rush_dodges else "点蓝圈突刺"
+	elif eng.phase == EBTypes.CombatPhase.BREAK_WINDOW:
 		_e_stun_lbl.show()
 		_e_stun_lbl.add_theme_color_override("font_color", Color("#93e3ff"))
 		var label := "麻痹 · 可反击" if eng.break_kind == EBTypes.BreakKind.SHOCK else "反击窗口"
-		_e_stun_lbl.text = "%s  %.1f 秒" % [label, maxf(0.0, eng.phase_timer)]
+		if eng.rush_dodges:
+			label = "划动连斩"
+			_e_stun_lbl.add_theme_color_override("font_color", UI.GOLD)
+		_e_stun_lbl.text = "%s  %.1f 秒" % [label, ceilf(maxf(0.0, eng.counter_seconds()) * 10 - 0.00001) / 10.0]
 	elif eng.phase in [EBTypes.CombatPhase.ENEMY_WINDUP, EBTypes.CombatPhase.ENEMY_ACTIVE]:
 		var move := eng.current_move
 		var warning := ""
@@ -997,21 +1189,32 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 			if move.dodge_safe != EBTypes.DodgeSide.EITHER:
 				evade = "向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪"
 			warning = ("无法招架   ·   格挡或" if eng.player_shield_hp > 0 else "盾已破，") + evade
+		var el: int = move.get("element", eng.enemy.get("element", EBTypes.Element.NONE))
+		if el and not eng.move_resolved:
+			var name := EBTypes.element_name_zh(el)
+			var ward := EBTypes.element_is_resisted(el, eng.player_resistances)
+			var effect := name + ("抵消" if ward else ("穿盾" if move.blockable and eng.player_shield_hp else "附伤"))
+			# Prefer the mandatory defense to the amount on long warnings.
+			if warning.is_empty():
+				warning = "%s %d" % [effect, Affinity.Rules.tell_power(eng.enemy, move)]
+			else:
+				warning += "  ·  " + effect
+			_incoming_icon.set_element(el)
+			_incoming_icon.show()
 		var ink := Color("#ffd087") if move.blockable else Color("#ff9586")
-		if eng.opening_ratio() > 0.0:
-			warning = "点蓝圈打断" if move.blockable else "点蓝圈打断   ·   或闪避"
-			ink = Color("#85e9ff")
 		_e_stun_lbl.text = warning
+		if _incoming_icon.visible:
+			_incoming_icon.position = Vector2(_e_stun_lbl.size.x - _e_stun_lbl.get_minimum_size().x - 39, 4)
 		_e_stun_lbl.add_theme_color_override("font_color", ink)
 		_e_stun_lbl.visible = not warning.is_empty()
 
-	# Update forged metallic icon states (ZERO text clutter!)
-	_btn_shield.counter_value = eng.player_shield_hp
-	_btn_shield.is_cracked = eng.player_shield_hp <= 0
-	_btn_shield.set_shield_held(eng.is_blocking and not _btn_shield.is_cracked)
+	_btn_shield.set_guard(eng.player_shield_hp, eng.player_shield_max, eng.is_blocking)
 
-	_btn_super.charge_ratio = eng.super_charge / 100.0
-	_btn_super.is_ready = eng.super_charge >= 100.0
+	var spent := eng.super_spent()
+	_btn_super.charge_ratio = 0.0 if spent else eng.super_charge / 100.0
+	_btn_super.is_ready = not spent and eng.super_charge >= 100.0
+	_btn_super.self_modulate = Color("#9a9ba6a0") if spent else Color.WHITE
+	_btn_super.accessibility_name = "必杀，本场已用" if spent else "必杀"
 
 	_btn_magic.charge_ratio = eng.magic_charge / 100.0
 	_btn_magic.is_ready = eng.magic_charge >= 100.0 and not eng.player_spells.is_empty()
@@ -1019,18 +1222,58 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 	_btn_clash.visible = eng.phase == EBTypes.CombatPhase.CLASH_QTE
 	if _btn_clash.visible:
 		_btn_clash.charge_ratio = float(eng.clash_taps) / float(EBCombatEngine.CLASH_TAPS_NEEDED)
-	var regular := not _cutscene_root.visible and eng.phase not in [EBTypes.CombatPhase.CLASH_QTE, EBTypes.CombatPhase.STAB_QTE]
+	var regular := (in_faceoff or not _cutscene_root.visible) and eng.phase != EBTypes.CombatPhase.CLASH_QTE
 	for button in [_btn_shield, _btn_dodge_l, _btn_dodge_r, _btn_magic, _btn_super]:
 		button.visible = regular
+	_btn_magic.visible = regular and not eng.player_spells.is_empty()
+	_spent.visible = regular and spent
 
 	if eng.stab_spot() == 0:
 		hide_stab()
 
-func _update_enemy_effects(eng: EBCombatEngine) -> void:
+func _clear_window() -> void:
+	_window_span = 0.0
+	_window_kind = EBTypes.BreakKind.NONE
+	_counter_rail.hide()
+	_counter_steps.set_steps([])
+	_counter_steps.hide()
+
+func _update_window(eng: EBCombatEngine) -> void:
+	if eng.phase != EBTypes.CombatPhase.BREAK_WINDOW or _cutscene_root.visible:
+		if _window_span > 0.0:
+			_clear_window()
+		return
+	# A stab can extend the opening. Use the live combat clock so a pause,
+	# slow motion or a held contact can never run the bar ahead of the game.
+	if _window_kind != eng.break_kind:
+		_window_kind = eng.break_kind
+		_window_span = EBCombatEngine.BREAK_DURATIONS.get(_window_kind, eng.phase_timer)
+	_window_span = maxf(_window_span, eng.phase_timer)
+	_counter_rail.visible = eng.stab_spot() == 0 or eng.rush_dodges > 0
+	_counter_time.color = UI.GOLD if eng.rush_dodges else UI.ICE
+	_counter_time.anchor_left = 1.0 - clampf(eng.phase_timer / maxf(0.001, _window_span), 0.0, 1.0)
+	var tracker := eng.combo_tracker
+	var steps := tracker.completed if not tracker.completed.is_empty() else tracker.history
+	_counter_steps.set_steps(steps, 5)
+	_counter_steps.position = Vector2(_counter_rail.position.x, 68)
+	_counter_steps.visible = _counter_rail.visible and not steps.is_empty()
+
+func _update_effects(eng: EBCombatEngine, waiting_for_blade := false) -> void:
+	_p_dot_lbl.visible = not eng.incoming_dots.is_empty()
+	if _p_dot_lbl.visible:
+		var amount := 0
+		for effect in eng.incoming_dots:
+			amount += int(effect.remaining)
+		var el: int = eng.incoming_dots[0].element
+		var name := EBTypes.element_name_zh(el) if eng.incoming_dots.size() == 1 else "持续"
+		_p_dot_lbl.text = "%s  剩余 −%d" % [name, amount]
+		_p_dot_lbl.modulate = Glyph.COLORS[el].lightened(0.6)
 	var chill := eng.chilled_moves_left()
 	_e_chill_lbl.visible = chill > 0
 	if chill > 0:
 		_e_chill_lbl.text = "减速  %d 招" % chill
+	if waiting_for_blade:
+		return
 	_e_dot_lbl.visible = not eng.active_dots.is_empty()
 	if not _e_dot_lbl.visible:
 		return
@@ -1047,13 +1290,16 @@ func _update_enemy_effects(eng: EBCombatEngine) -> void:
 			EBTypes.Element.SHOCK: title = "感电"
 			EBTypes.Element.POISON: title = "中毒"
 			_: title = EBTypes.element_name_zh(el)
-	_e_dot_lbl.position.x = 188 if chill > 0 else 4
+	_e_dot_lbl.position.x = 24 if chill > 0 else 230
 	_e_dot_lbl.modulate = color.lightened(0.45)
 	_e_dot_lbl.text = "%s  ×%d" % [title, ticks]
 
-func show_hit_result(text: String) -> void:
+func show_hit_result(text: String, incoming := false, color := Color.WHITE) -> void:
 	_hit_result.text = text
-	_hit_left = 0.55
+	_hit_result.position.x = 150.0 - _e_hp_box.position.x if incoming else -50.0
+	_hit_result.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if incoming else HORIZONTAL_ALIGNMENT_RIGHT
+	_hit_result.modulate = color
+	_hit_left = 0.82 if incoming else 0.58
 	_hit_result.show()
 
 func update_guides(points: PackedVector2Array, kinds: PackedInt32Array, locked: String) -> void:
@@ -1097,27 +1343,82 @@ func update_interact_prompt(it: EBInteractable, screen_pos: Vector2, on_screen: 
 	_interact_lbl.text = it.label_zh
 	_interact_lbl.position = Vector2(clampf(center.x - _interact_lbl.size.x * 0.5, 8.0, _explore_root.size.x - _interact_lbl.size.x - 8), center.y + 52.0)
 
+func _draw_callout() -> void:
+	var label := _callout_lbl
+	if label.text.length() > 12:
+		return
+	var width := label.get_theme_font(&"font").get_string_size(label.text,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size(&"font_size")).x
+	var middle := label.size * 0.5
+	for side: float in [-1.0, 1.0]:
+		var p := middle + Vector2(side * (width * 0.5 + 20), 0)
+		var wing := Vector2.RIGHT * side
+		label.draw_colored_polygon(PackedVector2Array([p, p + wing * 8 + Vector2.UP * 5,
+			p + wing * 70, p + wing * 8 + Vector2.DOWN * 5]), UI.BRASS)
+		label.draw_line(p, p + wing * 86, UI.GOLD, 1.2, true)
+
 func show_callout(text: String, col: Color = Color(1.0, 0.90, 0.45), dur: float = 1.15) -> void:
 	if _cutscene_root.visible:
 		return
 	_callout_lbl.text = text
-	_callout_lbl.add_theme_color_override("font_color", col)
+	_callout_lbl.add_theme_font_size_override("font_size", 32 if text.length() > 20 else 47)
+	_callout_lbl.add_theme_color_override("font_color", col.lerp(UI.TEXT, 0.23))
+	_callout_lbl.modulate.a = 1.0
+	_callout_lbl.offset_top = 0.0
+	_callout_lbl.offset_bottom = 0.0
 	_callout_lbl.visible = true
 	_callout_timer = dur
+	_callout_length = dur
 
-func show_scout_info(enemy_def: Dictionary) -> void:
+func show_scout_info(enemy_def: Dictionary, profile: EBProgression = null) -> void:
 	_scout_id = enemy_def.id
+	scout_target = enemy_def
 	var el_id: int = int(enemy_def.get("element", EBTypes.Element.NONE))
 	var resistances: Array = enemy_def.get("resistances", [])
-	_scout_body.text = "%s   Lv.%d\n生命 %d      攻击 %d" % [
-		str(enemy_def.get("name_zh", "")), int(enemy_def.get("level", 1)),
-		int(enemy_def.get("max_hp", 0)), int(enemy_def.get("attack", 0)),
-	]
+	_scout_portrait.texture = GearArt.portrait_icon(_scout_id)
+	_scout_name.text = "%s   Lv.%d" % [enemy_def.name_zh, enemy_def.level]
+	_scout_body.text = "生命 %d       基础攻击 %d" % [enemy_def.max_hp, enemy_def.attack]
+	if int(enemy_def.get("base_max_hp", enemy_def.max_hp)) < enemy_def.max_hp:
+		_scout_body.text += "    ·    随等级成长"
+	var weapon := Affinity.enemy_weapon(enemy_def)
+	if not weapon.is_empty():
+		_scout_body.text += "\n" + weapon
 	for child in _scout_effects.get_children():
 		child.free()
 	_scout_row("武器属性", [el_id])
 	_scout_row("元素抗性", resistances)
 	_scout_row("元素弱点", EBEnemyCatalog.weaknesses(enemy_def))
+	scout_item = ""
+	_scout_matchup.text = "剩余生命降至 2/3、1/3 时切换阶段"
+	if profile:
+		var gear := profile.get_effective_stats()
+		_scout_matchup.text = "现装   ·   " + Affinity.outgoing(gear, enemy_def)
+		if not weapon.is_empty():
+			_scout_matchup.text += "\n未格挡时，每次兵器命中承受 %s 点物理伤害" % Affinity.physical_range(gear, enemy_def)
+		if el_id:
+			var ward := EBTypes.element_is_resisted(el_id, gear.resistances)
+			var name := EBTypes.element_name_zh(el_id)
+			if ward:
+				_scout_matchup.text += "\n%s抗性生效，未举盾也能抵消附伤" % name
+			else:
+				var kind := "持续伤害" if EBTypes.element_is_sustained(el_id) else "伤害"
+				_scout_matchup.text += "\n缺少%s抗性，挡下附魔招式仍受 %s 点%s" % [
+					name, Affinity.guard_range(gear, enemy_def), kind]
+			scout_item = Affinity.counter_item(profile, enemy_def, EBTypes.EquipSlot.SHIELD)
+			if scout_item.is_empty():
+				scout_item = Affinity.counter_item(profile, enemy_def, EBTypes.EquipSlot.WEAPON)
+		elif weapon.is_empty():
+			_scout_matchup.text += "\n对手使用物理攻击，留意不可格挡的招式"
+	if EBEnemyCatalog.CUSTODIANS.has(_scout_id):
+		var guardian: Dictionary = EBEnemyCatalog.CUSTODIANS[_scout_id]
+		_scout_matchup.text += "\n" + str(guardian.tip)
+		if not profile or not profile.is_item_purchasable(guardian.item):
+			_scout_matchup.text += "   ·   首胜：" + str(EBItemCatalog.get_item(guardian.item).name_zh)
+	elif _scout_id == "zero_mech":
+		_scout_matchup.text += "\n机房两战不间断。生命、盾防和本场必杀次数延续。"
+	_scout_gear.visible = not scout_item.is_empty()
+	if _scout_gear.visible:
+		_scout_gear.text = "试装 · " + str(EBItemCatalog.get_item(scout_item).name_zh)
 	_scout_panel.visible = true
 
 func _scout_row(title: String, elements: Array) -> void:
@@ -1134,7 +1435,11 @@ func _scout_row(title: String, elements: Array) -> void:
 		row.add_child(Glyph.new(Glyph.Kind.ELEMENT, el))
 		row.add_child(_hint_label(EBTypes.element_name_zh(el), 20))
 
-func show_god_king_choice() -> void:
+func show_god_king_choice(pledged := false) -> void:
+	_bargain.text = "「替我守一夜钟，城里的人就能记住至亲，直到天亮。」\n收剑将保留本场伤势并退出，可再战；拒绝则继续决斗。"
+	if pledged:
+		_bargain.text = "「天亮了。你还记得她，我却连她的名字都念不出。」\n再次收剑仍会带伤离开，打败国王才能解开铸剑的秘密。"
+	_pledge.text = "再守一夜" if pledged else "收剑，代守一夜"
 	_god_king_modal.visible = true
 
 func hide_god_king_choice() -> void:
@@ -1147,14 +1452,20 @@ func loot_text(receipt: Dictionary) -> String:
 	if receipt.potions_gained > 0:
 		parts.append("药水 +%d" % receipt.potions_gained)
 	if not receipt.dropped_item.is_empty():
-		parts.append(EBItemCatalog.get_item(receipt.dropped_item).name_zh)
+		var drop := EBItemCatalog.get_item(receipt.dropped_item)
+		parts.append("%s  %s" % [drop.rarity_label, drop.name_zh] if drop.has("rarity") else drop.name_zh)
 	elif receipt.get("item_pool_empty", false):
 		parts.append("此处可掉落的装备均已拥有")
 	return "   ·   ".join(parts)
 
-func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProgression, new_cycle := false) -> void:
+func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProgression, new_cycle := false, stats := {}) -> void:
 	_victory_title.text = "决斗胜利   ·   第 %d 轮回开启" % prog.bloodline if new_cycle else "决斗胜利"
 	_victory_loot.text = loot_text(receipt)
+	_victory_damage.visible = not stats.is_empty()
+	if _victory_damage.visible:
+		_victory_damage.text = "物理 %d   ·   元素 %d   ·   受伤 %d（元素 %d）   ·   抵消 %d   ·   吸血 %d" % [
+			stats.physical_dealt, stats.elemental_dealt, stats.damage_taken, stats.elemental_taken,
+			stats.elemental_blocked, stats.life_stolen]
 	var share: int = receipt.share_per_slot
 	_victory_xp.text = "基础 %d   +   战绩 %d    ·    共 %d 经验    ·    每件最多吸收 %d\n战绩明细（加成前）   盾防 %d    速胜 %d    魔法 %d    连击 %d" % [
 		receipt.base_xp_earned, receipt.bonus_xp_earned, receipt.total_xp_pool, share,
@@ -1165,36 +1476,38 @@ func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProg
 	for child in _victory_items.get_children():
 		child.free()
 	for id in receipt.xp_by_item:
-		var line := HBoxContainer.new()
-		line.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		line.add_theme_constant_override("separation", 18)
+		var line := VBoxContainer.new()
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.alignment = BoxContainer.ALIGNMENT_CENTER
+		line.add_theme_constant_override("separation", 12)
 		_victory_items.add_child(line)
-		line.add_child(GearArt.thumbnail(id, 62))
-		var item := _hint_label(EBItemCatalog.get_item(id).name_zh, 22)
-		item.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		item.custom_minimum_size.x = 220
+		var image := GearArt.thumbnail(id, 138)
+		line.add_child(image)
+		image.create_tween().tween_property(image, "modulate:a", 1.0, 0.12).from(0.4).set_delay(line.get_index() * 0.023)
+		var item := _hint_label(EBItemCatalog.get_item(id).name_zh, 25)
+		item.theme_type_variation = UI.HEADING
+		item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.add_child(item)
 		var bar := ProgressBar.new()
 		bar.show_percentage = false
 		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.custom_minimum_size.y = 10
+		bar.custom_minimum_size.y = 7
 		bar.max_value = prog.required_mastery_xp(id)
 		bar.value = bar.max_value if prog.is_mastered(id) else int(prog.item_xp.get(id, 0))
-		var fill := StyleBoxFlat.new()
-		fill.bg_color = Color("#efc779") if prog.is_mastered(id) else Color("#78cdea")
+		var fill := UI.box(UI.GOLD if prog.is_mastered(id) else UI.ICE)
+		bar.add_theme_stylebox_override("background", UI.box(UI.SEAM))
 		bar.add_theme_stylebox_override("fill", fill)
 		line.add_child(bar)
 		var amount := "+%d 经验" % receipt.xp_by_item[id]
 		if receipt.newly_mastered.has(id):
-			amount = "+%d   ·   精通 +%d 属性点" % [receipt.xp_by_item[id], EBProgression.POINTS_PER_MASTERY]
+			amount = "+%d 经验\n精通 +%d 属性点" % [receipt.xp_by_item[id], EBProgression.POINTS_PER_MASTERY]
 		elif prog.is_mastered(id):
-			amount = "已精通   ·   不再获得经验"
+			amount = "已精通\n不再获得经验"
 			if _reward_item.is_empty():
 				_reward_item = id
-		var status := _hint_label(amount, 21)
-		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		status.custom_minimum_size.x = 264
+		var status := _hint_label(amount, 22)
+		status.custom_minimum_size.y = 68
 		status.add_theme_color_override("font_color", fill.bg_color)
 		line.add_child(status)
 	var level_up := "（升 %d 级）" % receipt.levels_gained if receipt.levels_gained > 0 else ""
@@ -1218,18 +1531,23 @@ func show_victory_summary(rewards: Dictionary, receipt: Dictionary, prog: EBProg
 		sources.append("升级 +%d" % receipt.level_points_gained)
 	sources.append("可用属性点  %d" % prog.skill_points)
 	_victory_body.text = "    ·    ".join(sources)
+	_victory_body.visible = prog.skill_points > 0 or sources.size() > 1
 	_victory_stats.visible = prog.skill_points > 0
+	_victory_continue.theme_type_variation = UI.ACTION if _victory_stats.visible else UI.PRIMARY
 	_victory_panel.visible = true
 
-func _hint_label(text: String, font_size: int) -> Label:
+func _hint_label(text: String, font_size: int, on_scene := false) -> Label:
 	var label := Label.new()
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	label.add_theme_constant_override("outline_size", 3)
+	if font_size >= 30:
+		label.theme_type_variation = UI.HEADING
+	if on_scene:
+		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+		label.add_theme_constant_override("outline_size", 4)
 	return label
 
 func open_rune_pad(spells: Array) -> void:
@@ -1264,19 +1582,28 @@ func close_rune_pad() -> void:
 	_rune_stroke.clear()
 	_rune_finger = -1
 
-func set_combat_pause_visible(show_pause: bool, settings: Dictionary = {}) -> void:
+func set_combat_pause_visible(show_pause: bool, settings: Dictionary = {}, falling := false) -> void:
 	_combat_pause_modal.visible = show_pause
 	if show_pause:
 		close_rune_pad()
 		armory_menu.visible = false
 		var training := practice_rate > 0.0
 		_cp_title.text = "试战已暂停" if training else "战斗已暂停"
+		if trial_round:
+			_cp_title.text = "烽火试炼   ·   第 %d 站" % trial_round
 		if not practice_result.is_empty():
 			_cp_title.text = practice_result
 		_cp_resume.visible = practice_result.is_empty()
+		_cp_restart.visible = not trial_round and (not falling or training)
+		_cp_restart.theme_type_variation = UI.ACTION if _cp_resume.visible else UI.PRIMARY
+		_cp_retreat.visible = not falling or training
 		_cp_restart.text = "再练一次" if training else "重新开始本场战斗"
 		_cp_retreat.text = "返回图鉴" if training else "退出战斗，返回城堡"
-		_cp_mute_btn.visible = not training
+		_cp_mute_btn.visible = not training and not trial_round
+		_cp_inv_btn.visible = not trial_round
+		if trial_round:
+			_cp_retreat.text = "放弃本局，返回试炼"
+			return
 		if training:
 			_cp_inv_btn.text = "切换至半速  0.5×" if practice_rate == 1.0 else "切换至常速  1×"
 			return
@@ -1287,7 +1614,8 @@ func is_any_overlay_open() -> bool:
 	return armory_menu.visible or is_dialog_open()
 
 func is_dialog_open() -> bool:
-	return _combat_pause_modal.visible or _scout_panel.visible or _god_king_modal.visible or _victory_panel.visible
+	return _combat_pause_modal.visible or _scout_panel.visible or _god_king_modal.visible or _altar.visible \
+		or _victory_panel.visible or _save_panel.visible
 
 func set_joystick_visual(active: bool, origin: Vector2, cur: Vector2, sprinting: bool) -> void:
 	_joy_active = active
@@ -1342,11 +1670,16 @@ func _on_rune_pad_input(event: InputEvent) -> void:
 	elif not event.is_pressed() and finger == _rune_finger:
 		_rune_finger = -1
 		if not event.is_canceled():
+			if not _rune_stroke.is_empty() and _rune_stroke[-1] != event.position:
+				_rune_stroke.append(event.position)
 			rune_stroke_completed.emit(_rune_stroke.duplicate())
 		_rune_stroke.clear()
 	_rune_pad.queue_redraw()
 
 func _process(delta: float) -> void:
+	if _notice_left > 0.0:
+		_notice_left -= delta
+		_notice.visible = _notice_left > 0.0
 	if _rune_pad.visible and _rune_finger != -1:
 		_pen_time += delta
 		_rune_pad.queue_redraw()
@@ -1355,5 +1688,9 @@ func _process(delta: float) -> void:
 		_hit_result.visible = _hit_left > 0.0
 	if _callout_timer > 0.0:
 		_callout_timer -= delta
+		_callout_lbl.modulate.a = smoothstep(0.0, 0.14, _callout_timer)
+		var lift := -14.0 * smoothstep(0.0, _callout_length, _callout_length - _callout_timer)
+		_callout_lbl.offset_top = lift
+		_callout_lbl.offset_bottom = lift
 		if _callout_timer <= 0.0:
 			_callout_lbl.visible = false

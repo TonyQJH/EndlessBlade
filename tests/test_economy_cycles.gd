@@ -96,10 +96,25 @@ func _cycles(route: Array, king_win: bool, trade: bool) -> Dictionary:
 			if trade and i == 0 and not king_win and id == "enc_dark_knight":
 				var expected := p.to_dict()
 				expected.current_hp = p.get_max_hp()
+				var writes := saves.writes.size()
 				game._begin_duel(it)
 				game._step_combat(90.0) # No input. Retry this same fight below.
-				_check(game.combat.phase == Phase.DEFEAT and not it.consumed and p.to_dict() == expected,
-					"Outer loss heals only: no loot, XP, consumption or bloodline advance")
+				var before := game._execution_left
+				game._on_menu_toggled()
+				game.hud.restart_battle_pressed.emit()
+				game.hud.retreat_battle_pressed.emit()
+				game._step_combat(2.0)
+				_check(game._in_execution and game._combat_paused and game._execution_left == before
+					and not game.hud._cp_restart.visible and not game.hud._cp_retreat.visible,
+					"Pause freezes a fall but cannot undo the result")
+				game.hud.combat_resume_pressed.emit()
+				game._step_combat(2.0)
+				_check(p.journal.losses == 1 and p.journal.wins == 0 and p.journal.damage_taken == game.combat.stats.damage_taken
+					and saves.writes.size() == writes + 1 and saves.slots[0] == p.to_dict(),
+					"Settle one loss and the restored HP in one save, even across pause")
+				expected.journal = p.journal
+				_check(not game._in_combat and game.combat.phase == Phase.DEFEAT and not it.consumed and p.to_dict() == expected,
+					"Outer loss heals and records the fight: no loot, XP, consumption or bloodline advance")
 			var r := _collect(p, it)
 			budget += r.get("gold_gained", 0)
 			if it.kind == K.ENEMY:

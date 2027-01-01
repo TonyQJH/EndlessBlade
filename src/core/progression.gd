@@ -12,6 +12,10 @@ const STARTING_STATS := {"health": 5, "attack": 5, "shield": 5, "magic": 2}
 const POINTS_PER_MASTERY := 1
 const POINTS_PER_LEVEL := 2
 const RESTAT_COSTS: Array[int] = [100000, 250000, 500000, 1000000, 2000000]
+const MIN_BLOODLINE := -10
+# Leave headroom for derived stats, enemy scaling and quadratic spell damage.
+const MAX_SAVED_COUNT := 100_000_000
+const MAX_EXACT_INTEGER := (1 << 53) - 1
 const BONUS_RATES := {
 	EBTypes.BonusType.GOLD_DROP: 15,
 	EBTypes.BonusType.ITEM_DROP: 8,
@@ -19,11 +23,13 @@ const BONUS_RATES := {
 }
 const SETTINGS := {
 	"muted": false, "invert_y": false, "large_dodge": false, "subtitles": true,
+	"camera_shake": true, "blood": true, "cinematic_camera": true,
 	"music": 100, "effects": 100, "voice": 100,
 }
 
-var slot_name: String = "Siris"
+var slot_name: String = "旅人"
 var preferences: Dictionary = {}
+var journal: Dictionary = {}
 var level: int = 1
 var char_xp: int = 0
 var skill_points: int = 0
@@ -50,6 +56,11 @@ var deathless_killed: Dictionary = {
 	"ealoseum": false,
 }
 var prologue_completed: bool = false
+var pledged := false
+var names_restored := false
+var blade_forged := false
+var _stored_kit := {}
+var _stored_loot := {}
 
 # Inventory & Mastery
 var owned_items: Array[String] = []
@@ -65,7 +76,9 @@ func _init() -> void:
 	reset_new_character()
 
 func reset_new_character() -> void:
+	slot_name = "旅人"
 	preferences.clear()
+	journal.clear()
 	level = 1
 	char_xp = 0
 	skill_points = 0
@@ -80,6 +93,11 @@ func reset_new_character() -> void:
 	ng_plus_gear_unlocked = false
 	deathless_killed = {"kuero": false, "gortoel": false, "ealoseum": false}
 	prologue_completed = false
+	pledged = false
+	names_restored = false
+	blade_forged = false
+	_stored_kit.clear()
+	_stored_loot.clear()
 	owned_items.clear()
 	equipped = EBItemCatalog.starter_loadout()
 	for id in equipped.values():
@@ -87,14 +105,26 @@ func reset_new_character() -> void:
 	item_xp.clear()
 	mastered_items.clear()
 	unlocked_store_items.clear()
-	reset_castle_run()
+	reset_castle_run(true)
 
-func reset_castle_run() -> void:
+static func valid_name(text: String) -> bool:
+	if text.is_empty() or text != text.strip_edges() or text.length() > 12:
+		return false
+	for i in text.length():
+		var c := text.unicode_at(i)
+		if c < 32 or (c >= 127 and c <= 159) or text[i] in ["[", "]", "<", ">"] \
+				or (c >= 0x200b and c <= 0x200f) or (c >= 0x2028 and c <= 0x202e) \
+				or (c >= 0x2060 and c <= 0x206f) or c == 0xfeff:
+			return false
+	return true
+
+## Replaying the castle resets enemies and gates, not one-shot pickups.
+func reset_castle_run(refresh_loot := false) -> void:
 	castle_state = {
 		"current_room": "entry_gate",
 		"defeated_rooms": [],
-		"opened_chests": [],
-		"picked_loot": [],
+		"opened_chests": [] if refresh_loot else castle_state.opened_chests.duplicate(),
+		"picked_loot": [] if refresh_loot else castle_state.picked_loot.duplicate(),
 		"altar_unlocked": false,
 	}
 	current_hp = get_max_hp()
@@ -103,12 +133,19 @@ func reset_castle_run() -> void:
 func is_negative_bloodline() -> bool:
 	return bloodline < 0
 
+## Saturate only when the next price would no longer fit a JSON integer.
+static func _doubled(base: int, times: int, limit: int) -> int:
+	if times <= 0:
+		return base
+	if times >= 53 or base > (limit >> times):
+		return limit
+	return base << times
+
 ## Required XP to master an item doubles with each New Game+ cycle!
 func required_mastery_xp(item_id: String) -> int:
 	var item: Dictionary = EBItemCatalog.get_item(item_id)
 	var base: int = maxi(100, int(item.get("mastery_xp", 1000)))
-	var mult: int = int(pow(2.0, float(ng_plus_level)))
-	return base * mult
+	return _doubled(base, ng_plus_level, MAX_EXACT_INTEGER >> 2) # Paid mastery costs 4 G/XP.
 
 func is_mastered(item_id: String) -> bool:
 	return bool(mastered_items.get(item_id, false))
@@ -363,7 +400,8 @@ func _reset_stats() -> void:
 func restat_cost() -> int:
 	if restat_count < RESTAT_COSTS.size():
 		return RESTAT_COSTS[restat_count]
-	return RESTAT_COSTS[RESTAT_COSTS.size() - 1] * int(pow(2.0, float(restat_count - RESTAT_COSTS.size() + 1)))
+	var doublings := restat_count - RESTAT_COSTS.size() + 1
+	return _doubled(RESTAT_COSTS[-1], doublings, MAX_EXACT_INTEGER)
 
 func refundable_points() -> int:
 	return (stat_health - STARTING_STATS.health) + (stat_attack - STARTING_STATS.attack) \
@@ -423,7 +461,7 @@ func sell_value(item_id: String) -> int:
 	return base * 2 if is_mastered(item_id) else base
 
 func sell_item(item_id: String) -> bool:
-	if not owned_items.has(item_id) or equipped.values().has(item_id):
+	if not owned_items.has(item_id) or equipped.values().has(item_id) or _stored_kit.values().has(item_id):
 		return false
 	var value := sell_value(item_id)
 	if value <= 0:
@@ -482,34 +520,53 @@ func instant_master_item(item_id: String) -> bool:
 
 ## Advance to next Bloodline (positive increments +1; negative decrements -1 down to -10!).
 func advance_bloodline(defeated_god_king: bool) -> void:
-	if defeated_god_king:
-		god_king_kills += 1
-		unlocked_store_items["wpn_endless_blade"] = true
+	var previous := bloodline
 	if is_negative_bloodline():
-		bloodline -= 1
-		if bloodline <= -10:
+		# A borrowed kit must not inflate the main king's level or earn
+		# his unlock. Losing a watch never advances the negative ladder.
+		if not defeated_god_king:
+			current_hp = get_max_hp()
+			return
+		bloodline = maxi(MIN_BLOODLINE, bloodline - 1)
+		if bloodline == MIN_BLOODLINE:
 			dark_gear_unlocked = true
 	else:
+		if defeated_god_king:
+			god_king_kills += 1
+			unlocked_store_items["wpn_endless_blade"] = true
 		bloodline += 1
-	reset_castle_run()
+	reset_castle_run(bloodline != previous)
 
 ## Restart the castle without resetting the character.
 func restart_bloodline_1() -> void:
 	var was_neg: bool = is_negative_bloodline()
 	bloodline = 1
 	if was_neg:
-		# Strip temporary un-owned Dark gear when returning to positive bloodlines
+		# Strip the loan, returning to the actual positive-cycle kit. Old
+		# saves predating the loan ledger fall back to their starter set.
 		var starter: Dictionary = EBItemCatalog.starter_loadout()
 		for slot in starter.keys():
-			var eq_id: String = String(equipped.get(slot, ""))
-			if not owned_items.has(eq_id):
-				equipped[slot] = starter[slot]
-				if not owned_items.has(starter[slot]):
-					owned_items.append(starter[slot])
+			var eq_id := str(_stored_kit.get(str(slot), ""))
+			equipped[slot] = eq_id if owned_items.has(eq_id) else starter[slot]
+			if not owned_items.has(equipped[slot]):
+				owned_items.append(equipped[slot])
+		_stored_kit.clear()
+		# A mode toggle is not a fresh source of previously looted gold.
+		for key in ["opened_chests", "picked_loot"]:
+			for id in _stored_loot.get(key, []):
+				if not castle_state[key].has(id):
+					castle_state[key].append(id)
+		_stored_loot.clear()
 	reset_castle_run()
 
-## Secret Negative Bloodline trigger: lose to Dark Knight in tutorial -> Bloodline -1 with locked Dark Gear!
+## An explicit choice, never a consequence of losing a training fight.
 func enter_negative_bloodline() -> void:
+	if is_negative_bloodline():
+		return
+	for slot in equipped:
+		_stored_kit[str(slot)] = equipped[slot]
+	for key in ["opened_chests", "picked_loot"]:
+		_stored_loot[key] = castle_state[key].duplicate()
 	bloodline = -1
 	equipped = EBItemCatalog.dark_gear_loadout()
 	reset_castle_run()
@@ -521,6 +578,14 @@ func start_new_game_plus() -> void:
 	gold = 0
 	potions = 2
 	bloodline = 1
+	_stored_kit.clear()
+	_stored_loot.clear()
+	names_restored = false
+	pledged = false
+	blade_forged = false
+	# Older saves may record the kill without a separate shop unlock.
+	if god_king_kills > 0:
+		unlocked_store_items["wpn_endless_blade"] = true
 	god_king_kills = 0
 	deathless_killed = {"kuero": false, "gortoel": false, "ealoseum": false}
 	owned_items.clear()
@@ -529,7 +594,7 @@ func start_new_game_plus() -> void:
 		owned_items.append(id)
 	item_xp.clear()
 	mastered_items.clear()
-	reset_castle_run()
+	reset_castle_run(true)
 
 func has_endless_blade() -> bool:
 	return owned_items.has("wpn_endless_blade") or String(equipped.get(EBTypes.EquipSlot.WEAPON, "")) == "wpn_endless_blade"
@@ -541,6 +606,36 @@ func all_deathless_defeated() -> bool:
 		and bool(deathless_killed.get("ealoseum", false))
 	)
 
+func can_forge_blade() -> bool:
+	var wins: Array = castle_state.defeated_rooms
+	return not is_negative_bloodline() and not blade_forged and not has_endless_blade() \
+		and is_item_purchasable("wpn_endless_blade") and wins.has("enc_bell_high") and wins.has("enc_cistern")
+
+func open_seals() -> bool:
+	if is_negative_bloodline() or bool(castle_state.altar_unlocked):
+		return false
+	# Victory unlocks the recipe and the shop, not the door. Two route
+	# relics are an alternative to saving the full shop price.
+	if can_forge_blade():
+		owned_items.append("wpn_endless_blade")
+		blade_forged = true
+	if not has_endless_blade():
+		return false
+	castle_state.altar_unlocked = true
+	return true
+
+## Commit a seal and its unique reward as one transaction with victory.
+## Selling the first drop leaves a buyback, not another free drop.
+func claim_seal(enemy: Dictionary, rewards: Dictionary) -> Dictionary:
+	var key := str(enemy.get("deathless_key", ""))
+	if not deathless_killed.has(key):
+		return rewards
+	var result := rewards.duplicate()
+	if deathless_killed[key] or unlocked_store_items.get(str(enemy.drop_item), false):
+		result.drop_item = ""
+	deathless_killed[key] = true
+	return result
+
 func to_dict() -> Dictionary:
 	var eq_str: Dictionary = {}
 	for k in equipped.keys():
@@ -548,6 +643,7 @@ func to_dict() -> Dictionary:
 	return {
 		"schema": 1,
 		"preferences": preferences.duplicate(),
+		"journal": journal.duplicate(true),
 		"slot_name": slot_name,
 		"level": level,
 		"char_xp": char_xp,
@@ -567,6 +663,11 @@ func to_dict() -> Dictionary:
 		"ng_plus_gear_unlocked": ng_plus_gear_unlocked,
 		"deathless_killed": deathless_killed.duplicate(true),
 		"prologue_completed": prologue_completed,
+		"pledged": pledged,
+		"names_restored": names_restored,
+		"blade_forged": blade_forged,
+		"stored_kit": _stored_kit.duplicate(),
+		"stored_loot": _stored_loot.duplicate(true),
 		"owned_items": owned_items.duplicate(),
 		"equipped": eq_str,
 		"item_xp": item_xp.duplicate(true),
@@ -578,34 +679,41 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	# Use fresh defaults for fields absent in older or partial saves.
 	reset_new_character()
+	if d.get("journal") is Dictionary:
+		journal = _journal_copy(d.journal)
 	var options := _saved_dict(d, "preferences")
 	for key in SETTINGS:
 		if options.get(key) is bool and SETTINGS[key] is bool:
 			preferences[key] = options[key]
 		elif SETTINGS[key] is int and (options.get(key) is float or options.get(key) is int):
-			preferences[key] = clampi(int(options[key]), 0, 100)
-	slot_name = String(d.get("slot_name", "Siris"))
-	level = int(d.get("level", level))
-	char_xp = int(d.get("char_xp", char_xp))
-	skill_points = maxi(0, int(d.get("skill_points", 0)))
-	stat_health = maxi(stat_health, int(d.get("stat_health", stat_health)))
-	stat_attack = maxi(stat_attack, int(d.get("stat_attack", stat_attack)))
-	stat_shield = maxi(stat_shield, int(d.get("stat_shield", stat_shield)))
-	stat_magic = maxi(stat_magic, int(d.get("stat_magic", stat_magic)))
-	gold = int(d.get("gold", gold))
-	potions = int(d.get("potions", potions))
-	bloodline = int(d.get("bloodline", bloodline))
-	ng_plus_level = int(d.get("ng_plus_level", ng_plus_level))
-	god_king_kills = int(d.get("god_king_kills", god_king_kills))
-	restat_count = maxi(0, int(d.get("restat_count", restat_count)))
-	dark_gear_unlocked = bool(d.get("dark_gear_unlocked", dark_gear_unlocked))
-	ng_plus_gear_unlocked = bool(d.get("ng_plus_gear_unlocked", ng_plus_gear_unlocked))
-	prologue_completed = bool(d.get("prologue_completed", prologue_completed))
-	deathless_killed.merge(_saved_dict(d, "deathless_killed"), true)
-	castle_state.merge(_saved_dict(d, "castle_state"), true)
-	for key in ["defeated_rooms", "opened_chests", "picked_loot"]:
-		if not castle_state[key] is Array:
-			castle_state[key] = []
+			preferences[key] = _saved_int(options[key], SETTINGS[key], 0, 100)
+	if d.get("slot_name") is String and valid_name(d.slot_name):
+		slot_name = d.slot_name
+	level = _saved_int(d.get("level"), level, 1)
+	char_xp = _saved_int(d.get("char_xp"), 0, 0, xp_for_next_level() - 1)
+	skill_points = _saved_int(d.get("skill_points"), 0)
+	stat_health = _saved_int(d.get("stat_health"), stat_health, stat_health)
+	stat_attack = _saved_int(d.get("stat_attack"), stat_attack, stat_attack)
+	stat_shield = _saved_int(d.get("stat_shield"), stat_shield, stat_shield)
+	stat_magic = _saved_int(d.get("stat_magic"), stat_magic, stat_magic)
+	gold = _saved_int(d.get("gold"), gold, 0, MAX_EXACT_INTEGER)
+	potions = _saved_int(d.get("potions"), potions)
+	bloodline = _saved_int(d.get("bloodline"), 1, MIN_BLOODLINE)
+	if bloodline == 0:
+		bloodline = 1
+	ng_plus_level = _saved_int(d.get("ng_plus_level"), 0)
+	god_king_kills = _saved_int(d.get("god_king_kills"), 0)
+	restat_count = _saved_int(d.get("restat_count"), 0)
+	dark_gear_unlocked = bloodline == MIN_BLOODLINE or is_same(d.get("dark_gear_unlocked"), true)
+	ng_plus_gear_unlocked = ng_plus_level > 0 or is_same(d.get("ng_plus_gear_unlocked"), true)
+	prologue_completed = is_same(d.get("prologue_completed"), true)
+	pledged = is_same(d.get("pledged"), true)
+	names_restored = is_same(d.get("names_restored"), true)
+	blade_forged = is_same(d.get("blade_forged"), true)
+	var killed := _saved_dict(d, "deathless_killed")
+	for key in deathless_killed:
+		deathless_killed[key] = is_same(killed.get(key), true)
+	_restore_checkpoint(_saved_dict(d, "castle_state"))
 
 	if d.get("owned_items") is Array:
 		owned_items.clear()
@@ -613,31 +721,76 @@ func from_dict(d: Dictionary) -> void:
 			if id is String and not EBItemCatalog.get_item(id).is_empty() and not owned_items.has(id):
 				owned_items.append(id)
 	if is_negative_bloodline():
+		# The loaned set is mandatory, independent of the serialized loadout.
 		equipped = EBItemCatalog.dark_gear_loadout()
-	var eq_raw := _saved_dict(d, "equipped")
-	for slot in equipped:
-		var id := str(eq_raw.get(str(slot), eq_raw.get(slot, "")))
-		if int(EBItemCatalog.get_item(id).get("slot", -1)) == slot:
-			equipped[slot] = id
-		if not is_negative_bloodline() and not owned_items.has(equipped[slot]):
-			owned_items.append(equipped[slot])
+		var kit := _saved_dict(d, "stored_kit")
+		for slot in equipped:
+			var id: Variant = kit.get(str(slot))
+			if id is String and owned_items.has(id) and EBItemCatalog.get_item(id).get("slot") == slot:
+				_stored_kit[str(slot)] = id
+		var loot := _saved_dict(d, "stored_loot")
+		for key in ["opened_chests", "picked_loot"]:
+			if loot.get(key) is Array:
+				_stored_loot[key] = loot[key].filter(func(id: Variant) -> bool: return id is String)
+	else:
+		var eq_raw := _saved_dict(d, "equipped")
+		for slot in equipped:
+			var id: Variant = eq_raw.get(str(slot), eq_raw.get(slot))
+			if id is String and EBItemCatalog.get_item(id).get("slot") == slot:
+				equipped[slot] = id
+			if not owned_items.has(equipped[slot]):
+				owned_items.append(equipped[slot])
 	var max_hp := get_max_hp()
-	current_hp = clampi(int(d.get("current_hp", max_hp)), 1, max_hp)
+	current_hp = _saved_int(d.get("current_hp"), max_hp, 1, max_hp)
 
 	# A sold item keeps its ledger. Reconcile older saves with just a full
 	# bar or just the flag, without crediting the same mastery on the next hit.
 	var xp := _saved_dict(d, "item_xp")
 	var flags := _saved_dict(d, "mastered_items")
+	var unlocks := _saved_dict(d, "unlocked_store_items")
 	for id in EBItemCatalog.all_items():
+		if is_same(unlocks.get(id), true):
+			unlocked_store_items[id] = true
 		var complete := is_same(flags.get(id), true)
 		var value: Variant = xp.get(id)
 		if not complete and not (value is float or value is int):
 			continue
 		var cap := required_mastery_xp(id)
-		item_xp[id] = cap if complete else clampi(int(value), 0, cap)
+		item_xp[id] = cap if complete else _saved_int(value, 0, 0, cap)
 		if item_xp[id] == cap:
 			mastered_items[id] = true
-	unlocked_store_items = _saved_dict(d, "unlocked_store_items")
+
+func _restore_checkpoint(saved: Dictionary) -> void:
+	if saved.get("current_room") is String and not saved.current_room.is_empty():
+		castle_state.current_room = saved.current_room
+	castle_state.altar_unlocked = is_same(saved.get("altar_unlocked"), true)
+	for key in ["defeated_rooms", "opened_chests", "picked_loot"]:
+		if saved.get(key) is Array:
+			for id in saved[key]:
+				if id is String and not id.is_empty():
+					castle_state[key].append(id)
+
+## JSON numbers arrive as floats. Clamp before conversion to avoid int overflow.
+static func _saved_int(value: Variant, fallback: int, minimum := 0, maximum := MAX_SAVED_COUNT) -> int:
+	if value is int:
+		return clampi(value, minimum, maximum)
+	if value is float and is_finite(value):
+		return int(clampf(value, minimum, maximum))
+	return fallback
+
+## Restore integer counters at any depth without knowing the journal's layout.
+static func _journal_copy(value: Variant) -> Variant:
+	if value is Dictionary:
+		var result := {}
+		for key in value:
+			if key is String:
+				result[key] = _journal_copy(value[key])
+		return result
+	if value is Array:
+		return value.map(_journal_copy)
+	if value is float and is_finite(value) and value == floorf(value) and absf(value) <= MAX_EXACT_INTEGER:
+		return _saved_int(value, 0, -MAX_EXACT_INTEGER, MAX_EXACT_INTEGER)
+	return value
 
 static func _saved_dict(data: Dictionary, key: String) -> Dictionary:
 	var value: Variant = data.get(key)

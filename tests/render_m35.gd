@@ -58,6 +58,11 @@ func _run() -> void:
 	quit(1 if failed else 0)
 
 func _capture(label: String, frames := 4) -> void:
+	if menu.visible:
+		# Standardize hover, without moving the operating system's cursor.
+		var motion := InputEventMouseMotion.new()
+		motion.position = Vector2(2, 2)
+		root.push_input(motion, true)
 	for i in frames:
 		await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
@@ -122,15 +127,7 @@ func _codex() -> void:
 	await _capture("stepback_contact", 2)
 	menu.closed.emit()
 
-func _menus() -> void:
-	var p := game.progression
-	game.hud.menu_toggled.emit()
-	await _capture("starter")
-	menu._tab_btns.store.pressed.emit()
-	menu._filter_buttons[1].pressed.emit()
-	await _capture("empty")
-	menu._filter_buttons[0].pressed.emit()
-	menu.closed.emit()
+static func gallery_profile(p: EBProgression) -> void:
 	p.gold = 1000000
 	p.level = 12
 	p.char_xp = 2450
@@ -145,7 +142,17 @@ func _menus() -> void:
 	p.mastered_items.wpn_steel_edge = true
 	p.current_hp = p.get_max_hp() - 240
 	p.gold = 31740
-	game.player_rig.apply_player_loadout(p.equipped)
+
+func _menus() -> void:
+	game.hud.menu_toggled.emit()
+	await _capture("starter", 12)
+	menu._tab_btns.store.pressed.emit()
+	menu._filter_buttons[1].pressed.emit()
+	await _capture("empty", 12)
+	menu._filter_buttons[0].pressed.emit()
+	menu.closed.emit()
+	gallery_profile(game.progression)
+	game.player_rig.apply_player_loadout(game.progression.equipped)
 	game.hud.menu_toggled.emit()
 	menu.inspect_owned("wpn_frostbite")
 	await _capture("equipment", 12)
@@ -154,7 +161,15 @@ func _menus() -> void:
 	menu._tab_btns.store.pressed.emit()
 	await _inspect(S.WEAPON, "wpn_crusher_mace", "shop")
 	menu._mode_buttons["try"].pressed.emit()
-	await _capture("trial", 8)
+	await _capture("trial", 12)
+	menu._full_view.pressed.emit()
+	await _capture("panorama", 12)
+	menu._full_view.pressed.emit()
+	menu._format.pressed.emit()
+	await _capture("shop_list", 12)
+	menu._format.pressed.emit()
+	menu._select_item("wpn_winged_lance", true, true)
+	await _capture("reach", 12)
 	menu._mode_buttons.item.pressed.emit()
 	await _inspect(S.WEAPON, "wpn_endless_blade", "locked")
 	await _inspect(S.SHIELD, "shd_dark_tempest", "shield")
@@ -163,7 +178,7 @@ func _menus() -> void:
 	await _inspect(S.RING, "rng_thorne", "ring")
 	for tab in ["stats", "options", "codex"]:
 		menu._tab_btns[tab].pressed.emit()
-		await _capture(tab)
+		await _capture(tab, 12)
 		if tab == "stats":
 			for key in ["health", "attack", "magic"]:
 				menu._stats.plus[key].pressed.emit()
@@ -173,7 +188,7 @@ func _menus() -> void:
 func _inspect(slot: int, id: String, label: String) -> void:
 	menu._store_tabs[slot].pressed.emit()
 	menu._select_item(id, true, true)
-	await _capture(label, 6)
+	await _capture(label, 12)
 
 func _enter(id: String) -> void:
 	for it in game.castle.interactables:
@@ -186,12 +201,16 @@ func _enter(id: String) -> void:
 			return
 
 func _rooms(duels_only: bool) -> void:
+	# This is a framing fixture, not a playthrough. Stage all twenty
+	# opponents, including the four sealed rooms, on the same visit.
+	game.castle.open_gate("gate_throne_inner", true)
+	game.progression.castle_state.altar_unlocked = true
+	for key in game.progression.deathless_killed:
+		game.progression.deathless_killed[key] = true
+	game.castle.sync_locks()
 	for it in game.castle.interactables:
 		if it.kind != EBInteractable.Kind.ENEMY:
 			continue
-		if it.locked:
-			game.castle.open_gate("gate_throne_inner", true)
-			game.castle.sync_locks()
 		_enter(it.interact_id)
 		if not game._in_combat:
 			failed = true
@@ -240,6 +259,12 @@ func _attacks() -> void:
 func _effects_and_receipt() -> void:
 	_enter("enc_entry_guard")
 	var duel := game.combat
+	game._on_menu_toggled()
+	await _capture("pause")
+	game._on_combat_resume()
+	game.hud.open_rune_pad(duel.player_spells)
+	await _capture("runes")
+	game.hud.close_rune_pad()
 	duel.phase = EBTypes.CombatPhase.CLASH_QTE
 	duel.phase_timer = EBCombatEngine.CLASH_DURATION
 	duel.events.append({"type": "clash_started"})
@@ -247,7 +272,7 @@ func _effects_and_receipt() -> void:
 	await _capture("clash", 24)
 	for i in EBCombatEngine.CLASH_TAPS_NEEDED:
 		duel.tap_clash()
-	game._step_combat(DT)
+	game._step_combat(EBCombatEngine.BLADE_RELEASE + DT)
 	await _capture("stab", 18)
 	for id in range(EBTypes.SpellId.FIRE, EBTypes.SpellId.DARK + 1):
 		game.vfx.clear_effects()
@@ -272,7 +297,7 @@ func _effects_and_receipt() -> void:
 	game._on_combat_swipe(Vector2.ZERO, Vector2(200, 0))
 	game._step_combat(DT)
 	await _capture("execution", 32)
-	game._step_combat(1.6)
+	game._step_combat(game._execution_left)
 	await _capture("reward", 14)
 	game.hud._victory_stats.pressed.emit()
 	await _capture("after_reward")

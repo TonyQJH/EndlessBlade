@@ -248,6 +248,7 @@ static func _test_interrupts(t: RefCounted, move: Dictionary, clash_move: Dictio
 	stab.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
 	for _i in EBCombatEngine.CLASH_TAPS_NEEDED:
 		stab.tap_clash()
+	stab.step(EBCombatEngine.BLADE_RELEASE)
 	t.expect(stab.tap_stab() == 150 and stab.phase == EBTypes.CombatPhase.VICTORY
 		and stab.stab_targets_left == 0 and stab.tap_stab() == 0 and stab.stats.stabs == 1
 		and not stab.cast_spell(EBTypes.SpellId.FIRE).cast, "Lethal first stab cancels remaining targets and locks charged spells")
@@ -262,44 +263,120 @@ static func _test_interrupts(t: RefCounted, move: Dictionary, clash_move: Dictio
 			"Modal phase %s cannot be bypassed with combat input" % locked)
 		paused.choose_god_king_offer(false)
 
+static func _test_parry_feedback(t: RefCounted) -> void:
+	var move := EBEnemyCatalog.make_move(EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.6, 0.24, 0.25,
+		1.0, EBTypes.DodgeSide.RIGHT, {"clash_chance": 0.0, "stab_chance": 1.0})
+	var rng_state := 0
+	for hz in [30, 60, 120]:
+		for sample: Array in [[0.15, 0.0, false], [0.086, 0.0, false], [0.085, 14.0, true],
+				[0.05, 15.0, false], [0.01, 180.0, true], [0.01, 35.0, false]]:
+			var e := _battle([[move]])
+			var lead: float = sample[0]
+			var angle := deg_to_rad(float(sample[1]))
+			_tick(e, e.phase_timer + move.windup + move.active * EBCombatEngine.IMPACT_FRACTION - lead, 1.0 / hz)
+			var res := e.submit_slash(EBTypes.angle_to_dir8(angle), angle)
+			var cues := _events(e, "parry_success")
+			t.expect(res.get("parry", false) and res.clean == sample[2] and cues.size() == 1 and cues[0].clean == sample[2],
+				"Precision uses remaining travel and axial angle: %s at %d Hz" % [sample, hz])
+			if not rng_state:
+				rng_state = e._rng.state
+			t.expect(e._rng.state == rng_state and e.stats.parries == 1 and e.phase_timer == 3.0
+				and e.stab_targets_left == 1 and not e.stab_spot() and not e.stats.damage_taken,
+				"No extra charge, RNG draw, damage or premature target for a tighter parry")
+
 static func _test_openings(t: RefCounted, slash: Dictionary) -> void:
 	var smash: Dictionary = EBEnemyCatalog.build_enemy("iron_golem").chains[1][0]
 	var phases := EBTypes.CombatPhase
+	var motion := EBEnemyCatalog.Motion
 	for hz in [30, 60, 120]:
 		var dt := 1.0 / float(hz)
-		var e := _battle([[smash]])
-		_tick(e, 0.85, dt)
-		t.expect(e.phase == phases.ENEMY_WINDUP and e.tap_stab() == 0, "Early taps cannot pre-pay a weak point")
-		_tick(e, e.phase_timer - 0.36, dt)
-		t.expect(e.stab_spot() == EBEnemyCatalog.Motion.Spot.CHEST and e.begin_magic_draw()
-			and e.tap_stab() == 0, "A rune owns input over a live opening at %d Hz" % hz)
-		e.cancel_magic_draw()
-		t.expect(e.tap_stab() == 160 and e.tap_stab() == 0 and e.stats.stabs == 1
-			and e.phase == phases.BREAK_WINDOW and e.break_kind == EBTypes.BreakKind.STAB,
-			"One interrupt, double damage and one new break at %d Hz" % hz)
-		_tick(e, e.phase_timer + 0.55 + smash.windup - 0.36, dt)
-		t.expect(e.phase == phases.ENEMY_WINDUP and e.stats.damage_taken == 0
-			and e.tap_stab() == 0, "No late enemy hit or second intercept in the same stage")
-		e.restart_battle()
-		e._pending_chill = 1
-		_tick(e, 0.85, dt)
-		var cold := e.phase_timer
-		_tick(e, cold - 0.36, dt)
-		t.expect(cold > smash.windup and e.opening_ratio() > 0, "Restart clears the lock; opening follows frost timing")
-		_tick(e, 0.34, dt)
-		t.expect(e.tap_stab() == 0, "Too late to interrupt at %d Hz" % hz)
-		_tick(e, 0.02 + e.current_move.active * EBCombatEngine.IMPACT_FRACTION, dt)
-		t.expect(e.stats.damage_taken > 0 and e.break_kind == EBTypes.BreakKind.NONE,
-			"Ignoring the opening never pauses or cancels an attack")
+		for chilled in [false, true]:
+			var e := _battle([[smash, slash]])
+			e._pending_chill = 1 if chilled else 0
+			_tick(e, 0.85, dt)
+			_tick(e, e.phase_timer - 0.36, dt)
+			t.expect(e.phase == phases.ENEMY_WINDUP and not e.stab_spot() and e.tap_stab() == 0,
+				"Never pre-empt the loaded hammer at %d Hz" % hz)
+			_tick(e, e.phase_timer, dt)
+			e.press_dodge(EBTypes.DodgeSide.RIGHT)
+			_tick(e, e.current_move.active * EBCombatEngine.IMPACT_FRACTION, dt)
+			t.expect(e.stats.dodges == 1 and e.phase == phases.ENEMY_ACTIVE and e.tap_stab() == 0,
+				"The actual blow must clear the player before the mark")
+			_tick(e, e.phase_timer + motion.RECOIL - 0.001, dt)
+			t.expect(e.phase == phases.ENEMY_RECOVERY and e.tap_stab() == 0, "Finish the follow-through first")
+			e.step(0.001)
+			t.expect(e.stab_spot() == motion.Spot.KNEE and is_equal_approx(e.opening_ratio(), 1.0),
+				"Mark opens at the recovery boundary plus recoil, including frost")
+			t.expect(e.tap_stab() == 160 and e.tap_stab() == 0 and e.stats.stabs == 1
+				and e.phase == phases.BREAK_WINDOW and e.break_kind == EBTypes.BreakKind.STAB,
+				"One double-damage thrust and one stun at %d Hz" % hz)
+			_tick(e, e.phase_timer + 0.55 + smash.windup, dt)
+			e.press_dodge(EBTypes.DodgeSide.LEFT)
+			_tick(e, smash.active + motion.RECOIL + 0.01, dt)
+			t.expect(e.enemy_stage == 1 and e.tap_stab() == 160 and e.stats.stabs == 2,
+				"A fresh qualifying evasion can earn another opening in the same stage")
+			e.restart_battle()
+			t.expect(e.stab_targets_left == 0 and e.tap_stab() == 0 and e.stats.stabs == 0, "Retry clears the opportunity")
 
-	var threshold := _battle([[smash]], {}, {"max_hp": 300})
-	threshold.step(0.85 + smash.windup - 0.36)
-	t.expect(threshold.tap_stab() == 160 and threshold.phase == phases.PHASE_TRANSITION,
-		"Threshold beats the bonus opening")
-	threshold.step(threshold.phase_timer + 0.55)
-	threshold.step(threshold.phase_timer - 0.36)
-	t.expect(threshold.tap_stab() == 140 and threshold.phase == phases.VICTORY
-		and _events(threshold, "battle_victory").size() == 1, "Next stage restores the opening; lethal stab settles once")
+		var charge := EBEnemyCatalog.make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.STEPBACK_CHARGE, 0.7)
+		var missed := _battle([[charge, slash]])
+		_tick(missed, 0.85 + charge.windup, dt)
+		missed.press_dodge(EBTypes.DodgeSide.RIGHT)
+		_tick(missed, charge.active + motion.RECOIL + motion.STAB_SPAN, dt)
+		t.expect(missed.phase == phases.ENEMY_RECOVERY and missed.tap_stab() == 0
+			and missed.break_kind == EBTypes.BreakKind.NONE, "Missing a charge prompt gives no free stun")
+		_tick(missed, missed.phase_timer + 0.02, dt)
+		t.expect(missed.phase == phases.ENEMY_WINDUP and missed.chain_index == 1 and not missed.stab_spot(),
+			"The same chain continues after the missed opening")
+		for block in [false, true]:
+			var failed := _battle([[smash, slash]])
+			failed.set_block(block)
+			_tick(failed, 0.85 + smash.windup + smash.active + motion.RECOIL, dt)
+			t.expect(not failed.stab_spot() and failed.tap_stab() == 0, "Neither an absorbed hit nor a guard is a whiff")
+
+	var finisher := slash.duplicate()
+	finisher.stab_chance = 1.0
+	var parried := _battle([[slash, slash, finisher]])
+	parried.step(0.85)
+	for i in 3:
+		parried.step(parried.phase_timer - 0.1)
+		parried.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+		if i < 2:
+			t.expect(parried.phase == phases.ENEMY_RECOVERY and not parried.stab_targets_left, "Two early parries do not skip the finisher")
+			parried.step(parried.phase_timer)
+	t.expect(parried.break_kind == EBTypes.BreakKind.PARRY and parried.tap_stab() == 0, "Parry break precedes its optional target")
+	parried.step(EBCombatEngine.BLADE_RELEASE)
+	t.expect(parried.stab_targets_left == 1 and parried.stab_spot() == motion.Spot.CHEST, "Single target after blade release")
+	var cut := parried.submit_slash(EBTypes.Dir8.LEFT, PI)
+	t.expect(cut.hit == EBTypes.HitQuality.FULL and parried.tap_stab() == 0 and parried.break_kind == EBTypes.BreakKind.PARRY,
+		"Swiping instead takes the normal counter, never both rewards")
+
+	for seconds in [0.85, 0.851, 2.05, 2.051]:
+		var duel := _battle([[slash]])
+		duel.phase = phases.CLASH_QTE
+		duel.phase_timer = EBCombatEngine.CLASH_DURATION
+		for i in EBCombatEngine.CLASH_TAPS_NEEDED:
+			duel.step(seconds / EBCombatEngine.CLASH_TAPS_NEEDED)
+			duel.tap_clash()
+		var count := 2 if seconds <= 0.85 else (1 if seconds <= 2.05 else 0)
+		t.expect(duel.break_kind == EBTypes.BreakKind.CLASH and duel.stab_targets_left == count
+			and not duel.stab_spot(), "Winning a clash earns the break before any follow-up")
+		duel.step(1.0)
+		t.expect(duel.break_kind == EBTypes.BreakKind.CLASH and is_equal_approx(duel.phase_timer, 2.4)
+			and duel.tap_stab() == 0, "Missing the circle neither spends nor lengthens an earned break")
+
+	var threshold := _battle([[finisher]], {}, {"max_hp": 300})
+	for i in 2:
+		threshold.step(threshold.phase_timer + finisher.windup - 0.1)
+		threshold.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
+		threshold.step(EBCombatEngine.BLADE_RELEASE)
+		if i == 0:
+			t.expect(threshold.tap_stab() == 160 and threshold.phase == phases.PHASE_TRANSITION and not threshold.stab_spot(),
+				"Threshold beats a new break")
+			threshold.step(threshold.phase_timer)
+		else:
+			t.expect(threshold.tap_stab() == 140 and threshold.phase == phases.VICTORY
+				and _events(threshold, "battle_victory").size() == 1, "Lethal stab settles once")
 
 	for dodge_last in [true, false]:
 		var mixed := _battle([[slash, slash]])
@@ -320,6 +397,80 @@ static func _test_openings(t: RefCounted, slash: Dictionary) -> void:
 	wounded.step(slash.windup + slash.active + slash.recovery)
 	t.expect(wounded.stats.damage_taken > 0 and wounded.phase == phases.NEUTRAL,
 		"Taking the first hit and blocking only the last cannot earn a clean chain")
+
+static func _evade_chain(count: int, first := "dodge") -> EBCombatEngine:
+	var move := EBEnemyCatalog.make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH, 0.50, 0.20, 0.24)
+	move.overreach = EBEnemyCatalog.Motion.Spot.RIBS
+	var chain := []
+	for i in count:
+		var cut := move.duplicate()
+		if i < count - 1:
+			cut.overreach = 0
+		chain.append(cut)
+	var c := _battle([chain])
+	c.step(c.phase_timer)
+	for i in count:
+		c.step(0.46)
+		if i > 0 or first == "dodge":
+			c.press_dodge(EBTypes.DodgeSide.LEFT)
+			c.release_dodge()
+		elif first == "block":
+			c.set_block(true)
+		c.step(0.24)
+		if c.phase == EBTypes.CombatPhase.ENEMY_RECOVERY:
+			c.step(c.phase_timer)
+	return c
+
+static func _test_rush(t: RefCounted) -> void:
+	var phase := EBTypes.CombatPhase
+	var kind := EBTypes.BreakKind
+	var single := _evade_chain(1)
+	t.expect(single.focus_rate() == 1.0 and single.counter_seconds() == 2.0 and single.break_kind == kind.DODGE,
+		"A single dodge still has an ordinary opening")
+	var mixed := _evade_chain(3, "block")
+	t.expect(mixed.rush_dodges == 2 and is_equal_approx(mixed.counter_seconds(), 2.52),
+		"The clean consecutive suffix counts, not every defense")
+	var wounded := _evade_chain(4, "wound")
+	t.expect(wounded.stats.dodges == 3 and not wounded.rush_dodges and wounded.phase == phase.NEUTRAL,
+		"Three later evades cannot conceal an earlier direct hit in this chain")
+	for count in [2, 3, 4, 5]:
+		var total: float = {2: 2.52, 3: 2.76, 4: 2.88, 5: 2.88}[count]
+		for dt in [1.0 / 120, 1.0 / 30, 0.37, 4.0]:
+			var c := _evade_chain(count)
+			var start := c.battle_time
+			t.expect(c.rush_dodges == count and c.stats.dodge_rushes == 1 and c.focus_rate() == 0.25
+				and is_equal_approx(c.counter_seconds(), total) and _events(c, "enemy_broken").size() == 1,
+				"Open only at the end of %d clean dodges" % count)
+			_tick(c, 0.16, dt)
+			t.expect(is_equal_approx(c.phase_timer, 1.96) and c.stab_spot() == EBEnemyCatalog.Motion.Spot.RIBS,
+				"Optional target is live as the missed edge slows down")
+			var cut := c.submit_slash(EBTypes.Dir8.RIGHT, 0.0, EBTypes.HitZone.LEFT_LEG)
+			t.expect(cut.damage == 80 and c.tap_stab() == 0 and _events(c, "player_strike")[0].zone == EBTypes.HitZone.LEFT_LEG,
+				"A slash takes the whole normal hit, not a hidden weak-point multiplier")
+			_tick(c, total - 0.16 + 0.11, dt)
+			t.expect(c.phase == phase.NEUTRAL and is_equal_approx(c.phase_timer, 0.44)
+				and is_equal_approx(c.battle_time - start, 2.11) and c.focus_rate() == 1.0 and not c.rush_dodges,
+				"Carry unused wall time through both speed changes, dt=%s" % dt)
+	var stab := _evade_chain(3)
+	stab.step(0.17)
+	var earned := stab.counter_seconds()
+	t.expect(stab.tap_stab() == 160 and stab.break_kind == kind.STAB and stab.focus_rate() == 1.0
+		and is_equal_approx(stab.phase_timer, earned + EBCombatEngine.STAB_BREAK_BONUS),
+		"Choosing a tap cashes out the remaining slow time once")
+	var threshold := _evade_chain(3)
+	threshold.enemy_hp = floori(threshold.enemy_max_hp * 2.0 / 3.0) + 1
+	threshold._schedule_dot(threshold.active_dots, EBTypes.Element.POISON, 2, 1, 0.10)
+	threshold.step(0.45)
+	t.expect(threshold.phase == phase.PHASE_TRANSITION and is_equal_approx(threshold.phase_timer, 1.40)
+		and threshold.focus_rate() == 1.0 and not threshold.stab_spot(),
+		"A tick crosses the threshold after 0.40s; only the last 0.05s go to the insert")
+	var cancel := _evade_chain(3)
+	cancel.super_charge = 100.0
+	t.expect(cancel.activate_super() and cancel.focus_rate() == 1.0 and cancel.phase_timer == 4.8,
+		"A super owns a new window without inheriting the time dilation")
+	cancel.restart_battle()
+	t.expect(not cancel.rush_dodges and not cancel.stats.dodge_rushes and cancel.focus_rate() == 1.0,
+		"Restart clears the rush and the chain")
 
 static func _test_damage_order(t: RefCounted) -> void:
 	# The fifth tick is lethal at 5/3s. Schedule a lethal strike either side of it or exactly on it.
@@ -446,7 +597,7 @@ static func run(t: RefCounted) -> void:
 	_tick(eng_s, 0.95) # recovery 0.20 + red_bash windup 0.50 + impact 0.12 -> pierces guard!
 	t.expect(eng_s.player_hp < hp_before_bash - 30, "Unblockable bash pierces guard")
 
-	# 5. Clash QTE -> Stab QTE -> 2x damage
+	# 5. Clash -> break -> optional follow-up -> 2x damage
 	var clash_move: Dictionary = EBEnemyCatalog.make_move(
 		EBTypes.Dir8.RIGHT, EBTypes.AttackKind.SLASH, 0.50, 0.22, 0.20, 1.0,
 		EBTypes.DodgeSide.RIGHT, {"clash_chance": 1.0, "stab_chance": 0.0}
@@ -458,9 +609,13 @@ static func run(t: RefCounted) -> void:
 	t.expect(eng_c.phase == EBTypes.CombatPhase.CLASH_QTE, "Clash QTE triggered on parry")
 	for _i in range(EBCombatEngine.CLASH_TAPS_NEEDED):
 		eng_c.tap_clash()
-	t.expect(eng_c.phase == EBTypes.CombatPhase.STAB_QTE, "Winning clash opens Stab QTE")
+	t.expect(eng_c.phase == EBTypes.CombatPhase.BREAK_WINDOW and eng_c.tap_stab() == 0, "Winning clash first pushes the opponent away")
+	eng_c.step(EBCombatEngine.BLADE_RELEASE)
 	var stab_dmg: int = eng_c.tap_stab()
 	t.expect(stab_dmg == 160, "Stab deals 2x (50+30)=160")
+	t.expect(eng_c.tap_stab() == 0 and eng_c.stab_targets_left == 1, "No double tap in one frame")
+	eng_c.step(EBCombatEngine.CHAIN_STAB_DELAY)
+	t.expect(eng_c.tap_stab() == 160 and eng_c.stats.stabs == 2 and eng_c.tap_stab() == 0, "A second target is a new timed contact")
 
 	# 6. Super interrupt + Real-time Magic (hit interrupts draw, cast interrupts enemy, Shock 10-tick DoT)
 	var eng_m := EBCombatEngine.new(11)
@@ -480,8 +635,11 @@ static func run(t: RefCounted) -> void:
 	eng_int.start_battle(_base_player({"magic_charge": 100.0}), _dummy_enemy([[slash_move]]))
 	_tick(eng_int, 1.0)
 	t.expect(eng_int.begin_magic_draw() and eng_int.magic_drawing, "Begin real-time magic drawing")
-	_tick(eng_int, 0.7) # enemy completes swing & hits player
-	t.expect(not eng_int.magic_drawing, "Taking damage interrupts active magic drawing")
+	_tick(eng_int, 0.7)
+	t.expect(eng_int.magic_drawing and eng_int.stats.damage_taken == 0, "At 80% speed the edge is still 11 ms short")
+	_tick(eng_int, 0.014)
+	t.expect(not eng_int.magic_drawing and eng_int.stats.damage_taken > 0 and eng_int.enemy_rate() == 1.0,
+		"Taking damage interrupts active magic drawing and restores enemy tempo")
 
 	# 7. God King 3-phase offer (66%) -> Refuse -> outer arena shift (33%) -> Victory
 	var gk: Dictionary = EBEnemyCatalog.build_enemy("the_god_king", 2, 1, 20)
@@ -497,8 +655,9 @@ static func run(t: RefCounted) -> void:
 	eng_gk.choose_god_king_offer(false)
 	t.expect(eng_gk.phase == EBTypes.CombatPhase.PHASE_TRANSITION, "Refusing resumes battle via phase transition")
 	eng_gk.step(1.0)
-	eng_gk.super_charge = 100.0
-	eng_gk.activate_super()
+	t.expect(eng_gk.super_spent() and eng_gk.super_charge == 0.0 and not eng_gk.activate_super(),
+		"The king's offer cannot refund a spent super")
+	eng_gk._enter_break(EBTypes.BreakKind.PARRY)
 	for _i in range(6):
 		if eng_gk.god_king_arena_shifted:
 			break
@@ -526,14 +685,16 @@ static func run(t: RefCounted) -> void:
 	eng_p.fast_forward_cutscene(0.5)
 	eng_p.step(0.02)
 	t.expect(eng_p.phase == EBTypes.CombatPhase.NEUTRAL, ">> fast-forward advances mid-battle cutscene cleanly")
-	eng_p.super_charge = 100.0
-	eng_p.activate_super()
+	t.expect(eng_p.super_spent() and eng_p.super_charge == 0.0, "A threshold cut earns no second super")
+	eng_p._enter_break(EBTypes.BreakKind.PARRY)
 	eng_p.submit_slash(EBTypes.Dir8.LEFT, PI) # 800 -> 400 (33.33%) -> triggers Stage 3 fury_roar cutscene!
 	t.expect(eng_p.phase == EBTypes.CombatPhase.PHASE_TRANSITION and eng_p.enemy_stage == 3 and eng_p.active_cutscene_style == "fury_roar", "Giant enemy triggers 1/3 HP fury_roar cutscene")
 
 	_test_timing(t, slash_move)
+	_test_parry_feedback(t)
 	_test_interrupts(t, slash_move, clash_move)
 	_test_openings(t, slash_move)
+	_test_rush(t)
 	_test_damage_order(t)
 	_test_rewards(t, slash_move)
 	_test_spell_scaling(t)

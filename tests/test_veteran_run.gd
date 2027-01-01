@@ -180,7 +180,10 @@ func _duel_at(point: EBInteractable, old: Dictionary, build: Dictionary) -> bool
 # windup, then let the shared field replay take the first uninterrupted hit.
 func _cast_on_windup(id: String, build: Dictionary) -> bool:
 	var c := game.combat
-	for frame in 90:
+	# Wait for the announced guard to expire, including the walk-in. Do
+	# not skip the challenge with a premature press on the rune button.
+	var deadline := ceili(c.phase_timer / root.get_process_delta_time()) + 3
+	for frame in deadline:
 		await process_frame
 		if c.phase == Phase.ENEMY_WINDUP:
 			break

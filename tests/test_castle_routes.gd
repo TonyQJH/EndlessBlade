@@ -34,6 +34,11 @@ func _run() -> void:
 	await _build(EBProgression.new())
 	await _bridge_route()
 	await _lift_route()
+	await _build(EBProgression.new())
+	await _east_walk()
+	await _build(EBProgression.new())
+	await _watercourse()
+	await _vaults()
 	await _restore()
 	player.free()
 	castle.free()
@@ -50,8 +55,11 @@ func _build(prog: EBProgression) -> void:
 			portals += 1
 	for rig in castle.enemy_rigs.values():
 		rig.set_process(false)
-	_expect(items.size() == castle.interactables.size() and castle.enemy_rigs.size() == 10 and portals == 5,
-		"Unique interaction IDs, ten encounters and five portals")
+	_expect(items.size() == castle.interactables.size() and castle.enemy_rigs.size() == 20 and portals == 9,
+		"Unique interaction IDs, twenty encounters and nine passages")
+	for point in castle.interactables:
+		if point.kind in [EBInteractable.Kind.GOLD_BAG, EBInteractable.Kind.POTION]:
+			_expect(not castle.room_at(point.position).is_empty(), "Pickup sits on a walkable surface: " + point.interact_id)
 	await physics_frame
 	await _land(castle.checkpoint_position(prog.castle_state.current_room), prog.castle_state.current_room)
 
@@ -286,9 +294,92 @@ func _restore() -> void:
 	_locks(CELL_LOCKS, true) # Only the second guard is defeated.
 	for id in castle.gates:
 		var gate: StaticBody3D = castle.gates[id]
-		_expect(not gate.visible and gate.get_child(0).disabled, "Restored open gate: " + id)
+		var open: bool = id in ["gate_entry", "gate_courtyard", "gate_bridge", "gate_elevator", "gate_throne_inner"]
+		_expect(gate.visible != open and gate.get_child(0).disabled == open, "Restored gate state: " + id)
 	for id in ["chest_entry_tree", "gold_entry_1", "pot_entry_1", "enc_elevator_golem", "enc_dark_knight"]:
 		var it := items[id]
 		_expect(it.consumed and not it.visual_node.visible and _capsule_clear(it.position + Vector3.UP * 0.1),
 			"Restored consumption leaves no invisible obstruction: " + id)
 	await _walk(0, -104.5, "throne_room")
+
+func _east_walk() -> void:
+	await _walk(0, -9, "entry_gate")
+	_consume("enc_entry_guard")
+	await _walk(0, -17, "courtyard")
+	await _walk(3, -24, "courtyard")
+	await _walk(14, -24, "balcony1")
+	await _push_against(-28.5)
+	_consume("enc_balcony1")
+	await _walk(14, -32, "bell_walk")
+	_consume("enc_bell_low")
+	await _walk(13, -47, "bell_stairs")
+	_consume("enc_bell_high")
+	await _walk(10, -50, "bell_stairs")
+	await _walk(10, -60, "balcony2")
+	await _walk(0, -60, "staircase")
+	await _walk(0, -72, "elevator_room")
+	_expect(not items.enc_bridge_titan.consumed and not items.enc_courtyard.consumed,
+		"The gallery bypasses the bridge without silently awarding either duel")
+	_checkpoints(["entry_gate", "courtyard", "balcony1", "staircase", "balcony2", "dungeon_cells", "elevator_room"])
+
+func _watercourse() -> void:
+	await _walk(-4.2, -10.2, "entry_gate")
+	await _portal("portal_well")
+	await _walk(-18, -21, "dungeon_cells")
+	await _walk(-28, -21, "cistern")
+	_locks(["portal_postern"], true)
+	_consume("enc_sluice")
+	_locks(["portal_postern"], false)
+	await _walk(-35, -16.5, "cistern")
+	await _portal("portal_postern")
+	await _walk(-4.2, -10.2, "entry_gate")
+	await _portal("portal_well")
+	await _walk(-18, -21, "dungeon_cells")
+	await _walk(-28, -21, "cistern")
+	await _walk(-31, -35, "cistern")
+	_consume("enc_ossuary")
+	await _walk(-31, -49, "cistern")
+	_locks(["portal_waterlift", "portal_waterlift_back"], true)
+	_consume("enc_cistern")
+	_locks(["portal_waterlift", "portal_waterlift_back"], false)
+	await _walk(-30, -56, "cistern")
+	await _portal("portal_waterlift")
+	await _walk(6.6, -73.2, "elevator_room")
+	await _portal("portal_waterlift_back")
+	await _walk(-30, -56, "cistern")
+	await _portal("portal_waterlift")
+	await _walk(0, -72, "elevator_room")
+	_consume("enc_elevator_golem")
+	await _walk(0, -81, "elevator_room")
+	await _portal("portal_elevator_up")
+	await _walk(-5.4, -89, "throne_room")
+	await _portal("portal_return")
+	_expect(not castle._dungeon_clear(), "Waterlift bypasses the original two-cell barrier")
+
+func _vaults() -> void:
+	var prog := EBProgression.new()
+	prog.castle_state.current_room = "altar_room"
+	prog.castle_state.defeated_rooms = ["enc_dungeon_1", "enc_dungeon_2", "enc_elevator_golem"]
+	await _build(prog)
+	await _walk(-23.5, -74, "altar_room")
+	await _walk(-22, -79, "altar_room")
+	await _walk(-21, -86, "choir")
+	_expect(castle.checkpoint_position("vault_kuero") == castle.CHECKPOINTS.entry_gate,
+		"A room name is not a key")
+	await _walk(-28.5, -92, "choir")
+	await _push_against(-98)
+	prog.owned_items.append("wpn_endless_blade")
+	_expect(prog.open_seals(), "Bearing the sword opens three arches")
+	castle.sync_locks()
+	_expect(items.enc_deep_zero_mech.locked, "Fourth arch requires the three seals")
+	for id: String in EBCastleMap.Wings.VAULTS:
+		var x: float = EBCastleMap.Wings.VAULTS[id][1]
+		var key := "enc_deep_" + id
+		await _walk(x, -93, "choir")
+		await _walk(x, -104, "vault_" + id)
+		_consume(key)
+		if id != "zero_mech":
+			prog.deathless_killed[id] = true
+			castle.sync_locks()
+		await _walk(x, -93, "choir")
+		_expect(castle.room_at(castle.checkpoint_position("vault_" + id)) == "vault_" + id, "Reload " + id)

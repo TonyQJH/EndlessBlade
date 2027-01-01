@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="384" viewBox="0 0 768 384">
+  <defs>
+    <linearGradient id="sun" x1="0" y1=".12" x2="1" y2=".27">
+      <stop stop-color="#ad8044"/><stop offset=".13" stop-color="#deb97d"/>
+      <stop offset=".54" stop-color="#f4db9f"/><stop offset=".87" stop-color="#e2c089"/>
+      <stop offset="1" stop-color="#be9356"/>
+    </linearGradient>
+    <linearGradient id="plane" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fffde1" stop-opacity=".54"/><stop offset=".5" stop-color="#ffeca9" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#774720" stop-opacity=".29"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#9a7440"/><stop offset=".19" stop-color="#fff4cb"/>
+      <stop offset=".47" stop-color="#d7ab69"/><stop offset=".72" stop-color="#97703b"/>
+      <stop offset=".92" stop-color="#ffe1a2"/><stop offset="1" stop-color="#d7ad6b"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#373d43"/><stop offset=".25" stop-color="#a69a81"/>
+      <stop offset=".65" stop-color="#7e796c"/><stop offset="1" stop-color="#434944"/>
+    </linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#24303a" stop-opacity=".72"/><stop offset="1" stop-color="#11171a" stop-opacity=".75"/>
+    </linearGradient>
+    <linearGradient id="wash">
+      <stop stop-color="#c9a269" stop-opacity=".12"/><stop offset=".22" stop-color="#c6a66e" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#f3d790" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="line">
+      <stop stop-color="#8c6d41"/><stop offset=".24" stop-color="#f6e1ae"/>
+      <stop offset="1" stop-color="#b69562" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="steel" cx=".52" cy=".41" r=".62">
+      <stop stop-color="#647585" stop-opacity=".57"/><stop offset=".65" stop-color="#28343c" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#131d24" stop-opacity=".64"/>
+    </radialGradient>
+    <radialGradient id="flame" cx=".53" cy=".39" r=".7">
+      <stop stop-color="#d4b16c" stop-opacity=".78"/><stop offset=".6" stop-color="#806134" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#251c13" stop-opacity=".89"/>
+    </radialGradient>
+    <radialGradient id="blued" cx=".48" cy="0" r="1.08">
+      <stop stop-color="#263746"/><stop offset=".54" stop-color="#111c26"/><stop offset="1" stop-color="#0a1016"/>
+    </radialGradient>
+  </defs>
+  <!-- Four strips with fixed-size terminals, stretched only along the rails. -->
+  <path d="M17 3H367L382 18V78L367 93H17L2 78V18Z" fill="#36261a" stroke="url(#gold)" stroke-width="2"/>
+  <path d="M18 6H366L379 19V77L366 90H18L5 77V19Z" fill="url(#sun)"/>
+  <path d="M18 6H366L379 19V77L366 90H18L5 77V19Z" fill="url(#plane)"/>
+  <path d="M20 10H364L375 21V75L364 86H20L9 75V21Z" fill="none" stroke="#75502d" stroke-opacity=".65"/>
+  <path fill="#684221" d="M9 31l7 17-7 17L2 48zm366 0-7 17 7 17 7-17z"/>
+  <path fill="#ffebaf" d="M9 39l3 9-3 9-3-9zm366 0-3 9 3 9 3-9z"/>
+  <g transform="translate(0 96)">
+    <path d="M16 4H368L381 17V79L368 92H16L3 79V17Z" fill="url(#slate)" stroke="url(#edge)" stroke-width="1.5"/>
+    <path d="M26 8H17L7 18V27M7 69V78L17 88H26M358 8H367L377 18V27M377 69V78L367 88H358" fill="none" stroke="#e8d7b5" stroke-opacity=".48"/>
+  </g>
+  <g transform="translate(0 192)">
+    <path d="M2 3H382V93H2Z" fill="url(#wash)"/>
+    <path d="M2 3H382M2 93H382" stroke="url(#line)" stroke-opacity=".67"/>
+    <path d="M1 48l6-17 6 17-6 17z" fill="url(#gold)"/>
+  </g>
+  <g transform="translate(0 288)">
+    <path d="M1 0H383V93H1Z" fill="url(#plane)" opacity=".17" transform="rotate(180 192 47)"/>
+    <path d="M2 93H382" stroke="url(#gold)" stroke-width="2"/>
+    <path d="M1 93l8-4 10 4-10 3zm382 0-8-4-10 4 10 3z" fill="#ecd19a"/>
+  </g>
+  <!-- Soft wells behind equipment, with a distinct closed contour only on selection. -->
+  <g transform="translate(384 0)">
+    <path d="M10 3H182L189 10V182L182 189H10L3 182V10Z" fill="url(#steel)" stroke="#8c9da1" stroke-opacity=".28"/>
+    <path d="M4 26V11L11 4H26M166 188H181L188 181V166" fill="none" stroke="#dad7be" stroke-opacity=".37"/>
+  </g>
+  <g transform="translate(576 0)">
+    <path d="M13 3H179L189 13V179L179 189H13L3 179V13Z" fill="url(#flame)" stroke="url(#gold)" stroke-width="3"/>
+    <path d="M15 8H177L184 15V177L177 184H15L8 177V15Z" fill="none" stroke="#f9e2ab" stroke-opacity=".6"/>
+    <path d="M3 38V12L12 3H38L14 7 7 14ZM154 3H180L189 12V38L185 14 178 7ZM3 154V180L12 189H38L14 185 7 178ZM154 189H180L189 180V154L185 178 178 185Z" fill="#ffedb6"/>
+  </g>
+  <!-- A single cut steel plate for interrupting decisions. -->
+  <g transform="translate(384 192)">
+    <path d="M19 2H365L382 19V173L365 190H19L2 173V19Z" fill="url(#blued)" fill-opacity=".98" stroke="url(#gold)" stroke-width="2"/>
+    <path d="M22 8H362L376 22V170L362 184H22L8 170V22Z" fill="none" stroke="url(#gold)" stroke-opacity=".46"/>
+    <path d="M48 8H27L8 27V48L14 26 26 14ZM336 8H357L376 27V48L370 26 358 14ZM48 184H27L8 165V144L14 166 26 178ZM336 184H357L376 165V144L370 166 358 178Z" fill="url(#gold)"/>
+  </g>
+</svg>

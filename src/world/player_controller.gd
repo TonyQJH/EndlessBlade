@@ -49,11 +49,13 @@ func step_movement(dt: float, input_vec: Vector2, sprinting: bool, cam_yaw: floa
 		velocity.z = lerpf(velocity.z, wish_dir.z * target_speed * mag, minf(1.0, dt * 14.0))
 		var desired_yaw: float = atan2(wish_dir.x, wish_dir.z)
 		if rig != null:
-			rig.rotation.y = lerp_angle(rig.rotation.y, desired_yaw, minf(1.0, dt * TURN_SPEED))
-		move_speed_ratio = (1.0 if sprinting else 0.55) * mag
+			rig.rotation.y = lerp_angle(rig.rotation.y, desired_yaw, 1.0 - exp(-dt * TURN_SPEED))
 	else:
 		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, dt * 16.0))
 		velocity.z = lerpf(velocity.z, 0.0, minf(1.0, dt * 16.0))
-		move_speed_ratio = 0.0
 
 	move_and_slide()
+	# Feed the gait what actually travelled. Input magnitude alone keeps
+	# the legs sprinting into masonry and snaps to idle during braking.
+	var travel := get_position_delta().slide(Vector3.UP).length()
+	move_speed_ratio = clampf(travel / maxf(0.00001, dt * SPRINT_SPEED), 0.0, 1.0)

@@ -3,6 +3,7 @@ extends Node3D
 
 ## Castle solids also occupy this layer, unlike the player and visual rigs.
 const WORLD_MASK := 1 << 1
+const Works := preload("res://src/world/journey_works.gd")
 
 enum Kind { ENEMY, CHEST, GOLD_BAG, POTION, PORTAL, ALTAR }
 
@@ -17,6 +18,10 @@ enum Kind { ENEMY, CHEST, GOLD_BAG, POTION, PORTAL, ALTAR }
 var consumed: bool = false
 var locked: bool = false
 var visual_node: Node3D = null
+
+func _ready() -> void:
+	if kind == Kind.PORTAL and not visual_node and payload.get("dest") is Vector3:
+		visual_node = Works.install(self, interact_id, payload.dest)
 
 func marker_world_pos() -> Vector3:
 	return global_position + marker_offset

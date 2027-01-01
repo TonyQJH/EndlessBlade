@@ -34,6 +34,10 @@ enum HitQuality {
 	MISSED = 3,    # 0% damage (stepback fury or giant titan chop whiff)
 }
 
+## Anatomical left/right, never screen left/right. Location changes the
+## response to a confirmed hit, not the damage or gesture tolerance.
+enum HitZone { TORSO, HEAD, LEFT_ARM, RIGHT_ARM, RIBS, LEFT_LEG, RIGHT_LEG }
+
 enum EquipSlot {
 	WEAPON = 0,
 	SHIELD = 1,
@@ -107,7 +111,7 @@ enum CombatPhase {
 	ENEMY_RECOVERY = 4,
 	BREAK_WINDOW = 5,
 	CLASH_QTE = 6,
-	STAB_QTE = 7,
+	# 7 was a blocking stab QTE. Stabs now share recovery/break time.
 	GOD_KING_CHOICE = 8,
 	PHASE_TRANSITION = 9,
 	VICTORY = 10,
@@ -182,7 +186,15 @@ static func element_is_resisted(atk: int, resistances: Array) -> bool:
 		return true
 	return resistances.has(atk)
 
-## Shock, Poison, Light (and Spectrum) apply 10 ticks over 3.33s (10% each tick).
+## Count covered incoming weapon types, not the number of icons on a shield.
+static func resistance_count(resistances: Array) -> int:
+	var covered := 0
+	for el in range(Element.FIRE, Element.DRAIN + 1):
+		covered += int(element_is_resisted(el, resistances))
+	return covered
+
+## Shock, Poison and Light split a damage budget over up to ten pulses.
+## Spectrum is a ward in the current equipment catalog.
 static func element_is_sustained(el: int) -> bool:
 	return el == Element.SHOCK or el == Element.POISON or el == Element.LIGHT or el == Element.SPECTRUM
 

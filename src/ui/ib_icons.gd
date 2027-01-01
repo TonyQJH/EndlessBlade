@@ -1,15 +1,8 @@
 class_name EBIbIconButton
 extends Control
 
-## Vector controls for duels and exploration.
-## Crisp resolution-independent high-DPI canvas drawing for:
-##  - Curved metallic Left/Right Dodge Arrows
-##  - Forged Heater Shield with embossed durability integer & cracked-shield fissure state
-##  - Circular Super Attack Sword-Burst Medallion with radial charge arc
-##  - Circular Magic Arcane-Rune Medallion with radial charge arc
-##  - Minimal Top-Center Pause || Medallion
-##  - Bottom-Right Scout "!" & Cutscene Fast-Forward ">>" Medallions
-##  - Pulsing Concentric Target Reticles (Exploration / Stab / Clash)
+## Fixed touch areas. The reliefs are static artwork; timing, charges,
+## durability, press and contact feedback come from the live duel.
 
 enum IconKind {
 	DODGE_LEFT = 0,
@@ -25,13 +18,32 @@ enum IconKind {
 	INTERACT_RING = 10,
 }
 
+const UI := preload("res://src/ui/citadel_style.gd")
+const ACTIONS := ["向左闪避", "向右闪避", "格挡", "必杀", "画符", "暂停", "侦查", "按住快进", "突刺", "拼刀", "交互"]
+enum Relief { WING, GUARD, SWORD, STAR, PAUSE, CREST }
+static var _reliefs: Dictionary[int, AtlasTexture] = {}
+
+static func relief(index: Relief) -> AtlasTexture:
+	if not _reliefs.has(index):
+		var image := AtlasTexture.new()
+		image.atlas = load("res://assets/ui/battle-iron.svg")
+		@warning_ignore("integer_division")
+		image.region = Rect2((index % 3) * 320, (index / 3) * 320, 320, 320)
+		image.filter_clip = true
+		_reliefs[index] = image
+	return _reliefs[index]
+
 signal icon_pressed
 signal icon_down
 signal icon_up
 signal shield_pointer(event: InputEvent)
 
 var kind: int = IconKind.DODGE_LEFT
-var charge_ratio: float = 1.0 # 0..1 for Super/Magic/Clash progress
+var charge_ratio: float = 1.0:
+	set(value):
+		if not is_equal_approx(value, charge_ratio):
+			charge_ratio = value
+			queue_redraw()
 var counter_value: int = 10   # Shield durability number
 var is_cracked: bool = false  # Shield HP == 0
 var is_ready: bool = true     # Enables pulsing ready halo
@@ -39,14 +51,29 @@ var accent_color: Color = Color(0.45, 0.85, 1.0)
 var _pressed: bool = false
 var _pulse: float = 0.0
 var _active_touch_id: int = -1
+var _hover := false
+var _contact := 0.0
+var _capacity := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	if accessibility_name.is_empty():
+		accessibility_name = ACTIONS[kind]
+	mouse_entered.connect(_set_hover.bind(true))
+	mouse_exited.connect(_set_hover.bind(false))
 	visibility_changed.connect(cancel_press)
+
+func _set_hover(enabled: bool) -> void:
+	_hover = enabled
+	queue_redraw()
 
 func cancel_press() -> void:
 	_active_touch_id = -1
 	_pressed = false
+	_hover = false
+	_contact = 0.0
+	queue_redraw()
 
 func is_held() -> bool:
 	return _pressed and is_visible_in_tree()
@@ -57,11 +84,31 @@ func _has_point(point: Vector2) -> bool:
 	return Rect2(Vector2.ZERO, size).has_point(point)
 
 func set_shield_held(held: bool) -> void:
-	_pressed = held
+	if _pressed != held:
+		_pressed = held
+		queue_redraw()
+
+func set_guard(remaining: int, maximum: int, held: bool) -> void:
+	if counter_value != remaining or _capacity != maximum:
+		# Changing loadout is not an impact. Deflect only on real wear.
+		if _capacity == maximum and remaining < counter_value:
+			_contact = 1.0
+		_capacity = maximum
+		counter_value = remaining
+		is_cracked = remaining <= 0
+		accessibility_name = "盾已破" if is_cracked else "格挡，盾防 %d / %d" % [remaining, maximum]
+		queue_redraw()
+	set_shield_held(held and not is_cracked)
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_pulse += delta * 4.0
-	if is_visible_in_tree():
+	if _contact > 0.0:
+		_contact = maxf(0.0, _contact - delta * 5.0)
+		queue_redraw()
+	elif kind in [IconKind.STAB_RETICLE, IconKind.CLASH_RETICLE, IconKind.INTERACT_RING, IconKind.SCOUT, IconKind.FAST_FORWARD] \
+			or (kind in [IconKind.SUPER, IconKind.MAGIC] and is_ready):
 		queue_redraw()
 
 func _gui_input(event: InputEvent) -> void:
@@ -77,6 +124,7 @@ func _gui_input(event: InputEvent) -> void:
 		if st.pressed and _active_touch_id == -1:
 			_active_touch_id = st.index
 			_pressed = true
+			queue_redraw()
 			icon_down.emit()
 			icon_pressed.emit()
 			accept_event()
@@ -90,6 +138,7 @@ func _gui_input(event: InputEvent) -> void:
 			if mb.pressed and _active_touch_id == -1:
 				_active_touch_id = -2
 				_pressed = true
+				queue_redraw()
 				icon_down.emit()
 				icon_pressed.emit()
 				accept_event()
@@ -102,6 +151,8 @@ func _draw() -> void:
 	var c := size * 0.5
 	var r := minf(size.x, size.y) * 0.44
 	var glow_wave := 0.5 + 0.5 * sin(_pulse)
+	if kind != IconKind.STAB_RETICLE:
+		r *= 0.93 if _pressed else (1.045 if _hover else 1.0)
 
 	match kind:
 		IconKind.DODGE_LEFT:
@@ -109,7 +160,8 @@ func _draw() -> void:
 		IconKind.DODGE_RIGHT:
 			_draw_dodge_arrow(c, r, 1.0)
 		IconKind.SHIELD:
-			_draw_heater_shield(c, r)
+			# Move the artwork, never the rect that owns a shield-to-swipe.
+			_draw_heater_shield(c + Vector2.DOWN * 8.0 * _contact, r * (1.0 - 0.085 * _contact))
 		IconKind.SUPER:
 			_draw_skill_medallion(c, r, true, glow_wave)
 		IconKind.MAGIC:
@@ -128,85 +180,27 @@ func _draw() -> void:
 			_draw_interact_ring(c, r, glow_wave)
 
 func _draw_dodge_arrow(c: Vector2, r: float, dir_x: float) -> void:
-	var bg_col := Color(0.06, 0.09, 0.14, 0.58 if not _pressed else 0.85)
-	var rim_col := Color(0.56, 0.86, 1.0, 0.98) if _pressed else Color(0.68, 0.78, 0.90, 0.82)
-	var fill_col := Color(0.32, 0.74, 0.98, 0.92) if _pressed else Color(0.45, 0.56, 0.70, 0.76)
-
-	# Subtle dark circular backplate
-	draw_circle(c, r * 0.96, bg_col)
-	draw_arc(c, r * 0.96, 0.0, TAU, 40, rim_col * Color(1, 1, 1, 0.45), 2.5, true)
-
-	# Outer curved metallic chevron arrow pointing dir_x (-1 left, +1 right)
-	var tip := c + Vector2(dir_x * r * 0.68, 0.0)
-	var top_wing := c + Vector2(-dir_x * r * 0.18, -r * 0.56)
-	var top_in := c + Vector2(-dir_x * r * 0.02, -r * 0.22)
-	var tail_top := c + Vector2(-dir_x * r * 0.58, -r * 0.18)
-	var tail_mid := c + Vector2(-dir_x * r * 0.42, 0.0)
-	var tail_bot := c + Vector2(-dir_x * r * 0.58, r * 0.18)
-	var bot_in := c + Vector2(-dir_x * r * 0.02, r * 0.22)
-	var bot_wing := c + Vector2(-dir_x * r * 0.18, r * 0.56)
-
-	var pts := PackedVector2Array([tip, top_wing, top_in, tail_top, tail_mid, tail_bot, bot_in, bot_wing])
-	draw_colored_polygon(pts, fill_col)
-	var outline := pts.duplicate()
-	outline.append(pts[0])
-	draw_polyline(outline, rim_col, 3.0, true)
-
-	# Inner bright steel highlight chevron
-	var hi := PackedVector2Array([
-		c + Vector2(dir_x * r * 0.46, 0.0),
-		c + Vector2(-dir_x * r * 0.08, -r * 0.32),
-		c + Vector2(dir_x * r * 0.12, 0.0),
-		c + Vector2(-dir_x * r * 0.08, r * 0.32),
-	])
-	draw_colored_polygon(hi, Color(0.88, 0.96, 1.0, 0.62 if not _pressed else 0.95))
+	var ink := Color.WHITE if _hover else Color(1, 1, 1, 0.88)
+	if _pressed:
+		ink = Color(0.68, 1.12, 1.48)
+		c.x += dir_x * r * 0.13
+	draw_set_transform(c, 0.0, Vector2(-dir_x, 1.0))
+	draw_texture_rect(relief(Relief.WING), Rect2(-r, -r, 2 * r, 2 * r), false, ink)
+	draw_set_transform(Vector2.ZERO)
 
 func _draw_heater_shield(c: Vector2, r: float) -> void:
-	var w := r * 0.88
-	var h := r * 1.04
-	var pts := PackedVector2Array([
-		c + Vector2(-w * 0.92, -h * 0.78),
-		c + Vector2(0.0, -h * 0.96),
-		c + Vector2(w * 0.92, -h * 0.78),
-		c + Vector2(w * 0.86, h * 0.05),
-		c + Vector2(w * 0.48, h * 0.62),
-		c + Vector2(0.0, h * 0.96),
-		c + Vector2(-w * 0.48, h * 0.62),
-		c + Vector2(-w * 0.86, h * 0.05),
-	])
-	var body_col: Color
-	var rim_col: Color
+	var ink := Color(1.08, 1.08, 1.08) if _hover else Color.WHITE
 	if is_cracked:
-		body_col = Color(0.18, 0.10, 0.10, 0.78)
-		rim_col = Color(0.75, 0.28, 0.24, 0.88)
+		ink = Color(1.0, 0.36, 0.29, 0.92)
 	elif _pressed:
-		body_col = Color(0.16, 0.34, 0.56, 0.94)
-		rim_col = Color(0.62, 0.90, 1.0, 1.0)
-	else:
-		body_col = Color(0.11, 0.15, 0.22, 0.84)
-		rim_col = Color(0.76, 0.82, 0.90, 0.92)
-
-	# Drop glow when actively blocking
-	if _pressed and not is_cracked:
-		draw_circle(c, r * 1.05, Color(0.32, 0.76, 1.0, 0.20))
-
-	draw_colored_polygon(pts, body_col)
-	# Vertical metallic split highlight on left half
-	var half_pts := PackedVector2Array([
-		pts[0], pts[1], c + Vector2(0, h * 0.96), pts[6], pts[7]
-	])
-	draw_colored_polygon(half_pts, Color(1, 1, 1, 0.07))
-
-	# Outer steel border + inner bevel border
-	var loop := pts.duplicate()
-	loop.append(pts[0])
-	draw_polyline(loop, rim_col, 4.0, true)
-
-	# Rivet dots around top edge
-	for rx in [-0.62, 0.0, 0.62]:
-		draw_circle(c + Vector2(w * rx, -h * (0.76 if rx == 0.0 else 0.64)), 2.5, rim_col)
-
+		ink = Color(0.66, 1.25, 1.78)
+		for i in 4:
+			draw_circle(c, r * (1.06 - 0.1 * i), Color(0.32, 0.76, 1.0, 0.08), true, -1, true)
+	ink = ink.lerp(Color(2.5, 2.8, 3.1), _contact)
+	draw_texture_rect(relief(Relief.GUARD), Rect2(c - Vector2.ONE * r, Vector2.ONE * r * 2), false, ink)
 	if is_cracked:
+		var w := r * 0.88
+		var h := r * 1.04
 		# Cracks stay visible behind the counter at zero durability.
 		var crack1 := PackedVector2Array([
 			c + Vector2(-w * 0.45, -h * 0.58),
@@ -223,77 +217,39 @@ func _draw_heater_shield(c: Vector2, r: float) -> void:
 		draw_polyline(crack2, Color(1.0, 0.42, 0.32, 0.90), 2.5, true)
 	else:
 		# Bold embossed shield HP number centered on shield face
-		var font := ThemeDB.fallback_font
+		var font := get_theme_font(&"font", UI.HEADING)
 		var num_str := str(counter_value)
-		var fsize := int(r * 0.72)
+		var fsize := int(r * (0.45 if num_str.length() > 2 else 0.61))
 		var tsize := font.get_string_size(num_str, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
-		var pos := c + Vector2(-tsize.x * 0.5, tsize.y * 0.30)
+		var pos := c + Vector2(-tsize.x * 0.5, (font.get_ascent(fsize) - font.get_descent(fsize)) * 0.5 - r * 0.05)
 		draw_string(font, pos + Vector2(1.5, 2.0), num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0, 0, 0, 0.75))
 		draw_string(font, pos, num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.95, 0.98, 1.0, 0.98))
 
 func _draw_skill_medallion(c: Vector2, r: float, is_super: bool, glow_wave: float) -> void:
-	var full := charge_ratio >= 0.999
-	var main_col := Color(0.28, 0.78, 1.0) if is_super else Color(0.45, 0.68, 1.0)
+	var full := is_ready and charge_ratio >= 0.999
+	var main_col := Color("#ffc875") if is_super else Color("#82edff")
 	if full:
-		main_col = Color(0.45, 0.92, 1.0) if is_super else Color(0.68, 0.85, 1.0)
-		draw_circle(c, r * (1.06 + glow_wave * 0.08), Color(main_col.r, main_col.g, main_col.b, 0.22 + glow_wave * 0.16))
-
-	# Dark forged medallion core
-	draw_circle(c, r * 0.92, Color(0.06, 0.08, 0.13, 0.88))
-	draw_arc(c, r * 0.92, 0.0, TAU, 48, Color(0.32, 0.38, 0.48, 0.80), 3.0, true)
-
-	# Radial liquid charge arc (-PI/2 clockwise)
+		for i in 4:
+			draw_circle(c, r * (1.14 - 0.05 * i + glow_wave * 0.04), Color(main_col, 0.05 + glow_wave * 0.04), true, -1, true)
+	var base := relief(Relief.SWORD if is_super else Relief.STAR)
+	var tint := 1.15 if full or _hover else lerpf(0.5, 0.84, charge_ratio)
+	draw_texture_rect(base, Rect2(c - Vector2.ONE * r, Vector2.ONE * r * 2), false, Color(tint, tint, tint))
 	if charge_ratio > 0.01:
 		var end_ang := -PI * 0.5 + TAU * clampf(charge_ratio, 0.0, 1.0)
-		draw_arc(c, r * 0.82, -PI * 0.5, end_ang, 48, main_col, 5.5, true)
-		if full:
-			draw_arc(c, r * 0.94, 0.0, TAU, 48, Color(0.88, 0.97, 1.0, 0.65 + glow_wave * 0.35), 2.5, true)
-
-	var sym_col := Color(0.95, 0.99, 1.0, 0.98) if full else Color(0.55, 0.65, 0.78, 0.60)
-	if is_super:
-		# Iconic IB1 Super Sword + Burst Crest!
-		var blade := PackedVector2Array([
-			c + Vector2(0, -r * 0.58),
-			c + Vector2(r * 0.11, -r * 0.32),
-			c + Vector2(r * 0.07, r * 0.22),
-			c + Vector2(-r * 0.07, r * 0.22),
-			c + Vector2(-r * 0.11, -r * 0.32),
-		])
-		draw_colored_polygon(blade, sym_col)
-		# Crossguard & pommel
-		draw_line(c + Vector2(-r * 0.32, r * 0.20), c + Vector2(r * 0.32, r * 0.20), sym_col, 4.0, true)
-		draw_line(c + Vector2(0, r * 0.22), c + Vector2(0, r * 0.52), sym_col, 3.5, true)
-		draw_circle(c + Vector2(0, r * 0.55), 3.8, sym_col)
-		# Energy rays
-		for ang in [-2.35, -0.78, 2.35, 0.78]:
-			var p1 := c + Vector2(cos(ang), sin(ang)) * (r * 0.28)
-			var p2 := c + Vector2(cos(ang), sin(ang)) * (r * 0.52)
-			draw_line(p1, p2, main_col * Color(1, 1, 1, 0.85 if full else 0.4), 2.2, true)
-	else:
-		# Iconic IB1 Arcane Magic Ring / 8-Point Star Crest!
-		draw_arc(c, r * 0.44, 0.0, TAU, 32, sym_col, 2.6, true)
-		for i in range(4):
-			var a := float(i) * PI * 0.25
-			var v := Vector2(cos(a), sin(a)) * (r * 0.56)
-			draw_line(c - v, c + v, sym_col * Color(1, 1, 1, 0.85), 2.2 if i % 2 == 0 else 1.5, true)
-		draw_circle(c, r * 0.16, main_col if full else sym_col)
-		draw_circle(c, r * 0.08, Color(1, 1, 1, 0.95 if full else 0.5))
+		draw_arc(c, r * 0.81, -PI * 0.5, end_ang, 64, main_col, r * 0.117, true)
+		draw_arc(c, r * 0.84, -PI * 0.5, end_ang, 64, Color.WHITE, 1.3, true)
+		if not full:
+			draw_circle(c + Vector2.from_angle(end_ang) * r * 0.81, 3.3, Color.WHITE, true, -1, true)
 
 func _draw_pause_medallion(c: Vector2, r: float) -> void:
-	draw_circle(c, r * 0.92, Color(0.07, 0.08, 0.12, 0.82))
-	draw_arc(c, r * 0.92, 0.0, TAU, 32, Color(0.75, 0.66, 0.46, 0.88), 2.4, true)
-	var bar_h := r * 0.48
-	var bar_w := r * 0.18
-	var col := Color(0.95, 0.88, 0.72, 0.95)
-	draw_rect(Rect2(c + Vector2(-bar_w * 1.45, -bar_h), Vector2(bar_w, bar_h * 2.0)), col, true)
-	draw_rect(Rect2(c + Vector2(bar_w * 0.45, -bar_h), Vector2(bar_w, bar_h * 2.0)), col, true)
+	draw_texture_rect(relief(Relief.PAUSE), Rect2(c - Vector2.ONE * r, Vector2.ONE * r * 2), false)
 
 func _draw_round_badge(c: Vector2, r: float, glyph: String, col: Color, glow_wave: float) -> void:
 	draw_circle(c, r * (1.02 + glow_wave * 0.05), Color(col.r, col.g, col.b, 0.18 + glow_wave * 0.12))
 	draw_circle(c, r * 0.90, Color(0.08, 0.07, 0.10, 0.88))
 	draw_arc(c, r * 0.90, 0.0, TAU, 36, col, 3.0, true)
-	var font := ThemeDB.fallback_font
-	var fsize := int(r * 0.96)
+	var font := get_theme_font(&"font", UI.HEADING)
+	var fsize := int(r * 1.1)
 	var ts := font.get_string_size(glyph, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
 	draw_string(font, c + Vector2(-ts.x * 0.5, ts.y * 0.32), glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
 

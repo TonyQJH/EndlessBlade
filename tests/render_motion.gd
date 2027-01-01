@@ -57,6 +57,7 @@ func _run() -> void:
 				await _dodge_smash()
 			if id in ["iron_guard", "iron_golem"]:
 				await _counter(id)
+				await _shield_beat(id)
 		game._end_combat_to_explore()
 		if args.has("ui"):
 			break
@@ -110,6 +111,36 @@ func _attack(id: String) -> void:
 func _retry() -> void:
 	game._on_menu_toggled()
 	game.hud.restart_battle_pressed.emit()
+
+func _shield_beat(id: String) -> void:
+	# Stage the resource, never the pose. Test the short and long ends
+	# of the shield's travel from the same touch controls as a live duel.
+	_retry()
+	var c := game.combat
+	var hero := game.player_rig
+	if id == "iron_golem":
+		c.super_charge = 100.0
+		await _frames(44)
+		_tap(game.hud._btn_super)
+		await _frames(10)
+		_snap("shield-burst")
+		_expect(c.break_kind == EBTypes.BreakKind.SUPER and hero.shield_contact(0.0).distance_to(hero.burst_target()) < 0.05
+			and c.stats.damage_dealt == 0, "The shoulder step closes the titan gap without extra damage")
+		return
+	c.player_shield_hp = 1
+	await _frames(64)
+	var button := game.hud.get_shield_rect().get_center()
+	_touch(2, button, true)
+	for frame in 64:
+		await RenderingServer.frame_post_draw
+		if c.stats.shield_broken:
+			_touch(2, button, false)
+			_snap("shield-last")
+			await _frames(12)
+			_snap("shield-break")
+			_expect(c.stats.damage_taken == 0 and hero._pose == "guard_break", "The plate falls wide after absorbing the final blow")
+			return
+	_expect(false, "The last point of guard was not consumed")
 
 func _dodge_smash() -> void:
 	_retry()

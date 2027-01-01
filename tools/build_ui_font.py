@@ -1,4 +1,4 @@
-"""Subset the OFL Noto Sans SC variable font on stdin for the game's UI."""
+"""Subset one OFL Noto SC variable font from stdin for the native UI."""
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -14,8 +14,18 @@ UI = ROOT / "assets" / "ui"
 
 def main():
     font = TTFont(BytesIO(sys.stdin.buffer.read()), recalcTimestamp=False)
-    if "Noto Sans SC" not in font["name"].getDebugName(1):
-        raise ValueError("Expected Noto Sans SC [wght]")
+    source = font["name"].getDebugName(1)
+    license_text = (UI / "OFL.txt").read_text(encoding="utf-8")
+    if "Noto Serif SC" in source:
+        family, weight, filename = "Citadel Serif SC", 650, "citadel-serif-sc.ttf"
+        # Carry both the upstream license file notice and the font's name ID 0.
+        license_text = ("Copyright 2012 Google Inc. All Rights Reserved.\n"
+                        + font["name"].getDebugName(0) + "\n" + license_text.split("\n", 1)[1])
+        (UI / "OFL-serif.txt").write_text(license_text, encoding="utf-8")
+    elif "Noto Sans SC" in source:
+        family, weight, filename = "Citadel UI SC", 500, "citadel-sc.ttf"
+    else:
+        raise ValueError("Expected Noto Sans SC or Noto Serif SC [wght]")
     chars = set(range(32, 127))
     for script in (ROOT / "src").rglob("*.gd"):
         for line in script.read_text(encoding="utf-8").splitlines():
@@ -30,17 +40,17 @@ def main():
     builder = subset.Subsetter(options=options)
     builder.populate(unicodes=chars)
     builder.subset(font)
-    instantiateVariableFont(font, {"wght": 500}, inplace=True)
+    instantiateVariableFont(font, {"wght": weight}, inplace=True)
     names = {
-        1: "Citadel UI SC", 2: "Regular", 3: "Citadel UI SC Regular",
-        4: "Citadel UI SC Regular", 6: "CitadelUI-SC-Regular",
-        13: (UI / "OFL.txt").read_text(encoding="utf-8"),
+        1: family, 2: "Regular", 3: family + " Regular",
+        4: family + " Regular", 6: family.replace(" SC", "-SC").replace(" ", "") + "-Regular",
+        13: license_text,
     }
     for key, name in names.items():
         font["name"].removeNames(nameID=key)
         font["name"].setName(name, key, 3, 1, 0x409)
-    font.save(UI / "citadel-sc.ttf")
-    print(f"Citadel UI SC: {len(chars)} code points, OFL 1.1")
+    font.save(UI / filename)
+    print(f"{family}: {len(chars)} code points, OFL 1.1")
 
 
 if __name__ == "__main__":
