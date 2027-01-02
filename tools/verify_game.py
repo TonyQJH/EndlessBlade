@@ -18,6 +18,7 @@ TESTS = ROOT / "tests"
 REPLAYS = {"test_play_loop.gd", "test_blade_response.gd", "test_element_exchange.gd",
            "test_sword_forms.gd", "test_cut_flow.gd", "test_counter_rush.gd", "test_duel_camera.gd",
            "test_duel_performance.gd", "test_arm_motion.gd", "test_motion_library.gd",
+           "test_titan_stroke.gd", "test_parry_input.gd",
            "test_campaign.gd", "test_journey_fx.gd", "test_training.gd", "test_title_screen.gd"}
 # These only capture frames when given a directory after "--".
 OPTIONAL_CAPTURE = {"test_player_actions.gd", "test_blade_response.gd", "test_cut_flow.gd", "test_counter_rush.gd"}

@@ -20,6 +20,7 @@ var _film := ShaderMaterial.new()
 var _hurt := 0.0
 var _focus := 0.0
 var _target_focus := 0.0
+var _parry := Vector2.ZERO
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -47,6 +48,32 @@ func focus(amount: float) -> void:
 		_target_focus = amount
 		set_process(true)
 
+func parry_hint(eng: EBCombatEngine) -> void:
+	var path := Vector2.ZERO
+	if eng.parry_assist and eng.parry_open():
+		# Read the same clock as the input router. No fading tail after
+		# contact and no independently ticking timer during slow motion.
+		var move := eng.current_move
+		var remaining := eng.phase_timer + float(move.active) * EBCombatEngine.IMPACT_FRACTION
+		if eng.phase == EBTypes.CombatPhase.ENEMY_ACTIVE:
+			remaining -= move.active
+		path = Vector2.from_angle(move.angle) * (68.0 + 30.0 * smoothstep(0, 0.48, remaining))
+	if _parry != path:
+		_parry = path
+		queue_redraw()
+
+static func draw_axis(canvas: CanvasItem, center: Vector2, span: Vector2) -> void:
+	# The player may start anywhere and slash in either direction.
+	var tangent := span.normalized()
+	var wing := tangent.orthogonal() * minf(15.0, span.length() * 0.14)
+	for ink in [Color("#08121cd0"), UI.ICE]:
+		var width := 9.0 if ink != UI.ICE else 4.0
+		canvas.draw_line(center - span, center + span, ink, width, true)
+		for side: int in [-1, 1]:
+			var tip := center + span * side
+			var base := tip - tangent * wing.length() * 1.55 * side
+			canvas.draw_polyline(PackedVector2Array([base - wing, tip, base + wing]), ink, width, true)
+
 func stroke(start: Vector2, end: Vector2, tint: Color) -> void:
 	if not start.is_finite() or not end.is_finite() or start.distance_squared_to(end) < 1.0:
 		return
@@ -70,6 +97,7 @@ func hit(chest: Vector2, player: Vector2, damage: int, power: float) -> void:
 	queue_redraw()
 
 func clear() -> void:
+	_parry = Vector2.ZERO
 	_trace = 0.0
 	_number = 0.0
 	_hurt = 0.0
@@ -95,6 +123,13 @@ func _process(dt: float) -> void:
 		set_process(false)
 
 func _draw() -> void:
+	if not _parry.is_zero_approx():
+		var center := size * Vector2(0.50, 0.65)
+		draw_axis(self, center, _parry)
+		var label := center + Vector2(-80.0, absf(_parry.y) + 47.0)
+		var font := get_theme_font(&"font", UI.HEADING)
+		draw_string_outline(font, label, "招架", HORIZONTAL_ALIGNMENT_CENTER, 160, 32, 8, Color("#08121cf0"))
+		draw_string(font, label, "招架", HORIZONTAL_ALIGNMENT_CENTER, 160, 32, UI.ICE)
 	if _trace > 0.0:
 		var life := _trace / TRACE_LIFE
 		var start := _to.lerp(_from, life)

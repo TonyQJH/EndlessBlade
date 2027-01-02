@@ -31,8 +31,11 @@ func _run() -> void:
 			break
 		_tap(game.hud._interact_ring_btn)
 		await _resolve(result)
-		if game.campaign.film:
+		if result == "victory":
+			_check(game.campaign.film and game.campaign._story == "crown", "King's death leads to the old channel")
 			game.campaign.skip()
+		elif not await _watch("pledge" if result == "leave" else "return"):
+			break
 		var p := game.progression
 		var c := game.combat
 		if not _check(not game._in_combat, result + ": no stranded prompt or input lock"):
@@ -40,13 +43,15 @@ func _run() -> void:
 		if result == "leave":
 			var oath := before.duplicate(true)
 			oath.pledged = true
+			oath.king_met = true
 			oath.current_hp = mini(before.current_hp, c.player_hp)
 			_check(c.stats.joined_god_king and p.to_dict() == oath and not game.hud._victory_panel.visible
 				and game._can_explore() and saves.load_slot(0).to_dict() == oath,
 				"The vigil records wounds and the promise but grants no victory or equipment")
 			continue
 		var won := result == "victory"
-		_check(p.bloodline == 2 and p.god_king_kills == int(won) and p.current_hp == p.get_max_hp()
+		_check(p.gatekeeper_known and p.return_seen == (not won) and p.bloodline == 2
+			and p.god_king_kills == int(won) and p.current_hp == p.get_max_hp()
 			and p.castle_state.current_room == "entry_gate" and p.castle_state.defeated_rooms.is_empty(),
 			"New cycle starts full at the entrance: " + result)
 		_check(p.journal.wins == 4 + int(won) and p.journal.losses == int(not won) and (p.gold > before.gold) == won
@@ -59,7 +64,8 @@ func _run() -> void:
 		await process_frame
 		await _start()
 		var world := game.castle.encounter_snapshot()
-		_check(game.progression.to_dict() == saved and not world.iron_guard.defeated and world.iron_guard.enemy.level == 6
+		_check(game.progression.to_dict() == saved and game.castle.keepsake and game.castle.keepsake.visible
+			and not world.iron_guard.defeated and world.iron_guard.enemy.level == 6
 			and world.the_god_king.enemy.level == (100 if won else 50)
 			and world.the_god_king.enemy.resistances == [EBTypes.Element.SPECTRUM],
 			"Cold reload restores the new opponents, affinity and gate state")
@@ -160,11 +166,11 @@ func _resolve(result: String) -> void:
 		await process_frame
 		if not game._in_combat:
 			break
-		if result == "loss" or game._in_execution or frame < next or game._impact_frozen:
+		if result == "loss" or game._in_execution or frame < next or game._impact_frozen or game.campaign.busy():
 			continue
 		if hud._god_king_modal.visible:
 			choices += 1
-			_tap_label(hud._god_king_modal, "收剑，代守一夜" if result == "leave" else "拒绝，打碎灰钟")
+			_tap_label(hud._god_king_modal, "跪降，效忠于王" if result == "leave" else "拒绝，向王举剑")
 			next = frame + 10
 			continue
 		match c.phase:

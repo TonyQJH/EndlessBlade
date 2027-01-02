@@ -148,6 +148,17 @@ func sample(family: int, form: int, beat: int, mass: float, line: Vector2, offha
 			spine.x += 0.28 * tuck + 0.25 * finish
 			crouch -= 0.16 * tuck + 0.06 * plant
 			blade.z -= 0.43 * tuck
+			# The shield shoulder leads the step. Pull it in to the ribs
+			# as the weapon passes, then bend the elbow to lift the head.
+			var heavy := smoothstep(0.26, 0.74, mass)
+			var brake := heavy * follow * smoothstep(1.24, 2.32, phase)
+			yaw -= twist * heavy * 0.18 * tuck
+			other.x -= heavy * 0.30 * plant
+			other_fore.z += 0.39 * heavy * plant
+			arm.z -= 0.17 * brake
+			fore.y += (0.21 + 0.19 * down) * brake
+			blade.y += 0.32 * brake
+			spine.x -= 0.18 * brake
 		_:
 			arm.y += 0.16 * open * across
 			other = other.lerp(Vector3(0.16, -0.39, 0.82), coil * (0.34 + mass * 0.46))
@@ -264,14 +275,6 @@ func transfer(family: int, move: Dictionary, following: Dictionary) -> void:
 			blade = Vector3(-0.82, 0.34, -0.40)
 			yaw = -0.26
 			crouch = -0.23
-		Family.GIANT_TITAN:
-			# Don't spring back to upright between two hammer blows.
-			spine.x = 0.43
-			crouch = -0.27
-			arm = Vector3(-0.55, -0.83, 0.17)
-			fore = Vector3(-0.39, -0.32, 0.79)
-			blade = Vector3(-0.71, -0.46, 0.54)
-			other = Vector3(0.74, -0.25, 0.45)
 		_:
 			if following.kind == Kind.BASH:
 				other = Vector3(0.19, -0.40, 0.80)

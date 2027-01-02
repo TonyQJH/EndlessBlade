@@ -356,9 +356,10 @@ func conclude(beat: Finish, t: float, position: Vector3, target: Vector3, fov: f
 func _anticipate(dt: float) -> void:
 	# Reserve the whole parry window. At 120 Hz the pose also advances
 	# between physics ticks; never run the accent past either clock.
-	var span := float(_move.windup) - READ_TIME
+	var read := _combat.parry_lead() if _move.parryable else READ_TIME
+	var span := float(_move.windup) - read
 	var elapsed := maxf(_foe._pose_time, float(_move.windup) - _combat.phase_timer)
-	if span <= 0.09:
+	if span <= 0.065:
 		return
 	var t := clampf(elapsed / span, 0.0, 1.0)
 	# A hammer must clear the stooped shoulders first. A false push
@@ -452,6 +453,10 @@ func _anticipate(dt: float) -> void:
 				lift -= 0.15
 				split = 0.62
 	var subject := face.lerp(key, split).lerp(torso, 0.16)
+	if detail in [Detail.SWEEP, Detail.FEINT]:
+		# Low axes and feinted hooks pass beside the knee before the
+		# shoulder turns. Keep some space below the actual leading hand.
+		subject.y -= 0.12 * smoothstep(0.7, 1.45, face.y - cue.y)
 	if detail in [Detail.EDGE, Detail.FEINT] and _move.dir == D.DOWN:
 		# Lead a vertical draw. The point rises faster than the filtered
 		# palm, especially during a short third-stage false start.

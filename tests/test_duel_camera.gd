@@ -170,7 +170,7 @@ func _check_draw(move: Dictionary) -> void:
 			var hand := camera.unproject_position(foe.shield_contact(0.0))
 			var gap := face.distance_to(Geometry2D.get_closest_point_to_segment(face, elbow, hand))
 			_expect(gap > 0.09 * view.size.y, "Free arm across face", gap / view.size.y)
-		if battle.phase_timer <= EBCombatEngine.PARRY_LEAD:
+		if battle.phase_timer <= EBCombatEngine.PARRY_LEAD or battle.parry_open():
 			locked = locked and camera.global_position.distance_to(eye) < 0.001 and absf(angle - fov) < 0.01 \
 				and camera.global_basis.z.distance_to(wide.basis.z) < 0.0001
 	var accent: bool = move.kind != Kind.SLASH or move.get("feint", false) or not move.dodgeable \

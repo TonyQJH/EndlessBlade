@@ -392,7 +392,7 @@ func _move_name(move: Dictionary) -> String:
 			Family.GIANT_TITAN: return "沉身重砸"
 	match int(move.kind):
 		Kind.SLASH: return ("左手 · " if move.get("offhand", false) else "") + DIRECTIONS[move.dir] + "斩击"
-		Kind.TITAN_SMASH: return DIRECTIONS[move.dir] + "重砸"
+		Kind.TITAN_SMASH: return DIRECTIONS[move.dir] + ("重砸" if move.dir == EBTypes.Dir8.DOWN else "横扫")
 		Kind.BASH:
 			if selected.archetype == Family.GIANT_TITAN:
 				return "重拳"

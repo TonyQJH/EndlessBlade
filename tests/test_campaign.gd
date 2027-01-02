@@ -22,6 +22,7 @@ func _run() -> void:
 	_rule_changes()
 	_watch_cycle()
 	await _level_change()
+	await _gate_memory()
 	await _crown()
 	await _seals()
 	await _ending()
@@ -59,9 +60,13 @@ func _begin_story() -> void:
 	_expect(game._can_explore() and game.hud.visible and saves.writes == [0, 0]
 		and saves.load_slot(0).prologue_completed and "云归" in game.hud._p_meta_lbl.text, "First lesson and visible player name")
 	var initial := game.progression.to_dict()
-	for action in ["intro", "training"]:
+	for action in ["intro", "sacrifice", "training"]:
 		await _road()
-		road._choices[action].pressed.emit()
+		if action == "training":
+			road._choices.training.pressed.emit()
+		else:
+			road._choices.story.pressed.emit()
+			road._choices["watch:" + action].pressed.emit()
 		_expect(flow.busy() and not game._can_explore() and not game.hud.visible, "Replay takes over input: " + action)
 		game._on_menu_toggled()
 		await process_frame
@@ -181,12 +186,64 @@ func _at(id: String) -> void:
 	game.player.global_position = it.global_position + Vector3.BACK * 2.2
 	game._on_interact(it)
 
+func _gate_memory() -> void:
+	var p := game.progression
+	var flow := game.campaign
+	# Stage the checkpoint as well as the actor. The first exploration
+	# tick after a replay may legitimately save a change of room.
+	p.castle_state.current_room = "throne_room"
+	var before := p.to_dict()
+	_expect(MapPage.chapters(p).keys() == ["intro", "sacrifice"], "Do not reveal the gate or the choice before reaching it")
+	_at("enc_dark_knight")
+	_start_execution()
+	saves.reject_write = true
+	game._step_combat(game._execution_left)
+	_expect(p.to_dict() == before and game.hud._save_panel.visible and not flow.film,
+		"No memories, open gates or receipts on a rejected victory")
+	saves.reject_write = false
+	game._on_save_result(true)
+	_expect(flow.film and flow._story == "gatekeeper" and saves.load_slot(0).gatekeeper_known,
+		"First reply is committed with the gate before the camera takes over")
+	flow.skip()
+	game.hud._victory_panel.hide()
+	var earned := p.to_dict()
+	var writes := saves.writes.size()
+	await _road()
+	road._choices.story.pressed.emit()
+	_expect(road._choices.has("watch:gatekeeper") and not road._choices.has("watch:release"),
+		"Only earned chapters appear")
+	game.hud.armory_menu.journey_requested.emit("watch:release")
+	_expect(not flow.busy() and road.is_visible_in_tree(), "A stale replay signal cannot spoil the ending")
+	road._choices["watch:gatekeeper"].pressed.emit()
+	_expect(flow.film and flow._story == "gatekeeper", "Replay from the itinerary")
+	flow.skip()
+	await process_frame
+	_expect(game._can_explore() and p.to_dict() == earned and writes == saves.writes.size(),
+		"No new gate opening, loot or save on replay")
+	earned.erase("gatekeeper_known")
+	earned.erase("return_seen")
+	p.from_dict(earned)
+	_expect(MapPage.chapters(p).has("gatekeeper") and not MapPage.chapters(p).has("return"),
+		"Existing saves beyond the gate can review the reveal without seeing a future loss")
+	p.advance_bloodline(false)
+	p.enter_negative_bloodline()
+	p.restart_bloodline_1()
+	p.from_dict(p.to_dict())
+	_expect(p.bloodline == 1 and MapPage.chapters(p).has("return") and MapPage.chapters(p).has("gatekeeper"),
+		"Changing routes and restarting the castle do not erase either memory")
+	p.start_new_game_plus()
+	_expect(MapPage.chapters(p).keys() == ["intro", "sacrifice"], "A new campaign resets later bloodline scenes")
+	# The following fixture independently stages all three royal thresholds.
+	p.from_dict(before)
+
 func _crown() -> void:
 	var p := game.progression
 	p.castle_state.defeated_rooms = ["enc_dungeon_1", "enc_dungeon_2", "enc_elevator_golem", "enc_dark_knight"]
 	p.castle_state.current_room = "throne_room"
 	await _rebuild()
 	_at("enc_god_king")
+	_expect(game.campaign.film and game.campaign._story == "king_rise", "Throne leap cutscene opens the royal duel")
+	game.campaign.skip()
 	var c := game.combat
 	var before := p.to_dict()
 	c._damage_enemy(ceili(c.enemy_max_hp * 0.36), EBTypes.Element.NONE, "slash")
@@ -232,6 +289,8 @@ func _seals() -> void:
 		"Rejected forging grants neither weapon nor access")
 	saves.reject_write = false
 	game.hud._altar_action.pressed.emit()
+	_expect(game.campaign.film and game.campaign._story == "altar", "Altar plays blade-insertion cutscene")
+	game.campaign.skip()
 	_expect(p.has_endless_blade() and p.blade_forged and not p.open_seals() and not _point("enc_deep_kuero").locked
 		and _point("enc_deep_zero_mech").locked, "The two-route recipe opens the first three gates once")
 	for key: String in ["gortoel", "kuero", "ealoseum"]:
@@ -251,6 +310,9 @@ func _seals() -> void:
 		saves.reject_write = false
 		game._on_save_result(true)
 		game._on_save_result(true)
+		if key == "ealoseum":
+			_expect(game.campaign.film and game.campaign._story == "vault_open", "Third seal unlocks rebirth chamber cutscene")
+			game.campaign.skip()
 		_expect(p.deathless_killed[key] and p.owned_items.count(drop) == 1 and saves.load_slot(0).to_dict() == p.to_dict(),
 			"One saved seal and relic on retry " + key)
 		game.hud._victory_panel.hide()
@@ -263,6 +325,8 @@ func _ending() -> void:
 	var p := game.progression
 	await _rebuild()
 	_at("enc_deep_zero_mech")
+	_expect(game.campaign.film and game.campaign._story == "mech_drop", "Rebirth chamber opens with Zero Mech drop-in")
+	game.campaign.skip()
 	var c := game.combat
 	var rolls: Array = c.enemy.resistances.duplicate()
 	var before := p.to_dict()
@@ -274,6 +338,8 @@ func _ending() -> void:
 		c.activate_super()
 		_start_execution()
 		game._step_combat(game._execution_left)
+		_expect(game.campaign.film and game.campaign._story == "mech_eject", "Pilot ejection bridges the two-stage boss fight")
+		game.campaign.skip()
 		_expect(game._relay and c.enemy.id == "archarin" and c.player_hp == 317 and c.player_shield_hp == 2
 			and c.super_spent() and not c.activate_super() and p.to_dict() == before and saves.writes.size() == count,
 			"Second fight keeps wounds, shield and spent super; no interim reward")
@@ -293,6 +359,7 @@ func _ending() -> void:
 			before = p.to_dict()
 			count = saves.writes.size()
 			_at("enc_deep_zero_mech")
+			game.campaign.skip()
 			_expect(c.enemy.id == "zero_mech" and c.enemy.resistances == rolls, "Rechallenge begins at the same machine")
 	_start_execution()
 	saves.reject_write = true

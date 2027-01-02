@@ -756,7 +756,7 @@ func _build_god_king_modal(root: Control) -> void:
 	_god_king_modal.add_child(vb)
 	var title := Label.new()
 	title.theme_type_variation = UI.HEADING
-	title.text = "不死之王   ·   守钟之约"
+	title.text = "不死之王"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 30)
 	title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36))
@@ -774,10 +774,10 @@ func _build_god_king_modal(root: Control) -> void:
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 34)
 	vb.add_child(hb)
-	var b_kneel := UI.button("收剑，代守一夜", Vector2(330, 76))
+	var b_kneel := UI.button("跪降，效忠于王", Vector2(330, 76))
 	_pledge = b_kneel
 	b_kneel.pressed.connect(func(): god_king_choice.emit(true))
-	var b_fight := UI.button("拒绝，打碎灰钟", Vector2(330, 76), UI.PRIMARY)
+	var b_fight := UI.button("拒绝，向王举剑", Vector2(330, 76), UI.PRIMARY)
 	b_fight.pressed.connect(func(): god_king_choice.emit(false))
 	hb.add_child(b_kneel)
 	hb.add_child(b_fight)
@@ -823,15 +823,15 @@ func show_altar(prog: EBProgression) -> void:
 				var guardian: Dictionary = EBEnemyCatalog.CUSTODIANS[key]
 				message += "\n%s   ·   %s" % [guardian.name, guardian.tip]
 	elif prog.is_negative_bloodline():
-		message = "借来的暗黑套装无法唤醒灰钟。请从「旅程」返回正轮回。"
+		message = "借来的暗黑套装无法共鸣白色方尖碑。请从「旅程」返回正轮回。"
 	elif forge:
-		message = "铭铁上的刻痕合成了阿禾的名字。\n可在此铸成一把永劫之刃，解开前庭的封室。每周目仅能铸造一次。"
+		message = "两块远古铭铁在此共鸣，可锻成一把「永劫之刃」，插入白色方尖碑解开三间魂匣封室。每周目仅能铸造一次。"
 	elif prog.has_endless_blade():
-		message = "剑身传来三声回响。用永劫之刃开启前庭封室？\n剑仍留在背包，第四扇门需要三道印记。"
+		message = "白色方尖碑上的剑槽与永劫之刃剧烈共鸣。\n将剑插入方尖碑，启动能量回路并开启三间魂匣封室？剑仍会留在背包。"
 	else:
-		message = "王座的胜利只会解锁铸剑的资格。携带永劫之刃才能打开封室。\n" + message
+		message = "白色方尖碑正面刻着一道与永劫之刃吻合的剑槽。\n携带永劫之刃或两块铭铁才能开启地底封室。\n" + message
 	_altar_text.text = message
-	_altar_action.text = "铸剑并开启封室" if forge else "唤醒永劫之刃"
+	_altar_action.text = "铸剑并插剑解封" if forge else "插入永劫之刃"
 	_altar_action.visible = not opened and not prog.is_negative_bloodline() and (forge or prog.has_endless_blade())
 	_altar.show()
 
@@ -1165,6 +1165,7 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 	_e_stun_lbl.hide()
 	_incoming_icon.hide()
 	_update_window(eng)
+	feedback.parry_hint(eng)
 	if eng.stab_spot() != 0:
 		_e_stun_lbl.show()
 		_e_stun_lbl.add_theme_color_override("font_color", Color("#85e9ff"))
@@ -1189,6 +1190,9 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 			if move.dodge_safe != EBTypes.DodgeSide.EITHER:
 				evade = "向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪"
 			warning = ("无法招架   ·   格挡或" if eng.player_shield_hp > 0 else "盾已破，") + evade
+		elif move.kind == EBTypes.AttackKind.TITAN_SMASH:
+			var side := "向左闪" if move.dodge_safe == EBTypes.DodgeSide.LEFT else "向右闪"
+			warning = ("" if eng.player_shield_hp > 0 else "盾已破   ·   ") + "横划招架或" + side
 		var el: int = move.get("element", eng.enemy.get("element", EBTypes.Element.NONE))
 		if el and not eng.move_resolved:
 			var name := EBTypes.element_name_zh(el)
@@ -1206,7 +1210,7 @@ func update_combat_status(eng: EBCombatEngine, prog: EBProgression, pending_cut:
 		if _incoming_icon.visible:
 			_incoming_icon.position = Vector2(_e_stun_lbl.size.x - _e_stun_lbl.get_minimum_size().x - 39, 4)
 		_e_stun_lbl.add_theme_color_override("font_color", ink)
-		_e_stun_lbl.visible = not warning.is_empty()
+		_e_stun_lbl.visible = not warning.is_empty() and (not eng.move_resolved or eng.player_shield_hp == 0)
 
 	_btn_shield.set_guard(eng.player_shield_hp, eng.player_shield_max, eng.is_blocking)
 
@@ -1435,11 +1439,15 @@ func _scout_row(title: String, elements: Array) -> void:
 		row.add_child(Glyph.new(Glyph.Kind.ELEMENT, el))
 		row.add_child(_hint_label(EBTypes.element_name_zh(el), 20))
 
-func show_god_king_choice(pledged := false) -> void:
-	_bargain.text = "「替我守一夜钟，城里的人就能记住至亲，直到天亮。」\n收剑将保留本场伤势并退出，可再战；拒绝则继续决斗。"
-	if pledged:
-		_bargain.text = "「天亮了。你还记得她，我却连她的名字都念不出。」\n再次收剑仍会带伤离开，打败国王才能解开铸剑的秘密。"
-	_pledge.text = "再守一夜" if pledged else "收剑，代守一夜"
+func show_god_king_choice(pledged := false, vigil := true) -> void:
+	_bargain.text = "「千百年来，你是第一个让我动容的凡人。跪下效忠于我，便不必今日化作尘土。」\n跪降将触发暗黑结局并保留伤势，之后可再战。拒绝则继续决斗。"
+	_pledge.text = "跪降，效忠于王"
+	if not vigil:
+		_bargain.text = "「还要继续吗？」\n收剑会带伤离开，之后可再战。拒绝则继续决斗。"
+		_pledge.text = "收剑，离开王座"
+	elif pledged:
+		_bargain.text = "「你曾立于我身侧，却仍执意回头？若想再度效忠，王座之侧永远为你留着。」\n再次效忠仍会带伤离开。拒绝则继续决斗。"
+		_pledge.text = "再次效忠于王"
 	_god_king_modal.visible = true
 
 func hide_god_king_choice() -> void:

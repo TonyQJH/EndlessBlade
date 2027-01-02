@@ -44,6 +44,9 @@ func setup(game: Node) -> void:
 	layer = 20
 	if "sfx" in game:
 		_sound = game.get("sfx")
+	if "_settings" in game:
+		battle.parry_assist = game._settings.get("parry_assist", true)
+	_router.duel = battle
 	add_child(panel)
 	add_child(_router)
 	# The host still owns pause_menu. Only unhandled duelling contacts go
@@ -65,7 +68,7 @@ func setup(game: Node) -> void:
 	panel.arena.landed.connect(_landed)
 	var rolls := RandomNumberGenerator.new()
 	rolls.seed = 407
-	_opponent = EBEnemyCatalog.build_enemy("cavalier", 1, 0, 1, rolls, 15)
+	_opponent = EBEnemyCatalog.build_enemy("the_dark_knight", 1, 0, 1, rolls, 15)
 	_opponent.gold_reward = 0
 	_opponent.xp_reward = 0
 	_opponent.drop_item = ""
@@ -234,7 +237,7 @@ func _tap(_where: Vector2) -> void:
 func _swipe(start: Vector2, end: Vector2) -> void:
 	if not _active or _recap > 0.0 or step not in [Step.PARRY, Step.COUNTER]:
 		return
-	var swipe := EBGestureDetector.classify_swipe(start, end)
+	var swipe := battle.classify_swipe(start, end)
 	if not swipe.valid:
 		return
 	swipe.zone = panel.arena.zone(start, end)
@@ -291,7 +294,7 @@ func _until_hit() -> float:
 
 func _window() -> float:
 	if step == Step.PARRY:
-		return EBCombatEngine.PARRY_LEAD + battle.current_move.get("active", 0.0) * EBCombatEngine.IMPACT_FRACTION
+		return battle.parry_lead() + battle.current_move.get("active", 0.0) * EBCombatEngine.IMPACT_FRACTION
 	return EBCombatEngine.DODGE_WINDOW_BASE - 0.02
 
 func opportunity() -> bool:

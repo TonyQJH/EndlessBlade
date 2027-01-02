@@ -53,11 +53,7 @@ func _boot(first: bool) -> void:
 		await _rest()
 		flow.title._editor.text = "守灯人"
 		_tap(flow.title._choices[0])
-		for i in 2300:
-			if not flow.film:
-				break
-			await process_frame
-		if not _check(flow.lesson != null, "Uninterrupted nine-shot opening reaches training"):
+		if not await _watch("intro"):
 			return
 		_tap(flow.lesson.panel.skip)
 		await _rest(8)
@@ -81,7 +77,8 @@ func _journey() -> void:
 	if not _check(hero.god_king_kills == 1 and not hero.has_endless_blade() and game.campaign.film != null,
 			"Only the recipe is available at the first crown"):
 		return
-	await _rest(452)
+	if not await _watch("crown"):
+		return
 	_tap_label(game.hud._victory_panel, "继续探索")
 	await _rest(9)
 	await _camp(false, [ARMOR])
@@ -93,7 +90,9 @@ func _journey() -> void:
 	_tap(game.hud._interact_ring_btn)
 	await _rest()
 	_tap(game.hud._altar_action)
-	await _rest(8)
+	if not await _watch("altar"):
+		return
+	await _rest(6)
 	if not _check(hero.blade_forged and hero.has_endless_blade() and hero.castle_state.altar_unlocked
 			and hero.gold < EBItemCatalog.get_item("wpn_endless_blade").cost, "Forge one sword from two earned relics"):
 		return
@@ -133,6 +132,7 @@ func _journey() -> void:
 	await _rest(8)
 	hero = game.progression
 	_check(game._can_explore() and hero.ng_plus_level == 1 and hero.level == earned.level and hero.gold == 0
+		and not hero.gatekeeper_known and not hero.names_restored
 		and hero.is_item_purchasable("wpn_obsidian") and hero.to_dict() == saves.load_slot(0).to_dict()
 		and game.castle.room_at(game.player.position) == "entry_gate", "Confirmed NG+ returns to the gate")
 
@@ -166,8 +166,10 @@ func _follow(stops: Array) -> bool:
 		encounters += 1
 		print("%s %s: %.1fs, %d HP, %d dealt, %d received" % [id, c.enemy.name_zh, c.battle_time,
 			c.player_hp, c.stats.damage_dealt, c.stats.damage_taken])
-		if game.campaign.film:
-			await _rest(460)
+		if id == "enc_deep_ealoseum" and not await _watch("vault_open"):
+			return false
+		if id == "enc_deep_zero_mech" and not await _watch("release"):
+			return false
 		await _rest()
 		_tap_label(game.hud._victory_panel, "继续探索")
 		await _rest(6)
@@ -211,7 +213,7 @@ func _defend() -> void:
 			entered_relay = true
 			_check(c.enemy.id == "archarin" and hp == c.player_hp and shield == c.player_shield_hp,
 				"Relay preserves exact wounds")
-		if game._in_execution or frame < next or game._impact_frozen:
+		if game._in_execution or frame < next or game._impact_frozen or game.campaign.busy():
 			continue
 		match c.phase:
 			Phase.ENEMY_WINDUP:

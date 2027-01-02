@@ -1,11 +1,13 @@
 extends "res://tests/test_title_screen.gd"
 
 ## godot --path . --resolution 1280x720 --fixed-fps 60 --disable-vsync \
-##   --disable-render-loop --script res://tests/render_prologue.gd -- /private/tmp/eb-title-shots [fresh|title|intro|pledge|crown|release] [frames]
+##   --disable-render-loop --audio-driver Dummy --script res://tests/render_prologue.gd \
+##   -- /private/tmp/eb-kin-shots [fresh|title|intro|gatekeeper|return|pledge|crown|release] [frames] [coverage] [starter]
 var output: String
 var frames: String
 var first_tick := -1
 var last_tick := -1
+var coverage := false
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -16,6 +18,10 @@ func _run() -> void:
 		return
 	output = args[0]
 	var selection := args.slice(1)
+	coverage = selection.has("coverage")
+	selection.erase("coverage")
+	var starter := selection.has("starter")
+	selection.erase("starter")
 	if selection.has("frames"):
 		selection.remove_at(selection.find("frames"))
 		frames = output.path_join("frames")
@@ -28,7 +34,7 @@ func _run() -> void:
 		await process_frame
 		await process_frame
 	var fresh := selection.size() == 1 and selection.has("fresh")
-	_boot(false, "fresh" if fresh else "tour")
+	_boot(false, "fresh" if fresh else ("starter" if starter else "tour"))
 	var before := game.progression.to_dict()
 	if fresh:
 		_open()
@@ -44,11 +50,11 @@ func _run() -> void:
 		title.queue_free()
 	elif selection.is_empty() or "title" in selection:
 		await _title_tour()
-	for chapter in ["intro", "pledge", "crown", "release"]:
+	for chapter in Film.SCRIPT:
 		if selection.is_empty() or chapter in selection:
 			await _shoot(chapter)
 	_expect(game.progression.to_dict() == before and saves.writes == 0, "No player or save changes")
-	game.sfx.muted = true
+	await game.sfx.drain_for_close()
 	game.free()
 	await process_frame
 	await process_frame
@@ -113,6 +119,7 @@ func _shoot(chapter: String) -> void:
 	game.add_child(film)
 	film.setup(game, chapter)
 	var seen := {}
+	var details := {}
 	print("%04d  %s-start" % [Engine.get_process_frames() + 1, chapter])
 	for i in 3600:
 		await _frame()
@@ -122,10 +129,14 @@ func _shoot(chapter: String) -> void:
 		if id not in seen and film.shot_time >= film.duration * 0.56:
 			seen[id] = true
 			_mark(chapter + "-" + id)
-		if id in ["rise", "mason", "gate", "vow", "home"]:
-			for phase in [0.12, 0.83]:
-				if film.shot_time >= film.duration * phase and film.shot_time - root.get_process_delta_time() < film.duration * phase:
-					_mark(chapter + "-" + id + ("-in" if phase < 0.5 else "-out"))
+		if coverage or id in ["crest", "throne", "sentinel", "blade", "execute", "years", "gate", "leap", "hologram", "insert_blade", "doors_open", "drop_in", "wreck", "emerge", "pods_die", "epilogue_card"]:
+			var phases := [0.12, 0.29, 0.42, 0.69, 0.83, 0.94] if coverage else [0.12, 0.83]
+			for phase: float in phases:
+				var suffix := {0.12: "in", 0.83: "out"}.get(phase, "%02d" % roundi(100.0 * phase)) as String
+				var key := chapter + "-" + id + "-" + suffix
+				if not details.has(key) and film.shot_time >= film.duration * phase:
+					details[key] = true
+					_mark(key)
 	_expect(not film.is_processing() and seen.size() == Film.SCRIPT[chapter].size(), chapter + " plays through")
 	print("%04d  %s-end" % [Engine.get_process_frames(), chapter])
 	film.queue_free()

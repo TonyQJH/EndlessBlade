@@ -41,13 +41,16 @@ const TAUNTS := {
 	"shadow_reaver": "看好你的背后。",
 	"rookbane": "你过得了这一关吗？",
 	"wick_keeper": "天亮之前，不准熄灯。",
-	"bell_founder": "你听。这是你家人的声音。",
-	"sluice_diver": "你也往井里丢过名字？",
+	"bell_founder": "高塔钟鸣，凡人不得安眠。",
+	"sluice_diver": "你也敢闯进地底禁区？",
 	"bone_fisher": "要我把谁捞上来？",
-	"the_dark_knight": "那把刻刀，你还认得吗？",
-	"the_god_king": "为一个名字，赌上全城？",
-	"zero_mech": "准备作战。",
-	"archarin": "最后一笔，你来刻。",
+	"the_dark_knight": "证明你的血脉配见吾王！",
+	"the_god_king": "区区凡人，也敢直视不朽者？",
+	"kuero": "愚蠢的凡人，踏入禁室便是自寻死路！",
+	"gortoel": "永劫之刃的气息……你唤醒了禁忌！",
+	"ealoseum": "今日，我们之中必有一人彻底死去。",
+	"zero_mech": "侵入神王重生圣殿。交还永劫之刃。",
+	"archarin": "当年我也曾站在你这个位置。可惜，你太天真了。",
 }
 const REEL := preload("res://assets/audio/voices/cast.wav")
 const INDEX := preload("res://assets/audio/voices/cast.json")

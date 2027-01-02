@@ -6,6 +6,8 @@ extends Node3D
 const Fit = preload("res://src/characters/gear_fit.gd")
 const Dressing = preload("res://src/world/castle_dressing.gd")
 const Wings := preload("res://src/world/castle_wings.gd")
+const Landmarks := preload("res://src/world/citadel_landmarks.gd")
+const Relics := preload("res://src/world/ash_relics.gd")
 
 const CHECKPOINTS := {
 	"entry_gate": Vector3(0, 0.1, 1.8),
@@ -27,6 +29,7 @@ const CHECKPOINTS := {
 var interactables: Array[EBInteractable] = []
 var gates: Dictionary = {}        # {gate_id: Node3D}
 var enemy_rigs: Dictionary = {}   # {interact_id: EBSkinnedRig}
+var keepsake: Relics
 var _cleared: Dictionary = {}     # Defeated encounters and opened gates for this build only.
 var _torches: Array[Dictionary] = [] # [{light: OmniLight3D, pos: Vector3, base_e: float, phase: float}]
 var _flicker_clock: float = 0.0
@@ -42,6 +45,7 @@ func build_castle(prog: EBProgression) -> void:
 	interactables.clear()
 	gates.clear()
 	enemy_rigs.clear()
+	keepsake = null
 	_cleared.clear()
 	_torches.clear()
 
@@ -57,6 +61,7 @@ func build_castle(prog: EBProgression) -> void:
 	Wings.cistern(self, prog)
 	Wings.depths(self, prog)
 	Wings.rooftop(self)
+	Landmarks.build(self, prog)
 	sync_locks()
 
 ## A level gained in camp or at the last victory should affect every
@@ -192,10 +197,10 @@ func _build_zone_entry(prog: EBProgression) -> void:
 	var pil_m := EBMaterialsLib.castle_pillar()
 
 	_floor("entry_gate", Vector3(0, -0.5, -5.0), Vector3(16.0, 1.0, 18.0), floor_m)
-	# Perimeter parapets & gothic walls
-	_solid_box(Vector3(0, 1.5, 4.4), Vector3(16.8, 3.0, 1.0), wall_m)
-	_solid_box(Vector3(-8.4, 3.0, -5.0), Vector3(1.0, 6.0, 18.8), wall_m)
-	_solid_box(Vector3(8.4, 3.0, -5.0), Vector3(1.0, 6.0, 18.8), wall_m)
+	# Open-air crenelated parapets overlooking the moonlit river & mountain cliffs
+	_solid_box(Vector3(0, 0.72, 4.4), Vector3(16.8, 1.44, 1.0), wall_m)
+	_solid_box(Vector3(-8.4, 0.72, -5.0), Vector3(1.0, 1.44, 18.8), wall_m)
+	_solid_box(Vector3(8.4, 0.72, -5.0), Vector3(1.0, 1.44, 18.8), wall_m)
 	# The courtyard is wider than the entry; close its two rear corners too.
 	_flanks(Vector3(0, 0, -14.0), 2.8, 10.4, 7.0, wall_m, 1.4)
 	_solid_box(Vector3(0, 6.2, -14.0), Vector3(6.2, 1.8, 1.6), pil_m)
@@ -209,6 +214,12 @@ func _build_zone_entry(prog: EBProgression) -> void:
 
 	# Entrance tree and chest
 	_build_ancient_tree(Vector3(-5.6, 0, -3.6))
+	# Ancestral bloodline tablet rebuilt from the slot; no new loot or collision.
+	if prog.bloodline > 1 and (prog.gatekeeper_known or prog.god_king_kills > 0 or prog.return_seen):
+		keepsake = Relics.new()
+		add_child(keepsake)
+		keepsake.build("memorial", prog.slot_name, prog.bloodline)
+		keepsake.wind(0.0)
 	_add_torch(Vector3(-3.6, 3.0, -13.1))
 	_add_torch(Vector3(3.6, 3.0, -13.1))
 	_add_torch(Vector3(-7.6, 2.8, -1.0), PI / 2)
@@ -417,6 +428,25 @@ func _build_zone_elevator_and_altar(prog: EBProgression) -> void:
 	_spawn_prop("altar", Vector3(-21.0, ay, -74.0), 1.45, 0.0)
 	var obelisk := _solid_box(Vector3(-21.0, ay + 1.8, -74.0), Vector3(0.65, 2.0, 0.65), EBMaterialsLib.altar_marble())
 	obelisk.set_meta(&"interact_id", "altar_endless_blade")
+	# Vertical sword slot and recessed floor conduits linking the obelisk to the vaults.
+	var lit: bool = prog.castle_state.get("altar_unlocked", false)
+	var rune_mat := EBMaterialsLib.emissive_mat(Color("#7de8ff") if lit else Color("#345063"), 2.1 if lit else 0.45)
+	var slot_mesh := MeshInstance3D.new()
+	var slot_box := BoxMesh.new()
+	slot_box.size = Vector3(0.085, 1.08, 0.06)
+	slot_mesh.mesh = slot_box
+	slot_mesh.position = Vector3(-21.0, ay + 1.78, -73.66)
+	slot_mesh.material_override = rune_mat
+	add_child(slot_mesh)
+	for branch in [Vector3(-1.35, 0, -4.8), Vector3(0.0, 0, -5.0), Vector3(1.35, 0, -4.8)]:
+		var line := MeshInstance3D.new()
+		var bar := BoxMesh.new()
+		bar.size = Vector3(0.11, 0.018, branch.length())
+		line.mesh = bar
+		line.position = Vector3(-21.0, ay + 0.016, -74.0) + branch * 0.5
+		line.rotation.y = atan2(branch.x, branch.z)
+		line.material_override = rune_mat
+		add_child(line)
 	_add_torch(Vector3(-28.5, ay + 2.8, -74.0), PI / 2)
 	_add_torch(Vector3(-13.5, ay + 2.8, -74.0), -PI / 2)
 	_add_altar_interactable(Vector3(-21.0, ay + 0.2, -74.0))

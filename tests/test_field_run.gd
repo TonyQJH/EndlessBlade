@@ -206,16 +206,38 @@ func _invest() -> void:
 		and after.shield == before.shield + 1 and after.magic == before.magic + 1,
 		"Spend earned points on all four stats; the stored loadout also preserves any existing wound")
 
+# The victory receipt is already committed, but not interactive until
+# the film returns input. Use game time, independent of the display rate.
+func _watch(chapter: String) -> bool:
+	var flow := game.campaign
+	if not _check(flow.film and flow._story == chapter and flow.busy() and not game.hud.visible,
+			"Story owns input: " + chapter):
+		return false
+	var duration := 1.0
+	for shot in flow.film.SCRIPT[chapter]:
+		duration += shot[1]
+	for frame in ceili(duration / root.get_process_delta_time()):
+		if not flow.film:
+			break
+		await process_frame
+	return _check(not flow.film and (flow.lesson != null if chapter == "intro" else game.hud.visible and not flow.busy()),
+		"Story returned control: " + chapter)
+
 # Leave the first windup unanswered to exercise actual wounds. Block once,
-# parry or dodge the rest (giant smashes require the correct side).
+# parry or dodge the rest. Keep this fixed economy replay on its dodge route.
 func _fight() -> void:
 	var c := game.combat
+	var reveal: bool = c.enemy.id == "the_dark_knight" and not game.progression.gatekeeper_known
 	var next := 0
 	var right := true
 	var saw_break := false
 	for frame in 7200:
 		await process_frame
 		if not game._in_combat:
+			if reveal:
+				_check(game.progression.gatekeeper_known and saves.load_slot(0).gatekeeper_known,
+					"The first reply survives a reload")
+				await _watch("gatekeeper")
 			return
 		if c.is_blocking and c.move_resolved:
 			_touch(game.hud.get_shield_rect().get_center(), false)
@@ -234,7 +256,7 @@ func _fight() -> void:
 					continue
 				if c.stats.blocks == 0 and c.current_move.blockable:
 					_touch(game.hud.get_shield_rect().get_center(), true)
-				elif c.current_move.parryable:
+				elif c.current_move.parryable and c.current_move.kind != EBTypes.AttackKind.TITAN_SMASH:
 					_swipe(c.current_move.dir)
 				else:
 					_tap(game.hud._btn_dodge_r if c.current_move.dodge_safe == EBTypes.DodgeSide.RIGHT else game.hud._btn_dodge_l)

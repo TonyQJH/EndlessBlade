@@ -62,7 +62,7 @@ static func _attack(action: String, family: int, line: Vector2) -> StringName:
 		return &"Block_Attack"
 	if action in ["thrust", "exec_stab"]:
 		return &"2H_Melee_Attack_Stab" if staff else &"1H_Melee_Attack_Stab"
-	if staff or (action == "smash" and vertical):
+	if staff:
 		return &"2H_Melee_Attack_Chop" if vertical else &"2H_Melee_Attack_Slice"
 	if family == Family.DUAL_BLADE:
 		return &"Dualwield_Melee_Attack_Slice" if absf(line.y) > 0.5 else &"Dualwield_Melee_Attack_Chop"
@@ -76,7 +76,7 @@ func attack(action: String, family: int, line: Vector2, yaw: float, draw: float,
 		phase: float, recover: float, player: bool, stopped: bool, connected := false) -> void:
 	clip = LIBRARY.get_animation(_attack(action, family, line))
 	var marks: Vector3 = clip.get_meta(&"beats")
-	var cut := action in ["swing", "jump_finisher", "smash"]
+	var cut := action in ["swing", "jump_finisher"]
 	var vertical := absf(line.y) > 0.9
 	# The Knight horizontal is a true right-handed backhand. Follow that
 	# arc in the opposite direction for a forehand, NOT a reflection of
@@ -118,15 +118,10 @@ func attack(action: String, family: int, line: Vector2, yaw: float, draw: float,
 		weight *= 0.40 if player or stopped else 0.65
 		if connected and not stopped:
 			weight *= 0.40
-		if action == "smash":
-			# Keep the massive head down until after the floor beat.
-			weight *= 0.35 * smoothstep(1.62, 2.25, phase)
 	# Short two-hand sword poses have less room between the palms than
 	# a pole. Preserve the motion while keeping the shaft out of the ribs.
 	if family == Family.POLEARM:
 		weight *= 0.64 if draw < 1.0 or phase >= 1.0 else 0.35
-	elif action == "smash" and phase < 1.0:
-		weight *= 0.51
 	edge_weight = weight * (0.57 if cut else 0.38)
 	_sample(yaw, bank)
 	if reverse:

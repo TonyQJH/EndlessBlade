@@ -23,7 +23,7 @@ const BONUS_RATES := {
 }
 const SETTINGS := {
 	"muted": false, "invert_y": false, "large_dodge": false, "subtitles": true,
-	"camera_shake": true, "blood": true, "cinematic_camera": true,
+	"camera_shake": true, "blood": true, "cinematic_camera": true, "parry_assist": true,
 	"music": 100, "effects": 100, "voice": 100,
 }
 
@@ -57,6 +57,13 @@ var deathless_killed: Dictionary = {
 }
 var prologue_completed: bool = false
 var pledged := false
+# The bell resets the guards, not the traveller's memory of the first reply.
+var gatekeeper_known := false
+var return_seen := false
+var king_met := false
+var altar_seen := false
+var vault_opened := false
+var mech_seen := false
 var names_restored := false
 var blade_forged := false
 var _stored_kit := {}
@@ -94,6 +101,12 @@ func reset_new_character() -> void:
 	deathless_killed = {"kuero": false, "gortoel": false, "ealoseum": false}
 	prologue_completed = false
 	pledged = false
+	gatekeeper_known = false
+	return_seen = false
+	king_met = false
+	altar_seen = false
+	vault_opened = false
+	mech_seen = false
 	names_restored = false
 	blade_forged = false
 	_stored_kit.clear()
@@ -534,6 +547,8 @@ func advance_bloodline(defeated_god_king: bool) -> void:
 		if defeated_god_king:
 			god_king_kills += 1
 			unlocked_store_items["wpn_endless_blade"] = true
+		elif not names_restored:
+			return_seen = true
 		bloodline += 1
 	reset_castle_run(bloodline != previous)
 
@@ -582,6 +597,12 @@ func start_new_game_plus() -> void:
 	_stored_loot.clear()
 	names_restored = false
 	pledged = false
+	gatekeeper_known = false
+	return_seen = false
+	king_met = false
+	altar_seen = false
+	vault_opened = false
+	mech_seen = false
 	blade_forged = false
 	# Older saves may record the kill without a separate shop unlock.
 	if god_king_kills > 0:
@@ -664,6 +685,12 @@ func to_dict() -> Dictionary:
 		"deathless_killed": deathless_killed.duplicate(true),
 		"prologue_completed": prologue_completed,
 		"pledged": pledged,
+		"gatekeeper_known": gatekeeper_known,
+		"return_seen": return_seen,
+		"king_met": king_met,
+		"altar_seen": altar_seen,
+		"vault_opened": vault_opened,
+		"mech_seen": mech_seen,
 		"names_restored": names_restored,
 		"blade_forged": blade_forged,
 		"stored_kit": _stored_kit.duplicate(),
@@ -714,6 +741,15 @@ func from_dict(d: Dictionary) -> void:
 	for key in deathless_killed:
 		deathless_killed[key] = is_same(killed.get(key), true)
 	_restore_checkpoint(_saved_dict(d, "castle_state"))
+	# Only infer past chapters when migrating a slot. The cycle number
+	# can later be reset or go negative without erasing a seen scene.
+	var past_gate: bool = not is_negative_bloodline() and ("enc_dark_knight" in castle_state.defeated_rooms or bloodline > 1)
+	gatekeeper_known = is_same(d.get("gatekeeper_known", past_gate or pledged or god_king_kills > 0 or names_restored), true)
+	return_seen = is_same(d.get("return_seen", bloodline > god_king_kills + 1), true)
+	king_met = is_same(d.get("king_met", pledged or return_seen or god_king_kills > 0 or names_restored), true)
+	altar_seen = is_same(d.get("altar_seen", castle_state.get("altar_unlocked", false)), true)
+	vault_opened = is_same(d.get("vault_opened", all_deathless_defeated()), true)
+	mech_seen = is_same(d.get("mech_seen", names_restored), true)
 
 	if d.get("owned_items") is Array:
 		owned_items.clear()

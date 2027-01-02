@@ -74,10 +74,10 @@ func _ready() -> void:
 	_hud.add_child(skip)
 	_battle.add_child(_player)
 	_battle.add_child(_enemy)
-	_enemy.caption.text = "城门守卫"
+	_enemy.caption.text = "暗黑骑士"
 	_battle.draw.connect(_draw_cues)
 	_note.draw.connect(_draw_progress)
-	_label(_note, "刻碑人  ·  城门试剑", 26, UI.GOLD, Vector2.ZERO)
+	_label(_note, "初代先祖  ·  王座初试", 26, UI.GOLD, Vector2.ZERO)
 	_title = _label(_note, "", 64, UI.TEXT, Vector2(0, 52))
 	_title.theme_type_variation = UI.HEADING
 	_hint = _label(_note, "", 31, UI.TEXT, Vector2(0, 164))
@@ -234,7 +234,7 @@ func result(text: String, passed: bool) -> void:
 		_target().self_modulate = Color.WHITE
 	if passed and _step == Step.PROOF:
 		_title.text = "试剑已成"
-		_hint.text = "灰钟又响了。\n去城门找阿禾的下落吧。"
+		_hint.text = "暗黑亲卫已被逼退。\n黄金王座上的不死之王缓缓起身……"
 	var ink := Glyph.COLORS[EBTypes.Element.FIRE] if _step == Step.FIRE else UI.GAIN
 	message(text, ink if passed else UI.LOSS)
 	_battle.queue_redraw()
@@ -293,13 +293,4 @@ func _draw_cues() -> void:
 		_battle.draw_arc(center, radius + 8.0 * wave, 0, TAU, 72, Color(UI.ICE, strength * (0.95 - wave * 0.35)), 3.2, true)
 
 func _draw_path(center: Vector2, wave: float) -> void:
-	# The real parry test is bidirectional. Never suggest a perpendicular
-	# stroke or a tiny, mandatory target over the moving sword.
-	for ink in [Color("#08121cd0"), UI.ICE]:
-		var width := 9.0 if ink != UI.ICE else 4.0
-		var span := Vector2.RIGHT * (142.0 + 12.0 * wave)
-		_battle.draw_line(center - span, center + span, ink, width, true)
-		for side: int in [-1, 1]:
-			var tip := center + span * side
-			var base := tip - Vector2.RIGHT * 25 * side
-			_battle.draw_polyline(PackedVector2Array([base + Vector2.UP * 15, tip, base + Vector2.DOWN * 15]), ink, width, true)
+	Feedback.draw_axis(_battle, center, Vector2.RIGHT * (142.0 + 12.0 * wave))

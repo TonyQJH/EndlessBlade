@@ -101,8 +101,7 @@ func _palm(rig: EBSkinnedRig, target: Basis, lower: Vector3, previous: Basis, dt
 			# On a reverse cut the edge can pass the forearm on either
 			# side. Carry the incoming palm through the crossing instead
 			# of forcing half a turn just to keep the same edge leading.
-			var reverse := direction.x * _sign > 0.36 and rig._pose != "smash" \
-				and (swing or rig.incoming_kind == EBTypes.AttackKind.SLASH)
+			var reverse := direction.x * _sign > 0.36
 			if reverse and guide.dot(z + projected) < 0.0:
 				guide = -guide
 			var t := rig._pose_time / rig._pose_duration
@@ -214,6 +213,13 @@ func _cut_plane(rig: EBSkinnedRig, start: Vector3, upper: Vector3, fore: Vector3
 
 func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 		contact: Vector3, lock: float, plate: bool) -> void:
+	if rig._heaving and rig._transfer and not plate and _sign < 0.0 and lock == 0.0:
+		# Brake the last bit of palm roll with the heavy head. Otherwise
+		# even a stationary shaft can drag the wrist round it at the
+		# maximum cut speed just as the next draw starts.
+		var drawing := rig._pose in ["windup", "stepback"]
+		var gap := rig._pose_time if drawing else rig._pose_duration - rig._pose_time
+		dt *= lerpf(0.18, 1.0, smoothstep(0.0, 0.14, gap))
 	var start := rig._body_joint(_side + "Arm")
 	var joint := rig._body_joint(_side + "ForeArm")
 	var wrist := rig._body_joint(_side + "Hand")
@@ -227,12 +233,15 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 		# The end of the range is reserved for reaching, not the idle grip.
 		var carrying := rig._pose in ["idle", "walk", "run", "withdraw", "hit_react", "staggered"]
 		var effort := 0.67 if carrying else 0.96
-		if rig._pose == "swing" and (_sign > 0) == rig._left_lead:
+		if rig._heaving:
+			effort = 0.63
+		elif rig._pose == "swing" and (_sign > 0) == rig._left_lead:
 			# A free cut should not hold maximum radial deviation for its
 			# entire arc. Let the elbow drive and reserve extension for reach.
 			var reverse := smoothstep(0.0, 0.85, rig._dir_vec(rig._pose_dir).x * _sign)
 			effort = 0.79 - 0.15 * reverse
-		local = _neutral.slerp(local, lerpf(effort, 1.0, lock))
+		var extension := 0.53 if rig._heaving and _sign < 0.0 else 1.0
+		local = _neutral.slerp(local, lerpf(effort, extension, lock))
 	if not reset:
 		local = _limit(_last_local, local, dt * 12.0)
 	var directed := basis * local
@@ -249,7 +258,20 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 		# single bent link. Solve the shoulder/elbow triangle about the
 		# actual contact, so a short blade doesn't force a folded hand.
 		var offset := target.transposed() * (contact - wrist)
-		if not plate and lock > 0.6 and not rig.binding_blades():
+		if rig._heaving:
+			# Keep the same striking surface through the arc. A nearby
+			# shield can catch a long blade closer to its heel.
+			offset = _grip
+			if _sign < 0.0:
+				var base := rig.blade_base.position / rig._body_scale
+				var tip := rig.blade_tip.position / rig._body_scale
+				var edge := base.direction_to(tip)
+				var travel := base.distance_to(tip) * rig._titan.on_edge
+				if rig.guard_target.is_finite():
+					var heel := _grip + base + local * _lower_length
+					travel = clampf(_edge_travel(heel, edge, start.distance_to(contact) + 0.79 * _upper_length), 0.0, travel)
+				offset += base + edge * travel
+		elif not plate and lock > 0.6 and not rig.binding_blades():
 			# Use the visible edge, not the end of an imaginary straight
 			# extension on a hooked blade or axe head.
 			var low := rig.blade_base.position / rig._body_scale
@@ -258,7 +280,7 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 			if hit.distance_squared_to(offset) < 0.0144:
 				# Let a cut meet a little farther down the edge when the
 				# other fighter steps in. Preserve the tip for a thrust.
-				if rig._pose in ["swing", "jump_finisher", "smash"]:
+				if rig._pose in ["swing", "jump_finisher"]:
 					var edge := low.direction_to(high)
 					var heel := _grip + low + local * _lower_length
 					var distance := contact.distance_to(start + upper * _upper_length)
@@ -277,19 +299,34 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 		if not reset and not plate:
 			hint += previous_arm.slide(ray) * _upper_length * 0.67
 		var pole := (hint + out * _upper_length * (0.0 if plate else 0.32)).normalized()
+		if rig._heaving:
+			# A controlled swing of the upper arm keeps the pole on the
+			# outside of the ribs as the wrist rolls under a long haft.
+			var guide := Vector3(0.78 * _sign, -0.93, -0.24)
+			pole = (guide.slide(ray) + hint * 0.32).normalized()
 		if pole.is_zero_approx():
 			pole = out.normalized()
 		var radius := sqrt(maxf(0.0, _upper_length * _upper_length - along * along))
 		var elbow := start + ray * along + pole * radius
 		var aim := rig._shortest_arc_quat(basis * lever, contact - elbow)
-		basis = Basis(Quaternion.IDENTITY.slerp(aim, lock)) * basis
+		if rig._heaving and not reset:
+			# Aim the lever first. Only the roll around it is still free.
+			# Transport the last palm on that axis; a reverse sweep must
+			# never take a half-turn shortcut as it passes the far hip.
+			var fixed := Basis(aim) * basis
+			var carried := Basis(rig._shortest_arc_quat(previous * lever, contact - elbow)) * previous
+			var roll := carried.get_rotation_quaternion().angle_to(fixed.get_rotation_quaternion())
+			fixed = carried.slerp(fixed, minf(1.0, 8.0 * dt / maxf(0.0001, roll)))
+			basis = basis.slerp(fixed, lock)
+		else:
+			basis = Basis(Quaternion.IDENTITY.slerp(aim, lock)) * basis
 		upper = upper.slerp(start.direction_to(elbow), lock).normalized()
 	if rig._is_player and _sign < 0 and rig._pose in ["swing", "jump_finisher"] and not rig.guard_target.is_finite():
 		var plane := _cut_plane(rig, start, upper, basis * local, basis)
 		basis = plane * basis
 		upper = plane * upper
 	var striking := (_sign > 0.0) == rig._left_lead and not plate
-	if striking and lock > 0.6 and rig._pose in ["swing", "jump_finisher", "smash"] \
+	if striking and lock > 0.6 and (rig._pose in ["swing", "jump_finisher"] or rig._heaving) \
 			and (rig._counter_target.is_finite() or rig.guard_target.is_finite()):
 		# At close quarters use a point nearer the heel instead of
 		# folding the elbow through the shoulder. Reorient both links
@@ -306,16 +343,18 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 		var roll := Basis(Quaternion.IDENTITY.slerp(align, smoothstep(0.60, 1.0, lock)))
 		upper = roll * upper
 		basis = roll * basis
-	if not reset and lock < 0.999:
+	var releasing := rig._heaving and rig._pose in ["smash", "bash", "charge"] \
+		and rig._pose_time > rig._impact_time() + 0.04
+	if not reset and (lock < 0.999 or releasing):
 		var change := previous.get_rotation_quaternion().angle_to(basis.get_rotation_quaternion())
-		var limit := dt * (25.0 + 13.0 * lock)
+		var limit := dt * (16.0 if releasing else 25.0 + 13.0 * lock)
 		basis = previous.slerp(basis, minf(1.0, limit / maxf(0.0001, change)))
 	lower = basis * local
-	if lock < 0.999:
+	if lock < 0.999 or releasing:
 		if not leading_elbow:
 			upper = _bend(upper, lower)
 		if not reset:
-			upper = _limit(previous_arm, upper, (21.0 + 11.0 * lock) * dt)
+			upper = _limit(previous_arm, upper, (16.0 if releasing else 21.0 + 11.0 * lock) * dt)
 	# The closing bind tracks the partner before the actual strike.
 	# Keep guiding the elbow as the two swords approach one another.
 	if not reset and not leading_elbow and (lock < 0.999 or rig._last_weight > 0.0):
@@ -355,6 +394,29 @@ func solve(rig: EBSkinnedRig, target: Basis, transport: Basis, dt: float,
 			var support := rig._support
 			arm = support.incline(arm, (support.floor_y + 0.032 * support.height - support.up.dot(start)) / _upper_length, 0)
 		upper = arm
+	var heavy := rig.archetype == EBTypes.EnemyArchetype.HEAVY_SHIELD \
+		and rig._pose in ["swing", "windup", "bash", "stepback", "charge"]
+	if _sign < 0 and (rig._heaving or heavy):
+		# As the tool is levered off stone, constrain the entire forearm
+		# and weapon, not just the tip marker or the impact effect.
+		var up := rig._model_pivot.basis.y.normalized()
+		var elbow := start + upper * _upper_length
+		var clearance := 0.072
+		if heavy:
+			if rig._weapon_key == "boss_war_hammer":
+				clearance = 0.20
+			if rig._pose == "swing" and EBTypes.same_axis(rig._pose_dir, EBTypes.Dir8.RIGHT):
+				clearance += 0.44 * smoothstep(1.0, 1.6, rig._pose_time / rig._impact_time())
+		var height := (clearance - rig._model_pivot.position.y) / rig._body_scale
+		var point := basis * (_grip + local * _lower_length + rig.blade_tip.position / rig._body_scale)
+		var gap := height - elbow.dot(up)
+		if point.dot(up) < gap:
+			var lift := asin(clampf(gap / point.length(), -1.0, 1.0))
+			var horizontal := point.slide(up).normalized()
+			if not horizontal.is_zero_approx():
+				var correction := Basis(rig._shortest_arc_quat(point, horizontal * cos(lift) + up * sin(lift)))
+				basis = correction * basis
+				lower = basis * local
 	_write(rig, upper, lower, basis, transport, 1.0 if reset else dt)
 	_last_local = local
 	_last = basis

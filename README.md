@@ -1,19 +1,31 @@
 # ⚔️ EndlessBlade（永劫之刃）
 
-灰钟每响一次，死去的守卫就会重新站起，活人却忘记了自己的至亲。你是一名刻碑匠，城里只剩你记得妹妹阿禾的名字。
+黄金高塔盘踞荒原千年。初代先祖孤身闯入云巅王座，倒在不死之王的永劫之刃下。二十年后，血脉后裔紧握家传之剑立于城门吊桥之外——每代血誓远征，背后却埋藏着远古文明的全息星图、白色方尖碑与七座重生培养舱的秘密。
 
-**灰钟城 · Godot 4.8 单机 3D 动作 RPG**　[本地试玩](#本地试玩) · [开场动画](docs/screenshots/m4/prologue.mp4) · [下井与沉渠客实战](docs/screenshots/m4/waterway.mp4) · [钟楼、升梯与断钟台](docs/screenshots/m4/towers.mp4) · [三端构建](docs/BUILD.md) · [素材与授权](assets/ASSETS_CREDITS.md)
+**黄金高塔 · Godot 4.8 单机 3D 动作 RPG**　[本地试玩](#本地试玩) · [十二章过场总览](docs/screenshots/m4/bloodline-cutscenes.png) · [全新城堡地标](docs/screenshots/m4/citadel-landmarks.png) · [王座四阶段跃下](docs/screenshots/m4/king-throne-leap.png) · [四场原速实战](docs/screenshots/m4/giant-duels.mp4) · [三端构建](docs/BUILD.md) · [素材与授权](assets/ASSETS_CREDITS.md)
 
-![灰钟城游戏实拍：标题、姓名木牌、绳降与开箱](docs/screenshots/m4/journey.webp)
+![全新哥特高塔六大地标实拍：吊桥双塔、列柱庭院、雕刻石梯、彩窗王座殿、方尖碑圆阵与七座重生培养舱](docs/screenshots/m4/citadel-landmarks.png)
 
 ## 开发进度
 
-**2027-01-02 · 本地试玩版**。新档从[起名](docs/screenshots/m4/name.webp)开始，序章和[攻防练习](docs/screenshots/m4/lesson.webp)均可跳过。整备菜单的「旅程」可[看路线](docs/screenshots/m4/chart.webp)、重练、更名和选择周目。普通探索和试炼使用独立账本。
+**2027-01-02 · 本地试玩版**。新档从[起名](docs/screenshots/m4/name.webp)开始，先祖闯入黄金王座直面不死之王与暗黑骑士，进入**暗黑骑士王座实战教学**，完成后衔接王座处决与「二十年后 · 第 1 代血脉」抵达城门（序章和教学均可跳过）。整备菜单的「旅程」可[看路线](docs/screenshots/m4/chart.webp)、重练、更名、逐章回看已解锁的 12 段过场，并切换负轮回与 NG+。普通探索和试炼使用独立账本。
 
-- **城堡**：每轮 20 个战点、50 个交互点。想绕过长桥，去雕像庭院东侧的钟楼；想先走井道，西墙缺口通往水闸和返城矿道。可从王座厅返回升降厅。[支路与新场景](docs/screenshots/m4/roads.webp)
-- **战斗**：怒气必杀每场一次；[画符](docs/screenshots/m4/drawing.webp)时来招慢两成，仍会被打断。怪物生命随人物等级成长。42 份对手档案，含 7 名新增守卫，各有武器、招式与声线。[招式与出场清单](docs/m35-opponents.txt) · [持械与走跑](docs/screenshots/m4/motion.webp) · [动作数据来源](assets/motion/SOURCES.md)
-- **成长**：146 件装备都有解锁路径。挑战三道封印、机房双首领、负轮回与 NG+。铁匠铺将买入、买入并装备、卖出、穿戴、精通与操作失败分开反馈。[音效试听](docs/screenshots/m4/workshop.mp3)
-- **验证**：[从命名到 NG+ 的 19 胜回放、21 站试炼与复测入口](docs/ASH_BELL.md)。模拟输入与固定时间步不能证明真机手感或持续帧率。[尚需验收](TODO.md#pre-m4)
+![十二章「血脉复仇 + 古科技反转」实景 3D 过场：王座对峙、先祖处决、全息星图反转、方尖碑插剑解封、零号机甲空降与叛誓先祖现身](docs/screenshots/m4/bloodline-cutscenes.png)
+
+**不死之王王座坐姿与四阶段跃下**：全身骨骼驱动坐姿起身、蓄力深蹲、高抛物线腾空劈跃（带实时冷蓝 3D 刀光）、英雄重砸落地与冲击波震屏；零号机甲空降、祭坛双手插剑、王座处决与真结局斩断七座重生培养舱均已重做为实景骨骼演出。
+
+![不死之王从黄金王座坐姿起身、蓄力、腾空劈跃到重砸落地的四阶段连续帧](docs/screenshots/m4/king-throne-leap.png)
+
+**接巨人的横扫**：看到双向箭头，顺着线往任意一侧短划。举过头顶的重砸不能招架，红光时往侧面闪。默认开启[宽松招架](docs/screenshots/m4/assist.webp)，关闭后恢复原时机、角度和划距。精准招架要求不变。
+
+[四场原速实战](docs/screenshots/m4/giant-duels.mp4) · [零号机甲落地实拍](docs/screenshots/m4/cutscene-mech-slam.png) · [全息星图](docs/screenshots/m4/cutscene-hologram.png) · [动作与输入复测](docs/ASH_BELL.md#giants)
+
+![长桥横扫提示与压身闪避、地牢魔像举锤与招架破防](docs/screenshots/m4/giants.webp)
+
+- **城堡**：每轮 20 个战点、50 个交互点。已重构护城溪流与吊桥双箭塔门楼、列柱雕像庭院、三跨深渊石拱长桥、雕刻石梯、圆形深井中庭、彩绘花窗黄金王座殿、白色方尖碑圆阵与七座发光培养舱组成的古科技重生密室。支持东廊钟楼、枯井地牢与西渠双捷径绕行。[支路与新场景](docs/screenshots/m4/roads.webp)
+- **战斗**：怒气必杀每场一次；[画符](docs/screenshots/m4/drawing.webp)时来招慢两成，仍会被打断。拼刀连点实时角力推进并附带微震、火花与胜出突刺；重击/强击/终极三段连击配色与冲击层级分明。怪物生命随人物等级成长，42 份对手档案各有武器、招式与声线。[招式与出场清单](docs/m35-opponents.txt) · [持械与走跑](docs/screenshots/m4/motion.webp) · [动作数据来源](assets/motion/SOURCES.md)
+- **成长**：146 件装备都有解锁路径。白色方尖碑插剑解封三间魂匣封室，挑战零号机甲与叛誓先祖连战、负轮回与 NG+。铁匠铺将买入、买入并装备、卖出、穿戴、精通与操作失败分开反馈。[音效试听](docs/screenshots/m4/workshop.mp3)
+- **验证**：`50 / 50` 套回归、`40,883` 项基线检查与 `32 / 32` 组（30/60/120 fps）回放全部通过。[从命名到 NG+ 的 19 胜回放、21 站试炼与复测入口](docs/ASH_BELL.md)。模拟输入与固定时间步不能证明真机手感或持续帧率。[尚需验收](TODO.md#pre-m4)
 
 ![实机截帧：沉渠客叫阵、画符、必杀后的“本场已用”和末段实景换场](docs/screenshots/m4/duel.webp)
 
@@ -37,7 +49,7 @@
 
 ### 特写时还能闪避和招架吗？
 
-可以。镜头先拍清盾沿、膝盖、锤头或发力手，在蓄力最后 **160 毫秒**回到稳定的肩后视角。闪开后再跟主角侧身，点中蓝圈则跟进到突刺落点。想固定读招视角，可在[设置 → 声音与操作](docs/screenshots/m35/ui/voice-settings.webp)关闭「战斗特写」，不影响「打击震屏」。
+可以。镜头先拍清盾沿、膝盖、锤头或发力手，在可以招架时回到稳定的肩后视角。闪开后再跟主角侧身，点中蓝圈则跟进到突刺落点。想固定读招视角，可在[设置 → 声音与操作](docs/screenshots/m4/assist.webp)关闭「战斗特写」，不影响「打击震屏」。
 
 ![黑铁魔像举锤、卫兵盾撞、主角闪后突刺、不死之王第三阶段举剑](docs/screenshots/m35/duel-action-shots.webp)
 

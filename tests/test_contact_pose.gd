@@ -41,7 +41,8 @@ func _run() -> void:
 		actor.duel_opponent_height = EBSkinnedRig.PLAYER_HEIGHT
 		_idle(actor, id)
 		surfaces[Contact.surface(actor, Zone.TORSO)] = true
-		if id in ["iron_guard", "assassin", "horned_guardian", "iron_warden", "iron_golem"]:
+		if id in ["iron_guard", "assassin", "horned_guardian", "iron_warden"] \
+				or enemy.archetype == EBTypes.EnemyArchetype.GIANT_TITAN:
 			_reactions(actor, id)
 			_handoff(actor, enemy.chains[0], id)
 		actor.free()

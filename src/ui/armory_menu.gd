@@ -49,7 +49,7 @@ const OPTIONS := {
 	"muted": "静音", "subtitles": "对白字幕",
 	"invert_y": "反转视角 Y 轴", "large_dodge": "加大闪避按钮",
 	"camera_shake": "打击震屏", "blood": "血液飞溅",
-	"cinematic_camera": "战斗特写",
+	"cinematic_camera": "战斗特写", "parry_assist": "宽松招架",
 }
 const GOLD := Readout.GOLD
 const MUTED := Readout.QUIET
@@ -929,7 +929,7 @@ func _update_store_actions() -> void:
 					if boss.item == id:
 						state = "仅预览 · 封印祭坛击败%s后获得" % boss.name
 						break
-			"ng_plus": state = "仅预览 · 解放灰钟后在「旅程」开启 NG+"
+			"ng_plus": state = "仅预览 · 通关重生密室后在「旅程」开启 NG+"
 			"dark_neg10": state = "仅预览 · 在「旅程」逆行至负十轮"
 			_: state = "暂未开放"
 	elif _prog.gold < item.cost:

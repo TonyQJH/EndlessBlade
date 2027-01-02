@@ -15,7 +15,7 @@ const VAULTS := {
 	"kuero": ["灰烬封室", -43.5, Color("#ff7548")],
 	"gortoel": ["惊雷封室", -28.5, Color("#a79aff")],
 	"ealoseum": ["长夜封室", -13.5, Color("#52d7cb")],
-	"zero_mech": ["灰钟机房", 1.5, Color("#ffdd93")],
+	"zero_mech": ["重生密室", 1.5, Color("#4cebc2")],
 }
 const ARENA := Vector3(0, 25, -146)
 const M := preload("res://src/world/materials_lib.gd")
@@ -78,6 +78,25 @@ static func _bell(c: EBCastleMap, rim: Vector3, scale: float) -> void:
 		node.material_override = band[4]
 		c.add_child(node)
 	_ornament(c, rim + Vector3.UP * 3.6 * scale, Vector3(4.1, 0.28, 0.42) * scale, M.dark_wood())
+	# Half of the old sluice chain is now the bell pull. Alternate the
+	# links in one mesh so they read in silhouette from either staircase.
+	var chain := SurfaceTool.new()
+	chain.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var link := TorusMesh.new()
+	link.inner_radius = 0.082
+	link.outer_radius = 0.14
+	link.rings = 16
+	link.ring_segments = 8
+	for i in 7:
+		var frame := Basis(Vector3.UP, PI * (0.13 + 0.5 * (i % 2))) * Basis(Vector3.RIGHT, PI * 0.5)
+		frame = frame.scaled(Vector3(1.0, 1.54, 1.0))
+		chain.append_from(link, 0, Transform3D(frame, Vector3.DOWN * (0.285 * i)))
+	var pull := MeshInstance3D.new()
+	pull.mesh = chain.commit()
+	pull.position = rim
+	pull.scale = Vector3.ONE * scale
+	pull.material_override = iron
+	c.add_child(pull)
 
 static func _runner(c: EBCastleMap, center: Vector3, length: float, color: Color) -> void:
 	var carpet := M.cloth_banner(color)
@@ -192,6 +211,15 @@ static func cistern(c: EBCastleMap, p: EBProgression) -> void:
 		c._flanks(pos, 2.8, 8.1, 5.6, wall)
 		c._add_portcullis("gate_sluice" if row == 0 else "gate_crypt", pos, 5.6, 4.85, p)
 		_seal(c, pos + Vector3(0, 5.45, 1.0), 0.57, Color("#77dcef"))
+		# The upstream survey continues through both gates. Chalk is
+		# painted on the masonry and doesn't add an interaction target.
+		var chalk := M.emissive_mat(Color("#db9b63"), 0.56)
+		var mark := pos + Vector3(-4.42, 1.38, 0.51)
+		_ornament(c, mark, Vector3(1.68, 0.036, 0.016), chalk, 0.024)
+		_ornament(c, mark + Vector3.UP * 0.39, Vector3(0.052, 0.67, 0.016), chalk, -0.06)
+		for sign_x: float in [-1, 1]:
+			_ornament(c, mark + Vector3(sign_x * 0.14 + 0.02, 0.59, 0.005),
+				Vector3(0.052, 0.44, 0.018), chalk, sign_x * 0.74)
 	for spec in [["enc_sluice", "西渠水闸", -21, "gate_sluice"], ["enc_ossuary", "白骨回廊", -37, "gate_crypt"],
 			["enc_cistern", "蓄水厅", -51, ""]]:
 		c._add_enemy(spec[0], watch(spec[0], p), spec[1], Vector3(-31, y, spec[2]),
@@ -274,9 +302,116 @@ static func depths(c: EBCastleMap, p: EBProgression) -> void:
 					_ornament(c, base + Vector3.UP * h, Vector3(0.89, 0.19, 1.47), M.dark_gold())
 				c._spawn_prop("banner", base + Vector3.LEFT * side * 0.45 + Vector3.UP * 2.65, 2.54, -PI * side / 2, color)
 		c._add_firelight(Vector3(x, -0.9, -109.8), color, 3.8, 12)
-		_bell(c, Vector3(x, y + 3.0, -114.76), 1.0)
+		if id == "zero_mech":
+			_rebirth_pods(c, Vector3(x, y, -108.5), p.names_restored)
+		else:
+			_bell(c, Vector3(x, y + 3.0, -114.76), 1.0)
 		c._add_enemy("enc_deep_" + id, id, info[0], Vector3(x, y, -107.0), 0.0, "", p)
 	c._solid_box(Vector3(9, -1.45, -107.3), Vector3(0.72, 7.1, 18.6), wall)
+
+## Seven dormant cloning pods lining the Rebirth Chamber. Placed along the
+## back and outer walls so the combat lane stays clear; dim after true ending.
+static func _rebirth_pods(c: EBCastleMap, center: Vector3, darkened: bool) -> void:
+	var bank := Node3D.new()
+	bank.name = "RebirthPods"
+	c.add_child(bank)
+	var iron := M.forged_iron()
+	var gold := M.dark_gold()
+	var fluid := StandardMaterial3D.new()
+	fluid.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fluid.albedo_color = Color("#11282888") if darkened else Color("#36f0b958")
+	fluid.emission_enabled = not darkened
+	fluid.emission = Color("#34f0bc")
+	fluid.emission_energy_multiplier = 1.65
+	fluid.roughness = 0.14
+	fluid.metallic = 0.12
+	var core_mat := M.emissive_mat(Color("#243336") if darkened else Color("#4cf5cb"), 0.25 if darkened else 2.2)
+	var hull_mat := StandardMaterial3D.new()
+	hull_mat.albedo_color = Color("#705c38")
+	hull_mat.metallic = 0.85
+	hull_mat.roughness = 0.34
+	var spots := [
+		Vector3(-3.8, 0.0, -6.1), Vector3(0.0, 0.0, -6.5), Vector3(3.8, 0.0, -6.1),
+		Vector3(-5.3, 0.0, -2.5), Vector3(5.3, 0.0, -2.5),
+		Vector3(-5.3, 0.0, 2.5), Vector3(5.3, 0.0, 2.5),
+	]
+	for idx in spots.size():
+		var at: Vector3 = center + spots[idx]
+		var pod := Node3D.new()
+		pod.position = at
+		bank.add_child(pod)
+		# Heavy base & upper collar
+		for y_cap: float in [0.22, 3.62]:
+			var cap := MeshInstance3D.new()
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.72
+			cyl.bottom_radius = 0.78 if y_cap < 1.0 else 0.72
+			cyl.height = 0.44
+			cyl.radial_segments = 16
+			cap.mesh = cyl
+			cap.position.y = y_cap
+			cap.material_override = iron
+			pod.add_child(cap)
+			var ring := MeshInstance3D.new()
+			var torus := TorusMesh.new()
+			torus.inner_radius = 0.69
+			torus.outer_radius = 0.76
+			torus.rings = 20
+			torus.ring_segments = 6
+			ring.mesh = torus
+			ring.position.y = y_cap + (0.20 if y_cap < 1.0 else -0.20)
+			ring.material_override = gold
+			pod.add_child(ring)
+		# Glowing bio-stasis glass cylinder
+		var tube := MeshInstance3D.new()
+		var glass := CylinderMesh.new()
+		glass.top_radius = 0.61
+		glass.bottom_radius = 0.61
+		glass.height = 3.05
+		glass.radial_segments = 18
+		tube.mesh = glass
+		tube.position.y = 1.92
+		tube.material_override = fluid
+		tube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pod.add_child(tube)
+		# Dormant golden silhouette suspended inside the stasis fluid
+		var body := MeshInstance3D.new()
+		var torso := CapsuleMesh.new()
+		torso.radius = 0.24
+		torso.height = 1.56
+		body.mesh = torso
+		body.position.y = 1.88
+		body.material_override = hull_mat
+		pod.add_child(body)
+		var crown := MeshInstance3D.new()
+		var head := SphereMesh.new()
+		head.radius = 0.165
+		crown.mesh = head
+		crown.position.y = 2.80
+		crown.material_override = gold
+		pod.add_child(crown)
+		# Vertical energy conduit bar + floor trace back to center
+		_ornament(c, at + Vector3(0, 4.9, 0), Vector3(0.24, 2.2, 0.24), iron)
+		var trace := at.direction_to(center)
+		var dist := at.distance_to(center)
+		var strip := MeshInstance3D.new()
+		var line := BoxMesh.new()
+		line.size = Vector3(0.09, 0.016, maxf(0.5, dist - 1.2))
+		strip.mesh = line
+		strip.position = at.lerp(center, 0.5) + Vector3.UP * 0.014
+		strip.rotation.y = atan2(trace.x, trace.z)
+		strip.material_override = core_mat
+		bank.add_child(strip)
+	if not darkened:
+		c._add_firelight(center + Vector3(0, 2.2, -4.6), Color("#46f2c4"), 3.6, 13.0)
+	# Central power spine behind the throne-replica pod
+	var spine := MeshInstance3D.new()
+	var spine_box := BoxMesh.new()
+	spine_box.size = Vector3(0.32, 4.8, 0.32)
+	spine.mesh = spine_box
+	spine.position = center + Vector3(0, 2.4, -7.25)
+	spine.material_override = core_mat
+	bank.add_child(spine)
 
 static func rooftop(c: EBCastleMap) -> void:
 	# A separate walkable set for the last third of the throne duel.

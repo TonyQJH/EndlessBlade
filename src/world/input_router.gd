@@ -20,6 +20,7 @@ signal rune_stroke_finished(points: PackedVector2Array)
 signal shield_hold_changed(active: bool)
 
 var mode: int = Mode.EXPLORE
+var duel: EBCombatEngine
 var move_vector: Vector2 = Vector2.ZERO
 var is_sprinting: bool = false
 
@@ -203,6 +204,11 @@ func _track_return(pos: Vector2) -> void:
 		_swipe_start = _tip
 		_commit_drag(pos)
 
+func _is_swipe(pos: Vector2) -> bool:
+	if duel:
+		return duel.classify_swipe(_swipe_start, pos).valid
+	return EBGestureDetector.classify_swipe(_swipe_start, pos).valid
+
 func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 	var is_touch := event is InputEventScreenTouch or event is InputEventScreenDrag
 	if not is_touch and not (event is InputEventMouseMotion or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT)):
@@ -235,13 +241,13 @@ func _handle_combat(event: InputEvent, from_shield: bool = false) -> void:
 	if motion:
 		# Fire at the same displacement as a released slash, including a
 		# slide out of the shield. A second finger must remain cancellable.
-		if _shield_finger == -1 and EBGestureDetector.classify_swipe(_swipe_start, pos).valid:
+		if _shield_finger == -1 and _is_swipe(pos):
 			_commit_drag(pos)
 	else:
 		_swipe_finger = -1
 		if event.is_canceled():
 			return
-		if EBGestureDetector.classify_swipe(_swipe_start, pos).valid:
+		if _is_swipe(pos):
 			combat_swipe.emit(_swipe_start, pos)
 		else:
 			combat_tap.emit(pos)

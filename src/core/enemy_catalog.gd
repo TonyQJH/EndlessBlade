@@ -72,6 +72,8 @@ static func make_move(
 	var is_body: bool = kind == EBTypes.AttackKind.BASH or kind == EBTypes.AttackKind.KICK
 	var is_giant: bool = kind == EBTypes.AttackKind.TITAN_SMASH
 	var is_charge: bool = kind == EBTypes.AttackKind.STEPBACK_CHARGE
+	var blockable := bool(extra.get("blockable", not is_body and not is_charge))
+	var sweep := is_giant and blockable and dir in [D.LEFT, D.RIGHT]
 	return {
 		"dir": dir,
 		"angle": EBTypes.dir_to_angle(dir),
@@ -80,8 +82,8 @@ static func make_move(
 		"active": active,
 		"recovery": recovery,
 		"damage_mult": damage_mult,
-		"parryable": bool(extra.get("parryable", not is_body and not is_giant and not is_charge)),
-		"blockable": bool(extra.get("blockable", not is_body and not is_charge)),
+		"parryable": bool(extra.get("parryable", not is_body and not is_charge and (not is_giant or sweep))),
+		"blockable": blockable,
 		"dodgeable": bool(extra.get("dodgeable", true)),
 		"dodge_safe": dodge_safe,
 		"clash_chance": float(extra.get("clash_chance", 0.28 if kind == EBTypes.AttackKind.SLASH else 0.0)),
@@ -427,7 +429,7 @@ static func _profile(enemy_id: String, bloodline: int, god_king_kills: int, play
 					make_move(EBTypes.Dir8.DOWN, EBTypes.AttackKind.SLASH, 0.48, 0.20, 0.26, 1.3, EBTypes.DodgeSide.EITHER, {"element": E.DARK}),
 				],
 			]
-			e = _pack(enemy_id, "最后的刻名人", "Last Engraver", A.SWORD_SHIELD, lv,
+			e = _pack(enemy_id, "叛誓先祖", "Fallen Ancestor", A.SWORD_SHIELD, lv,
 				maxi(1200, lv * 110), 90 + lv * 5, E.DARK, [E.DARK], chains, 180000, 80000, true, "#2e1f3a")
 			e["is_true_final_boss"] = true
 		_:

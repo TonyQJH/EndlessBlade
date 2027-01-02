@@ -9,6 +9,7 @@ const COLD := Color("#80c9ff")
 static var _fonts: Dictionary[bool, FontFile] = {}
 var eye := Camera3D.new()
 var hero := EBSkinnedRig.new()
+var cast: Array[EBSkinnedRig] = []
 var key := OmniLight3D.new()
 var edge := OmniLight3D.new()
 var fill := OmniLight3D.new()
@@ -57,6 +58,11 @@ func setup(game: Node, overlay: CanvasLayer) -> void:
 	_director.set_process(false)
 	_mask(_director, false) # The follow camera has its own moving rim light.
 	_mask(game.player_rig, false)
+	if is_instance_valid(game._active_enemy_rig):
+		_mask(game._active_enemy_rig, false)
+	var live_pods := game.castle.get_node_or_null("RebirthPods") as Node3D
+	if live_pods:
+		_mask(live_pods, false)
 	_mask(game.castle, true) # The workbench can have hidden the world.
 	for node in game.castle.get_children():
 		if node is DirectionalLight3D:
@@ -100,6 +106,69 @@ func setup(game: Node, overlay: CanvasLayer) -> void:
 	grade.material = veil
 	overlay.add_child(grade)
 
+## Keep the title portrait's automatic idle, but give the film sole
+## ownership of its doubles' clocks, including a skipped or very long frame.
+func costume(equipped: Dictionary, final_cut: bool) -> void:
+	var kit := equipped.duplicate()
+	if final_cut:
+		kit[EBTypes.EquipSlot.WEAPON] = "wpn_endless_blade"
+	hero.apply_player_loadout(kit)
+	hero.set_process(false)
+	cast.append(hero)
+
+func extra(id: String, tint := "#ffffff", height := 1.0) -> EBSkinnedRig:
+	var actor := EBSkinnedRig.new()
+	if EBAssetRegistry.CHARACTERS.has(id):
+		actor.build(EBTypes.EnemyArchetype.SWORD_SHIELD, tint, "", true, id, "", "", height)
+		if id == "captain":
+			EBSkinnedRig.Fit.relax_hands(actor._char_instance)
+		actor._has_shield = false
+	else:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 72
+		actor.apply_enemy_style(EBEnemyCatalog.build_enemy(id, 1, 0, 1, rng))
+		if id == "iron_guard":
+			# The guard and the father use the same underlying captain mesh.
+			# Don't let the guard wear the father's face.
+			actor._mount_helmet("great_helm", Color("#888d9b"), Color.TRANSPARENT)
+	add_child(actor)
+	actor.set_process(false)
+	actor.hide()
+	cast.append(actor)
+	return actor
+
+func disarm(actor: EBSkinnedRig, at: Vector3) -> void:
+	# Only the stand-in's meshes leave its sockets. Its empty hands still
+	# carry the measured grip transforms used by the two-person exchange.
+	var plate := actor._shield_holder_l
+	var blade := actor._weapon_holder_r
+	plate.reparent(self, false)
+	blade.reparent(self, false)
+	plate.rotation = Vector3(-PI / 2, -0.31, 0.0)
+	plate.position = at + Vector3(0.83, 0.058, 0.83)
+	blade.rotation = Vector3(-PI / 2, 0.94, 0.0)
+	blade.position = at + Vector3(0.39, 0.054, 0.96)
+
+func cut() -> void:
+	for actor in cast:
+		actor.hide()
+		actor.socket_shield_l.hide()
+		actor.socket_weapon_r.hide()
+	veil.set_shader_parameter("rain", 0.0)
+	veil.set_shader_parameter("dawn", 0.0)
+	veil.set_shader_parameter("toll", 0.0)
+	veil.set_shader_parameter("fire", 0.34)
+	fill.light_energy = 0.0
+
+func place(actor: EBSkinnedRig, at: Vector3, yaw := 0.0, pose := "idle", armed := false) -> void:
+	actor.position = at
+	actor.rotation = Vector3.UP * yaw
+	actor.show()
+	actor.socket_weapon_r.visible = armed
+	actor.socket_shield_l.visible = armed and actor._has_shield
+	actor.play_pose(pose, 1.0)
+	actor.advance_pose(0.0 if pose == "death" else 0.22)
+
 func _mask(node: Node3D, value: bool) -> void:
 	if node.visible != value:
 		_visibility[node] = node.visible
@@ -126,6 +195,10 @@ func _exit_tree() -> void:
 func frame(from: Vector3, subject: Vector3, lens: float, x := 0.5, blur := 0.0, roll := 0.0) -> void:
 	var view := get_viewport().get_visible_rect().size
 	var aspect := view.aspect()
+	if not cast.is_empty() and aspect < 1.62:
+		# A little extra headroom on tablets keeps both hands in the
+		# lateral exchanges. The title already frames its own portrait.
+		lens = rad_to_deg(2.0 * atan(tan(deg_to_rad(0.5 * lens)) * 1.62 / aspect))
 	eye.fov = lens
 	eye.look_at_from_position(from, subject)
 	eye.rotate_object_local(Vector3.UP, atan((x * 2.0 - 1.0) * aspect * tan(deg_to_rad(lens * 0.5))))

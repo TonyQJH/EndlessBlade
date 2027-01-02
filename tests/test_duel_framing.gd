@@ -215,16 +215,25 @@ func _check_recovery(move: Dictionary, errors: Array[String]) -> void:
 	rig.begin_strike(move)
 	var impact := rig._impact_time()
 	Sample._advance(rig, impact)
-	director.follow_missed_smash()
+	var at_contact := rig.blade_tip.global_position
+	var vertical: bool = move.dir == EBTypes.Dir8.DOWN
+	if vertical:
+		director.follow_missed_smash()
 	var landing := impact * EBSkinnedRig.SLAM_LANDING
 	for i in ceili((landing - impact) * 60):
 		rig.advance_pose(1.0 / 60)
 		director._process(1.0 / 60)
-	var floor_hit := rig.blade_tip.global_position
-	floor_hit.y = rig.global_position.y + 0.05
-	if not camera.is_position_in_frustum(floor_hit):
-		errors.append("stage %d smash %d floor outside frame: %s" % [
-			director.duel_stage, move.dir, camera.unproject_position(floor_hit) / Vector2(view.size)])
+	var head_pos := rig.blade_tip.global_position
+	var height := head_pos.y - rig.global_position.y
+	if vertical:
+		if height < 0 or height > 0.36 or not camera.is_position_in_frustum(head_pos):
+			errors.append("stage %d drop height %.2f, projection %s" % [
+				director.duel_stage, height, camera.unproject_position(head_pos) / Vector2(view.size)])
+	else:
+		var width := (head_pos - at_contact).dot(rig.global_basis.x) * (1 if move.dir == EBTypes.Dir8.RIGHT else -1)
+		if height < 0.76 or width < 0.50 or not camera.is_position_in_frustum(head_pos):
+			errors.append("stage %d sweep %d moved %.2f m, height %.2f, projection %s" % [
+				director.duel_stage, move.dir, width, height, camera.unproject_position(head_pos) / Vector2(view.size)])
 	# At release the old hammer snapped back towards the camera and hid
 	# the entire face. Probe that interval before the next windup.
 	for i in ceili((rig._pose_duration - rig._pose_time) * 60):

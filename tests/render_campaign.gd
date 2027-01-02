@@ -46,7 +46,10 @@ func _run() -> void:
 	f.title._commit(false)
 	var seen := {}
 	if not _quick:
-		for frame in 2700:
+		var length := 1.0
+		for shot in f.film.SCRIPT.intro:
+			length += shot[1]
+		for frame in ceili(length / root.get_process_delta_time()):
 			await _advance()
 			if not f.film:
 				break
@@ -57,10 +60,22 @@ func _run() -> void:
 	else:
 		f.skip()
 	await _advance(64)
-	_expect(f.lesson != null, "Title leads into the lesson")
+	_expect(f.lesson != null, "Title leads into the Dark Knight lesson")
 	_mark("lesson")
 	f.skip()
-	await _advance(32)
+	await _advance(10)
+	if not _quick:
+		f.play("sacrifice", true)
+		var sac_seen := {}
+		for frame in 1400:
+			await _advance()
+			if not f.film:
+				break
+			var key := f.film.shot
+			if not sac_seen.has(key) and f.film.shot_time >= 0.54 * f.film.duration:
+				sac_seen[key] = true
+				_mark("sacrifice-" + key)
+	await _advance(28)
 	_mark("gate")
 	_expect(game._can_explore() and game.progression.slot_name == "照夜", "Name and control returned")
 	var menu := game.hud.armory_menu
@@ -112,6 +127,7 @@ func _run() -> void:
 	p.castle_state.defeated_rooms = ["enc_entry_guard", "enc_balcony1", "enc_bell_low", "enc_bell_high", "enc_cistern",
 		"enc_elevator_golem", "enc_dark_knight", "gate_entry", "gate_gallery", "gate_chime", "gate_belfry"]
 	p.god_king_kills = 1
+	p.gatekeeper_known = true
 	game.castle.build_castle(p)
 	await _advance(3)
 	await _pose_at(Vector3(13.0, 0.10, -35.0), "bell_walk")
@@ -147,13 +163,25 @@ func _run() -> void:
 	await _advance(40)
 	_mark("altar")
 	game.hud._altar_action.pressed.emit()
-	await _advance(154)
+	if not _quick:
+		var altar_seen := {}
+		for frame in 800:
+			await _advance()
+			if not f.film:
+				break
+			var key := f.film.shot
+			if not altar_seen.has(key) and f.film.shot_time >= 0.56 * f.film.duration:
+				altar_seen[key] = true
+				_mark("altar-" + key)
+	else:
+		f.skip()
+		await _advance(12)
 	_expect(p.has_endless_blade(), "Two-route forge works")
 	await _pose_at(Vector3(-21.0, -4.9, -84.7), "choir")
 	await _advance(22)
 	_mark("choir")
 	await _advance(29)
-	await _pose_at(Vector3(-28.5, -4.9, -100.1), "vault_gortoel")
+	await _pose_at(Vector3(1.5, -4.9, -101.2), "vault_zero_mech")
 	await _advance(35)
 	_mark("vault")
 	await _advance(35)

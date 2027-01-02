@@ -60,7 +60,7 @@ enum AttackKind {
 	SLASH = 0,           # Parryable, blockable, dodgeable
 	BASH = 1,            # Shield bash / punch (unblockable, unparryable -> dodge)
 	KICK = 2,            # Body kick (unblockable, unparryable -> dodge)
-	TITAN_SMASH = 3,     # 15-ft Titan heavy smash (unparryable, directional dodge)
+	TITAN_SMASH = 3,     # Side sweeps can be deflected. Overhead blows cannot.
 	THRUST = 4,          # Fast center thrust (parryable or blockable)
 	STEPBACK_CHARGE = 5, # Charge attack (Zero Mech / Archarin -> dodge opens free stab)
 }

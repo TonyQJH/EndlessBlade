@@ -283,9 +283,10 @@ func evade(elapsed: float, duration: float, side: float, kind: int, direction: i
 	var back := smoothstep(0.0, 0.115, duration - elapsed)
 	var lean := out * back
 	var foot := sin(PI * out) + sin(PI * back)
-	var duck := kind == Kind.SLASH and EBTypes.same_axis(direction, EBTypes.Dir8.RIGHT)
+	var edge := kind in [Kind.SLASH, Kind.TITAN_SMASH]
+	var duck := edge and EBTypes.same_axis(direction, EBTypes.Dir8.RIGHT)
 	var rush := kind in [Kind.THRUST, Kind.STEPBACK_CHARGE, Kind.BASH, Kind.KICK]
-	var overhead := kind == Kind.TITAN_SMASH or (kind == Kind.SLASH and direction == EBTypes.Dir8.DOWN)
+	var overhead := edge and direction == EBTypes.Dir8.DOWN
 	var plant := sin(PI * out)
 	var recover := sin(PI * back)
 	var width := lerpf(0.64, 0.88, smoothstep(2.35, 3.14, height))
@@ -314,6 +315,12 @@ func evade(elapsed: float, duration: float, side: float, kind: int, direction: i
 		left_fore.z -= 0.57 * lean
 		spine.x -= 0.26 * lean
 	elif duck:
+		if kind == Kind.TITAN_SMASH:
+			# Let a long head run past the shoulders. Turn the shield flat
+			# against the body and stay outside the follow-through arc.
+			offset += Vector3(0.08 * side, -0.08, -0.28) * lean
+			spine.x += 0.18 * lean
+			left.y -= 0.20 * lean
 		right.y += 0.30 * lean
 		left_fore.y -= 0.52 * lean
 		blade.z -= 0.82 * lean

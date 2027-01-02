@@ -193,11 +193,28 @@ static func _test_timing(t: RefCounted, move: Dictionary) -> void:
 			"One direct hit plus ten ticks at dt=%s" % dt)
 
 	var edge := _battle([[move]])
+	edge.parry_assist = false
 	edge.step(1.2899)
 	var early := edge.submit_slash(EBTypes.Dir8.LEFT, PI)
 	edge.step(0.0001)
 	var on_time := edge.submit_slash(EBTypes.Dir8.LEFT, PI)
-	t.expect(early.hit == EBTypes.HitQuality.SCRATCH and on_time.get("parry", false), "Parry opens exactly 160ms before active")
+	t.expect(early.hit == EBTypes.HitQuality.SCRATCH and on_time.get("parry", false), "Strict parry opens exactly 160ms before active")
+	var assisted := _battle([[move]])
+	assisted.step(1.1299)
+	t.expect(not assisted.parry_open() and not assisted.classify_swipe(Vector2.ZERO, Vector2.LEFT * 35).valid,
+		"Short drags are not attacks before the window")
+	assisted.step(0.0001)
+	t.expect(assisted.parry_open() and assisted.can_parry(deg_to_rad(48)) and assisted.can_parry(deg_to_rad(132))
+		and not assisted.can_parry(deg_to_rad(49)) and not assisted.can_parry(PI / 2),
+		"Assist opens 320ms before active on either side, never on a perpendicular")
+	var sw := assisted.classify_swipe(Vector2.ZERO, Vector2.LEFT * 28.0)
+	t.expect(sw.valid and not assisted.classify_swipe(Vector2.ZERO, Vector2.UP * 30).valid
+		and not assisted.classify_swipe(Vector2.ZERO, Vector2.LEFT * 27.9).valid,
+		"Only a matching parry may use a 28px flick")
+	var caught := assisted.submit_slash(sw.dir, sw.angle)
+	t.expect(caught.get("parry", false) and not caught.clean and not assisted.parry_open()
+		and not assisted.classify_swipe(Vector2.ZERO, Vector2.LEFT * 32).valid,
+		"One early parry, no precision credit and no short follow-up attack")
 	var expired := _battle([[move]])
 	expired.step(1.191)
 	expired.press_dodge(EBTypes.DodgeSide.RIGHT)
@@ -565,7 +582,8 @@ static func run(t: RefCounted) -> void:
 	var ultra: Dictionary = eng.submit_slash(EBTypes.Dir8.LEFT, PI)
 	t.expect(int(ultra["combo"]) == EBTypes.ComboKind.ULTRA and int(ultra["damage"]) == 240, "Ultra Hit 300% of (50+30) = 240")
 
-	# 3. 15-ft Titan unparryable smash -> missed if slashing, Dodge Break if dodged in matching direction
+	# 3. A premature slash misses. Sweeps can be deflected or evaded;
+	# overhead drops, charges and fists do not share the sweep window.
 	var smash: Dictionary = EBEnemyCatalog.make_move(
 		EBTypes.Dir8.RIGHT, EBTypes.AttackKind.TITAN_SMASH, 0.65, 0.24, 0.30, 1.4, EBTypes.DodgeSide.RIGHT
 	)
@@ -573,7 +591,13 @@ static func run(t: RefCounted) -> void:
 	eng_t.start_battle(_base_player(), _dummy_enemy([[smash]]))
 	_tick(eng_t, 0.95) # enters ENEMY_WINDUP (~0.55s left)
 	var miss: Dictionary = eng_t.submit_slash(EBTypes.Dir8.RIGHT, 0.0)
-	t.expect(int(miss["hit"]) == EBTypes.HitQuality.MISSED, "Slashing giant titan smash yields MISSED")
+	t.expect(int(miss["hit"]) == EBTypes.HitQuality.MISSED, "Too early to parry the sweep")
+	var turns := _battle([[smash]])
+	turns.step(1.23)
+	t.expect(turns.submit_slash(EBTypes.Dir8.LEFT, PI).get("parry", false)
+		and turns.break_kind == EBTypes.BreakKind.PARRY, "Return swipe turns a giant sweep")
+	for m: Dictionary in EBEnemyCatalog.build_enemy("iron_golem").chains[1]:
+		t.expect(m.parryable == (m.dir == EBTypes.Dir8.RIGHT), "Giant opener and fist cannot be parried: %d" % m.kind)
 	_tick(eng_t, 0.45) # ~0.10s before active
 	eng_t.press_dodge(EBTypes.DodgeSide.RIGHT)
 	_tick(eng_t, 0.35) # impact resolved as dodge during 0.38s dodge window

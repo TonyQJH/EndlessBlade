@@ -202,9 +202,13 @@ static func _shot(enemy: Dictionary, height: float, spacing: float) -> Shot:
 		"venom_paladin":
 			# Fit both the low hook and the overhead return without
 			# chasing the tip with the camera between attacks.
-			shot = Shot.new(Vector3(-2.02, 1.68, 1.46), 52.0, 0.69, -1.7, 1.56)
+			shot = Shot.new(Vector3(-2.02, 1.68, 1.46), 53.4, 0.68, -1.7, 1.56)
 		"feral_troll":
-			shot = Shot.new(Vector3(-2.22, 1.10, 1.76), 57.5, 0.73, -3.2)
+			shot = Shot.new(Vector3(-2.22, 1.10, 1.97), 59.5, 0.73, -3.2)
+		"tide_bearer":
+			# A low pendulum draw and a forward-set head, unlike the
+			# high stone guards. Keep the hilt above the bottom controls.
+			shot = Shot.new(Vector3(1.83, 1.09, 2.02), 59.0, 0.725, 1.8)
 		"the_dark_knight":
 			shot = Shot.new(Vector3(-1.66, 1.83, 1.62), 43.0, 0.66, -2.0)
 		"the_god_king":

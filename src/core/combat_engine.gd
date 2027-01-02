@@ -8,6 +8,9 @@ extends RefCounted
 const TIME_EPS: float = 1e-9
 const IMPACT_FRACTION := 0.55
 const PARRY_LEAD := 0.16
+const ASSIST_LEAD := 0.32
+const ASSIST_ANGLE := 48.0
+const ASSIST_SWIPE := 28.0
 # Feedback only. A narrowly timed read does not change success, RNG,
 # the size of the counter window or the chance to expose a joint.
 const CLEAN_PARRY_LEAD := 0.085
@@ -73,6 +76,7 @@ var super_charge: float = 0.0 # 0..100
 var magic_charge: float = 0.0 # 0..100
 
 var is_blocking: bool = false
+var parry_assist := true
 var dodge_side: int = EBTypes.DodgeSide.NONE
 var dodge_timer: float = 0.0
 var dodge_held: bool = false
@@ -585,10 +589,28 @@ func set_block(active: bool) -> void:
 		_clear_stab()
 	is_blocking = active
 
+func parry_lead() -> float:
+	if not parry_assist:
+		return PARRY_LEAD
+	# Reserve the start of even the shortest return for its tell.
+	return clampf(0.70 * float(current_move.get("windup", 0.0)), PARRY_LEAD, ASSIST_LEAD)
+
+func parry_open() -> bool:
+	if magic_drawing or move_resolved or not current_move.get("parryable", false):
+		return false
+	return phase == EBTypes.CombatPhase.ENEMY_ACTIVE or \
+		(phase == EBTypes.CombatPhase.ENEMY_WINDUP and phase_timer <= parry_lead() + TIME_EPS)
+
 func can_parry(angle: float) -> bool:
-	var ready := (phase == EBTypes.CombatPhase.ENEMY_ACTIVE and not move_resolved) \
-		or (phase == EBTypes.CombatPhase.ENEMY_WINDUP and phase_timer <= PARRY_LEAD + TIME_EPS)
-	return ready and current_move.get("parryable", false) and EBGestureDetector.is_parry_aligned(angle, current_move.angle)
+	return parry_open() and EBGestureDetector.is_parry_aligned(angle, current_move.angle,
+		ASSIST_ANGLE if parry_assist else EBGestureDetector.PARRY_ANGLE_TOLERANCE_DEG)
+
+func classify_swipe(start: Vector2, end: Vector2) -> Dictionary:
+	# Only consume a short drag if it can actually turn this blow.
+	# A tap, a counter, or a stroke on the wrong axis keeps its normal threshold.
+	var short := parry_assist and can_parry((end - start).angle())
+	return EBGestureDetector.classify_swipe(start, end,
+		ASSIST_SWIPE if short else EBGestureDetector.DEFAULT_MIN_SWIPE_PX)
 
 ## Player swiped across the screen with angle & Dir8.
 ## Automatically routes to Parry if enemy strike is in parry window,
@@ -907,7 +929,8 @@ func _resolve_enemy_impact() -> void:
 		consecutive_blocks = 0
 		consecutive_dodges += 1
 		_gain_rage(8.0)
-		_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges, "kind": kind})
+		_emit("dodge_success", {"side": dodge_side, "consecutive": consecutive_dodges,
+			"kind": kind, "dir": current_move.dir})
 		return
 
 	# 2) Shield Block check

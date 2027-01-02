@@ -27,6 +27,7 @@ var tmp: DirAccess
 var picks := []
 var checks := 0
 var failed := 0
+var _pending_mix: Array[WeakRef] = []
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -168,6 +169,12 @@ func _run() -> void:
 		and FileAccess.get_file_as_string(saves.slot_path(2)) == "{", "No live character, position, or disk mutation")
 	game.free()
 	await process_frame
+	# Headless fixed-fps can finish a whole skip sequence before the
+	# dummy mixer consumes its stop commands. Observe weak handles only.
+	var deadline := Time.get_ticks_msec() + 240
+	while Time.get_ticks_msec() < deadline and _pending_mix.any(func(ref: WeakRef): return ref.get_ref() != null):
+		await process_frame
+	_expect(_pending_mix.all(func(ref: WeakRef): return ref.get_ref() == null), "Mixer released every short knock")
 	print("Title and prologue: %d checks, %d failed" % [checks, failed])
 	quit(1 if failed else 0)
 
@@ -205,13 +212,15 @@ func _test_films() -> void:
 	var player := [game.player.global_transform, game.player_rig.transform, game.player_rig._weapon_key]
 	var guard: EBSkinnedRig = game.castle.enemy_rigs.enc_entry_guard
 	_expect(not guard.visible, "A replay starts after the guard was defeated")
-	for method in ["intro", "pledge", "crown", "release", "space", "escape", "touch", "mouse", "api", "unmount"]:
+	for method in ["intro", "sacrifice", "gatekeeper", "king_rise", "return", "pledge", "crown", "altar", "vault_open", "mech_drop", "mech_eject", "release", "space", "escape", "touch", "mouse", "api", "unmount"]:
 		var chapter: String = method if Film.SCRIPT.has(method) else "intro"
 		var film := Film.new()
 		game.add_child(film)
 		var result := {"calls": 0}
 		film.finished.connect(func():
 			result.calls += 1
+			_expect(not film._sound.voice.playing and not film._sound._players.any(func(p): return p.playing)
+				and not film._stage.visible, method + ": stop private sounds and hide doubles before signal")
 			_expect(root.get_camera_3d() == camera and game.cam_director.is_processing()
 				and [camera.global_transform, camera.fov, camera.attributes] == lens, method + ": restored eye before signal")
 			_expect(game.player_rig.visible and not guard.visible and
@@ -226,23 +235,46 @@ func _test_films() -> void:
 		_expect(root.get_camera_3d() != camera and not game.player_rig.visible and not guard.visible,
 			method + ": start staging without changing encounter state")
 		if method == "unmount":
+			film._process(8.13)
 			film.free()
-			_expect(root.get_camera_3d() == camera and game.player_rig.visible, "External teardown restores the world")
+			_expect(result.calls == 0 and root.get_camera_3d() == camera and game.player_rig.visible
+				and game.cam_director.is_processing(), "External teardown mid-cutscene silently restores the world")
 			continue
 		if Film.SCRIPT.has(method):
 			var seen := {}
 			var named := false
-			for tick in 600:
+			var seconds := 0.0
+			for tick in 675:
 				seen[film.shot] = true
-				named = named or game.progression.slot_name in film._speaker.text
+				named = named or game.progression.slot_name in film._speaker.text or game.progression.slot_name in film._words.text
+				if not tick and method == "intro":
+					var tablets := film._props.tablets
+					_expect(tablets.size() == 2 and _engraving(tablets[0]) == game.progression.slot_name
+						and "第" in _engraving(tablets[1]), "Bloodline tablets engraved with player name")
+				if not tick and method == "crown":
+					_expect(film._props.console != null and film._props.hologram != null, "Throne console and 3D hologram built")
+				if not tick and method == "altar":
+					_expect(film._props.obelisk_blade != null and film._props.vault_gates.size() == 3, "Obelisk blade and three vault gates built")
+				if not tick and method == "release":
+					_expect(film._props.pod_fluids.size() == 7, "Seven rebirth stasis pods built")
 				film._process(0.08)
+				seconds += 0.08
 				if result.calls:
 					break
 			_expect(seen.size() == Film.SCRIPT[method].size() and named, method + ": every shot and player name")
 			_expect(result.calls == 1, method + ": natural completion")
+			if method == "intro":
+				_expect(seconds >= 14.0 and seconds < 18.0 and seen.has_all(["crest", "throne", "oath", "sentinel"]),
+					"Opening length and throne standoff coverage")
+			if method == "sacrifice":
+				_expect(seconds >= 17.5 and seconds < 21.5 and seen.has_all(["disarm", "blade", "execute", "years", "gate"]),
+					"First ancestor sacrifice and twenty-years title card")
+			if method == "crown":
+				_expect(seconds >= 16.5 and seconds < 20.0 and seen.has_all(["console", "hologram", "vision", "heir_next"]),
+					"Sci-fi hologram twist coverage")
 		else:
-			film._process(9.3)
-			_expect(film.shot == "bell", "Reach a moving shot before skipping")
+			film._process(_time_of("intro", "oath") + 0.65)
+			_expect(film.shot == "oath", "Reach a moving shot before skipping")
 			match method:
 				"space": _key(KEY_SPACE)
 				"escape": _key(KEY_ESCAPE)
@@ -257,3 +289,58 @@ func _test_films() -> void:
 		film.skip()
 		_expect(result.calls == 1 and not film.is_processing() and not film._layer.visible, method + ": no late finish")
 		film.free()
+	_test_fast_replay(camera)
+
+func _engraving(tablet: Node3D) -> String:
+	for part in tablet.get_children():
+		if part is Label3D:
+			return part.text.replace("\n", "")
+	return ""
+
+func _time_of(chapter: String, key: String) -> float:
+	var seconds := 0.0
+	for take in Film.SCRIPT[chapter]:
+		if take[0] == key:
+			break
+		seconds += take[1]
+	return seconds
+
+func _test_fast_replay(camera: Camera3D) -> void:
+	var settings := game._settings.duplicate()
+	var voice_state := [game.sfx.voice.taunt, game.sfx.voice.role, game.sfx.voice.stream]
+	game._settings.subtitles = false
+	game._settings.muted = false
+	game._settings.effects = 25
+	game.sfx.muted = false
+	for chapter in ["intro", "sacrifice", "gatekeeper", "king_rise", "return", "pledge", "crown", "altar", "vault_open", "mech_drop", "mech_eject", "release", "intro"]:
+		var film := Film.new()
+		game.add_child(film)
+		var result := {"calls": 0}
+		film.finished.connect(func(): result.calls += 1)
+		film.setup(game, chapter)
+		if chapter == "intro":
+			film._process(_time_of("intro", "oath") + 0.34)
+			var tap := film._sound._players[0]
+			_expect(tap.stream != null and is_equal_approx(tap.volume_db, linear_to_db(0.25) - 6.0),
+				"The blade draw obeys the effects slider, with no stale earlier cue")
+			if tap.has_stream_playback():
+				_pending_mix.append(weakref(tap.get_stream_playback()))
+			_expect(not film._words.text.is_empty(), "Essential speech survives dialogue captions off")
+			game._settings.effects = 0
+			film._process(0.18)
+			_expect(not tap.playing and film._sound._next == 1, "Zero effects also silences an active cue")
+			game._settings.effects = 25
+		else:
+			film._process(_time_of(chapter, Film.SCRIPT[chapter][-1][0]) + 0.4)
+			_expect(film.shot == Film.SCRIPT[chapter][-1][0], chapter + ": seek across cuts in a single tick")
+		film.skip()
+		film.skip()
+		film._process(90.0)
+		_expect(result.calls == 1 and root.get_camera_3d() == camera and not film._sound.voice.playing
+			and not film._sound._players.any(func(p): return p.playing or p.stream != null),
+			chapter + ": repeated API skip leaves no sound or late signal")
+		film.free()
+	_expect(voice_state == [game.sfx.voice.taunt, game.sfx.voice.role, game.sfx.voice.stream],
+		"Replays leave the gameplay voice assignment alone")
+	game._settings = settings
+	game.sfx.muted = settings.muted

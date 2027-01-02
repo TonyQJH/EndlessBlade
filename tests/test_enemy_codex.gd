@@ -104,7 +104,7 @@ func _run() -> void:
 	menu.closed.emit()
 	_expect(not menu.visible and not book.preview.is_processing(), "Can exit directly from the read-only tab")
 	game.free()
-	var report := "灰钟城 · 第 1 轮回，等级 1。城堡 / 试炼首轮站点 / 常规属性（附魔招数:基础招数） / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体） / 动作→出招音源\n"
+	var report := "黄金高塔 · 第 1 轮回，等级 1。城堡 / 试炼首轮站点 / 常规属性（附魔招数:基础招数） / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体） / 动作→出招音源\n"
 	report += "由 tests/test_enemy_codex.gd -- --record 生成。未布置表示本轮没有独立战点。六处守卫按轮回轮换，刻名人在机房连战第二场登场。\n"
 	report += "\n".join(records) + "\n"
 	if failed == 0 and OS.get_cmdline_user_args().has("--record"):

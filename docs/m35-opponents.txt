@@ -1,4 +1,4 @@
-灰钟城 · 第 1 轮回，等级 1。城堡 / 试炼首轮站点 / 常规属性（附魔招数:基础招数） / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体） / 动作→出招音源
+黄金高塔 · 第 1 轮回，等级 1。城堡 / 试炼首轮站点 / 常规属性（附魔招数:基础招数） / 身体 / 主手 / 副手 / 头饰 / 基础连招数 / 三阶段招次（含后撤变体） / 动作→出招音源
 由 tests/test_enemy_codex.gd -- --record 生成。未布置表示本轮没有独立战点。六处守卫按轮回轮换，刻名人在机房连战第二场登场。
 锈甲卫兵 iron_guard · 城门 / 1 / 物理（0:6） / captain / longsword / knight_shield / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
 角盔守卫 horned_guardian · 庭院阳台 / 2 / 物理（0:6） / dragonkin / halberd / 同握长柄 / — / 2 / 34 / swing→slash, thrust→stab, charge→charge_rush
@@ -19,7 +19,7 @@
 焚契双刃 kuero · 灰烬封室 / — / 烈焰（5:7） / dragonkin / chaos_katana / chaos_katana / crown / 2 / 39 / 左手swing→slash, swing→slash, kick→kick_rush, bash→shield_rush, charge→charge_rush
 雷砧巨匠 gortoel · 惊雷封室 / — / 雷霆（5:6） / stone_golem / war_hammer / — / sunburst / 2 / 34 / smash→heavy_slash, bash→shield_rush, charge→charge_rush
 蚀光执事 ealoseum · 长夜封室 / — / 吸血（4:6） / wraith / dragon_fossil_blade / black_knight_shield / — / 2 / 34 / bash→shield_rush, swing→slash, charge→charge_rush
-零号机甲 zero_mech · 灰钟机房 / — / 吸血（6:7） / robot_mech / void_shadow_greatsword / — / warlord_draconic_helm / 3 / 37 / smash→heavy_slash, charge→charge_rush, bash→shield_rush
+零号机甲 zero_mech · 重生密室 / — / 吸血（6:7） / robot_mech / void_shadow_greatsword / — / warlord_draconic_helm / 3 / 37 / smash→heavy_slash, charge→charge_rush, bash→shield_rush
 雇佣骑士 hedge_knight · 未布置 / 6 / 物理（0:6） / man_at_arms / medieval_arming_sword / viking_round_shield / — / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
 皇家轻骑 cavalier · 未布置 / 11 / 物理（0:6） / captain / viking_sword / heraldic_shield / knight_helmet / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
 叛逃骑士 rogue_knight · 未布置 / 16 / 暗影（5:6） / knight / tomb_lord_sword / black_knight_shield / viking_helmet / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
@@ -41,4 +41,4 @@
 晶核石魔像 plated_golem · 未布置 / 17 / 雷霆（5:6） / stone_golem / holy_war_halberd / — / shards / 2 / 34 / smash→heavy_slash, bash→shield_rush, charge→charge_rush
 远古巨像 stone_titan · 未布置 / 28 / 圣光（5:6） / stone_golem / colossal_rusted_greatsword / — / wings / 2 / 34 / smash→heavy_slash, bash→shield_rush, charge→charge_rush
 凿碑人 stone_scribe · 未布置 / 34 / 暗影（4:6） / skeleton_warrior / inquisitor_mace / black_knight_shield / shards / 2 / 34 / swing→slash, bash→shield_rush, charge→charge_rush
-最后的刻名人 archarin · 未布置 / — / 暗影（5:7） / knight / void_shadow_greatsword / black_knight_shield / great_helm_brown_silver+crown / 3 / 41 / swing→slash, kick→kick_rush, bash→shield_rush, charge→charge_rush
+叛誓先祖 archarin · 未布置 / — / 暗影（5:7） / knight / void_shadow_greatsword / black_knight_shield / great_helm_brown_silver+crown / 3 / 41 / swing→slash, kick→kick_rush, bash→shield_rush, charge→charge_rush

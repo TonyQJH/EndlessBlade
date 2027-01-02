@@ -629,7 +629,10 @@ func _land_pending_cut() -> void:
 		camera.unproject_position(player_rig.spell_target()), hit.damage, strength)
 	Input.vibrate_handheld(roundi(12.0 + 46.0 * strength * strength))
 	if combo:
-		hud.show_callout(hit.label, Color(1.0, 0.84, 0.28), 0.68)
+		var combo_tint := Color("#ff7048") if hit.combo == Combo.ULTRA else (Color("#ffae42") if hit.combo == Combo.MEGA else Color("#ffd859"))
+		if hit.combo == Combo.ULTRA:
+			vfx.spawn_sparks(point, combo_tint, 18, 7.6, 0.04, direction, 0.92)
+		hud.show_callout(hit.label, combo_tint, 0.72 if hit.combo == Combo.ULTRA else 0.68)
 
 func _sample_blade(rig: EBSkinnedRig, trail: EBBladeTrail, dt: float) -> void:
 	if rig and rig == _active_enemy_rig and rig._pose == "windup" and combat.phase == EBTypes.CombatPhase.ENEMY_WINDUP:
@@ -686,15 +689,31 @@ func _update_explore_hud() -> void:
 			kinds.append(it.kind)
 	if locked.is_empty():
 		match progression.castle_state.current_room:
-			"entry_gate": locked = "城门    ·    正门通往庭院，左侧枯井通往地牢"
-			"courtyard": locked = "雕像庭院    ·    前往长桥，或向东绕上钟楼"
-			"dungeon_cells": locked = "井底地牢    ·    深处有升梯，西墙缺口通往水闸"
-			"cistern": locked = "西渠    ·    北至升梯，水闸南侧的矿道可返回城门"
-			"bell_walk", "bell_stairs": locked = "东廊    ·    穿过钟楼，沿高墙绕到石梯"
-			"elevator_room": locked = "升降厅    ·    正前方升至王座，左侧下行至祭坛"
-			"altar_room": locked = "封印祭坛    ·    前方拱门通往无名者前庭"
-			"choir": locked = "无名者前庭    ·    左起为灰烬、惊雷、长夜与机房"
-			"throne_room": locked = "王座厅    ·    身后升梯可返回大厅"
+			"entry_gate":
+				if progression.is_negative_bloodline():
+					locked = "城门    ·    负轮回，击败不死之王才能深入"
+				elif progression.names_restored:
+					locked = "城门    ·    重生密室已毁，高塔灯火不再亮起。"
+				elif progression.has_endless_blade():
+					locked = "血脉指引    ·    携永劫之刃从升降厅左侧下行，插入白色方尖碑"
+				elif progression.god_king_kills > 0:
+					locked = "星图指引    ·    攻下钟楼与西渠收集铭铁，或购得永劫之刃前往地底祭坛"
+				elif progression.bloodline > 1:
+					locked = "第 %d 代血脉    ·    二十年又过。沿长桥正路或枯井暗道再闯黄金王座" % progression.bloodline
+				else:
+					locked = "城门吊桥    ·    正门通往列柱庭院，左侧牢井通往地牢"
+			"courtyard": locked = "列柱雕像庭院    ·    前方三拱长桥，东侧可上阳台与钟楼"
+			"long_bridge": locked = "绝壁长桥    ·    穿过中门巨楼即可踏上中央石梯"
+			"dungeon_cells": locked = "井底地牢    ·    深处有升梯，西墙缺口通往西渠"
+			"cistern": locked = "西渠    ·    北侧升梯直达圆形中庭，南侧旧矿道可返回城门"
+			"bell_walk", "bell_stairs": locked = "东廊    ·    穿过钟楼高台，沿石墙绕到王座石梯"
+			"elevator_room": locked = "圆形中庭    ·    中央升梯直上云巅王座，左侧下行至白色方尖碑"
+			"altar_room": locked = "封印祭坛    ·    前方拱门通往无名者前庭与三间魂匣封室"
+			"choir": locked = "无名者前庭    ·    左起为灰烬、惊雷、长夜与重生密室"
+			"throne_room":
+				locked = "云巅王座殿    ·    身后升梯可返回圆形中庭"
+				if _vigil_available() and "enc_dark_knight" in progression.castle_state.defeated_rooms:
+					locked = "黄金内殿    ·    暗黑骑士已退。踏上阶梯，直面不死之王"
 	hud.update_guides(guides, kinds, locked)
 	if nearest != null:
 		hud.update_interact_prompt(nearest, camera.unproject_position(nearest.marker_world_pos()), true, nearest_enemy != null)
@@ -896,6 +915,11 @@ func _on_interact(it: EBInteractable) -> void:
 			return
 		EBInteractable.Kind.ENEMY:
 			_begin_duel(it)
+			if _in_combat and _vigil_available():
+				if it.interact_id == "enc_god_king":
+					campaign.play_duel_scene("king_rise")
+				elif it.interact_id == "enc_deep_zero_mech":
+					campaign.play_duel_scene("mech_drop")
 			return
 	hud.update_explore_status(progression)
 
@@ -959,6 +983,7 @@ func _reset_duel_state(in_duel: bool) -> void:
 	if in_duel or _regular_combat or combat.phase not in [EBTypes.CombatPhase.VICTORY, EBTypes.CombatPhase.DEFEAT]:
 		sfx.reset_duel()
 	_in_combat = in_duel
+	input_router.duel = combat if in_duel else null
 	_in_execution = false
 	_execution_left = 0.0
 	_execution_hit = 0.0
@@ -1008,6 +1033,7 @@ func _begin_duel(enc: EBInteractable) -> void:
 
 func _stage_duel(e_pos: Vector3) -> void:
 	campaign.journey.clear()
+	combat.parry_assist = _settings.parry_assist
 	_reset_duel_state(true)
 	var enemy_def := combat.enemy
 	sfx.voice.assign(enemy_def, _active_enemy_rig._model_key if _active_enemy_rig else "")
@@ -1043,10 +1069,12 @@ func _ready_pair() -> void:
 		_arrival_time = 0.0
 		if cam_director.cinematic_camera:
 			hud.begin_faceoff(combat.enemy)
-			if _active_encounter and _active_encounter.interact_id == "enc_dark_knight":
-				hud._cutscene_caption.text = "王座外场    ·    守门人的刀鞘上，刻着阿禾的名字"
-			elif _relay:
+			if _relay:
 				hud._cutscene_caption.text = "机房深处    ·    第二战，伤势与盾防延续"
+			elif _active_encounter and not progression.is_negative_bloodline():
+				var line := campaign.faceoff(_active_encounter.interact_id, progression)
+				if not line.is_empty():
+					hud._cutscene_caption.text = line
 
 func _skip_faceoff() -> void:
 	if _arrival_beat >= 0 and _can_fight():
@@ -1207,7 +1235,7 @@ func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 	_pressed_spot = 0
 	if not _can_fight() or combat.phase == EBTypes.CombatPhase.CLASH_QTE:
 		return
-	var sw: Dictionary = EBGestureDetector.classify_swipe(start_pos, end_pos)
+	var sw := combat.classify_swipe(start_pos, end_pos)
 	if not bool(sw["valid"]):
 		return
 	if _scratch_in_flight and combat.phase != EBTypes.CombatPhase.BREAK_WINDOW and not combat.can_parry(sw.angle):
@@ -1230,6 +1258,9 @@ func _on_combat_swipe(start_pos: Vector2, end_pos: Vector2) -> void:
 	hud.feedback.stroke(start_pos, end_pos, _edge_tint(false))
 	input_router.allow_counter_turns(evaded or combat.phase == EBTypes.CombatPhase.BREAK_WINDOW)
 
+func _parry_contact() -> float:
+	return EBSkinnedRig.SWEEP_BIND if combat.current_move.get("kind") == EBTypes.AttackKind.TITAN_SMASH else PARRY_CONTACT
+
 func _submit_swipe(sw: Dictionary) -> void:
 	var dir: int = int(sw["dir"])
 	# A completed combo clears its history. Read the previous stroke first
@@ -1249,7 +1280,7 @@ func _submit_swipe(sw: Dictionary) -> void:
 			input_router.cancel_contacts()
 		player_trail.begin_swing(STEEL, 0.92)
 		player_rig.play_pose("parry", 0.34, dir)
-		_schedule_impact(0.08 if res.clean and not res.get("clash", false) else 0.062, PARRY_CONTACT)
+		_schedule_impact(0.08 if res.clean and not res.get("clash", false) else 0.062, _parry_contact())
 		return
 	var combo := combo_kind != Combo.NONE
 	var travel := player_rig.contact_delay(combo)
@@ -1480,6 +1511,9 @@ func _on_inspect_opponent(id: String) -> void:
 	hud._scout_panel.hide()
 	hud.armory_menu.open_menu(progression, _settings, "codex", id)
 
+func _vigil_available() -> bool:
+	return not progression.is_negative_bloodline() and not progression.names_restored
+
 func _on_god_king_choice(join_him: bool) -> void:
 	if not _in_combat or _combat_paused or _in_execution or combat.phase != EBTypes.CombatPhase.GOD_KING_CHOICE:
 		return
@@ -1487,7 +1521,9 @@ func _on_god_king_choice(join_him: bool) -> void:
 		# A vigil is not a kill. Commit the wound and promise before
 		# releasing the modal; a failed save must leave both choices open.
 		var previous := progression.to_dict()
-		progression.pledged = true
+		if _vigil_available():
+			progression.pledged = true
+			progression.king_met = true
 		progression.current_hp = mini(combat.player_hp, progression.current_hp)
 		if not _commit_battle(previous):
 			hud.notify_player("誓约保存失败，请重试或继续决斗", true)
@@ -1539,8 +1575,9 @@ func _process_combat_events() -> void:
 				if not ev.starts_clash:
 					_pending_cut = {"source": "parry", "clean": ev.clean}
 					if _active_enemy_rig:
-						_active_enemy_rig.play_pose("deflected", 0.20, ev.dir)
-						_active_enemy_rig.contact_limit = PARRY_CONTACT
+						var bind := _parry_contact()
+						_active_enemy_rig.play_pose("deflected", 0.33 if bind > PARRY_CONTACT else 0.20, ev.dir)
+						_active_enemy_rig.contact_limit = bind
 				else:
 					cam_director.add_shake(0.58)
 					vfx.spawn_sparks(player_rig.clash_contact(), GOLD, 20, 8.2, 0.05, Vector2.ZERO, 0.86)
@@ -1549,13 +1586,15 @@ func _process_combat_events() -> void:
 			"dodge_success":
 				var label := "闪避" if ev.consecutive == 1 else "%d 连闪" % ev.consecutive
 				hud.show_callout(label, Color(0.55, 0.92, 1.0), 0.48)
-				_slam_pending = ev.kind == EBTypes.AttackKind.TITAN_SMASH and _active_enemy_rig != null
-				if _slam_pending:
-					# Keep the silhouette clear until the head hits stone. The
-					# logical evade is unchanged; new input can interrupt recovery.
-					var drop := _active_enemy_rig._impact_time() * (EBSkinnedRig.SLAM_LANDING - 1.0)
-					player_rig.extend_dodge(maxf(0.0, drop + 0.14 - combat.dodge_timer))
-					cam_director.follow_missed_smash()
+				if ev.kind == EBTypes.AttackKind.TITAN_SMASH and _active_enemy_rig:
+					# Stay low until the sweep has passed. Only a descending
+					# head reaches the floor. Neither adds invulnerability.
+					_slam_pending = ev.dir == EBTypes.Dir8.DOWN
+					var landing := EBSkinnedRig.SLAM_LANDING if _slam_pending else 2.02
+					var travel := _active_enemy_rig._impact_time() * (landing - 1.0)
+					player_rig.extend_dodge(maxf(0.0, travel + 0.14 - combat.dodge_timer))
+					if _slam_pending:
+						cam_director.follow_missed_smash()
 			"block_success":
 				var force := EBEnemyCatalog.Motion.impact_force(combat.current_move, weight)
 				var axis := Vector2.from_angle(EBTypes.dir_to_angle(ev.dir))
@@ -1621,16 +1660,21 @@ func _process_combat_events() -> void:
 			"clash_started":
 				_pending_cut = {}
 				cam_director.set_clash_zoom(true)
+				cam_director.add_shake(0.32)
+				Input.vibrate_handheld(28)
 				player_rig.play_pose("clash", EBCombatEngine.CLASH_DURATION)
 				if _active_enemy_rig != null:
 					_active_enemy_rig.play_pose("clash", EBCombatEngine.CLASH_DURATION)
 				sfx.play("clash")
+				hud.show_callout("连点拼刀！", GOLD, 0.85)
 				clash_sounded = true
 			"clash_tap":
 				var fraction := float(ev.taps) / float(ev.needed)
 				player_rig.push_bind(fraction)
 				if _active_enemy_rig:
 					_active_enemy_rig.push_bind(fraction)
+				cam_director.add_shake(0.14)
+				Input.vibrate_handheld(16)
 				if not clash_sounded:
 					sfx.play("clash_tap", -6.0, 0.07)
 					vfx.spawn_sparks(player_rig.clash_contact(), GOLD, 12, 6.0, 0.0, Vector2.ZERO, 0.36)
@@ -1638,6 +1682,12 @@ func _process_combat_events() -> void:
 			"clash_won":
 				if player_rig._pose == "clash":
 					player_rig.play_pose("push_off", 0.29)
+				cam_director.add_shake(0.58)
+				Input.vibrate_handheld(42)
+				if not clash_sounded:
+					sfx.play_parry(true)
+					vfx.spawn_sparks(player_rig.clash_contact(), GOLD, 20, 8.2, 0.05, Vector2.ZERO, 0.88)
+					clash_sounded = true
 			"player_strike":
 				var q: int = int(ev["quality"])
 				# The finisher owns the single contact on a lethal blow.
@@ -1691,7 +1741,7 @@ func _process_combat_events() -> void:
 				if _active_enemy_rig:
 					_active_enemy_rig.begin_interlude("rally", combat.phase_timer)
 				cam_director.enter_mid_battle_cutscene(e_pos, e_h, "rally", combat.phase_timer)
-				hud.set_cutscene_active(true, "阿禾的名字，我自己取。")
+				hud.set_cutscene_active(true, "凡人的血誓，今日终结你的不朽！" if _vigil_available() else "拔剑吧。")
 				sfx.voice.story_line("defy")
 				sfx.play("equip", -6.0)
 			"mid_battle_cutscene":
@@ -1737,15 +1787,18 @@ func _process_combat_events() -> void:
 			"god_king_offer":
 				if combat.phase != EBTypes.CombatPhase.GOD_KING_CHOICE:
 					continue
+				if campaign.film and campaign._duel_scene:
+					campaign.skip()
 				_clear_duel_controls(EBInputRouter.Mode.MENU)
 				if _active_enemy_rig != null:
 					_active_enemy_rig.play_pose("phase_kneel", 99.0)
 				cam_director.enter_mid_battle_cutscene(e_pos, e_h, "kneel")
 				sfx.voice.story_line("offer")
-				hud.show_god_king_choice(progression.pledged)
+				hud.show_god_king_choice(progression.pledged, _vigil_available())
 			"god_king_joined":
 				_end_combat_to_explore()
-				campaign.play("pledge")
+				if _vigil_available():
+					campaign.play("pledge")
 				return
 			"battle_victory":
 				# Damage can end the fight before its spell/strike event is
@@ -1964,13 +2017,22 @@ func _finish_duel_victory(rewards: Dictionary) -> void:
 		_active_enemy_rig.apply_enemy_style(next)
 		_stage_duel(_active_encounter.global_position)
 		cam_director.snap_duel_entry()
+		campaign.play_duel_scene("mech_eject")
 		return
 	var previous := progression.to_dict()
 	progression.current_hp = combat.player_hp
+	var was_all_seals := progression.all_deathless_defeated()
 	rewards = progression.claim_seal(combat.enemy, rewards)
+	var opened_fourth := not was_all_seals and progression.all_deathless_defeated()
 	var released := _relay and bool(combat.enemy.get("is_true_final_boss", false))
 	var site := _active_encounter.interact_id if _active_encounter else ""
+	var first_reply := site == "enc_dark_knight" and _vigil_available() and not progression.gatekeeper_known
+	if first_reply:
+		progression.gatekeeper_known = true
+	if opened_fourth:
+		progression.vault_opened = true
 	if released:
+		progression.mech_seen = true
 		progression.names_restored = true
 	var receipt := progression.apply_battle_rewards(rewards, _active_encounter.interact_id if _active_encounter else "")
 	var gate_id := ""
@@ -1983,6 +2045,8 @@ func _finish_duel_victory(rewards: Dictionary) -> void:
 	var new_cycle: bool = combat.enemy.get("is_god_king", false)
 	_earned = Chronicle.record(progression.journal, progression, combat.stats, true)
 	if new_cycle:
+		if not progression.is_negative_bloodline():
+			progression.king_met = true
 		progression.advance_bloodline(true)
 	if not _commit_battle(previous):
 		hud._save_panel.show()
@@ -2001,27 +2065,38 @@ func _finish_duel_victory(rewards: Dictionary) -> void:
 		castle.refresh_vitality()
 	hud.show_victory_summary(rewards, receipt, progression, new_cycle, combat.stats)
 	if released:
-		hud._victory_title.text = "灰钟已止   ·   新旅程已开放"
+		hud._victory_title.text = "重生密室终结   ·   终章？"
 		campaign.play("release")
 	elif new_cycle and progression.is_negative_bloodline():
 		hud._victory_title.text = "已至负十轮   ·   暗黑装备解锁" if progression.bloodline == EBProgression.MIN_BLOODLINE \
-			else "守钟人退场   ·   第 %d 轮回" % progression.bloodline
+			else "不死之王退场   ·   第 %d 轮回" % progression.bloodline
 	elif new_cycle:
-		campaign.play("crown")
+		if not progression.names_restored:
+			hud._victory_title.text = "弑王成功   ·   黄金王座的秘密"
+			campaign.play("crown")
 	elif combat.enemy.get("is_dark_knight", false):
-		hud._victory_title.text = "王座内门已开   ·   阿禾的刻刀"
+		hud._victory_title.text = "王座内殿已开"
+		if first_reply:
+			hud._victory_title.text += "   ·   血脉终将迎战"
+			campaign.play("gatekeeper")
 	elif combat.enemy.has("deathless_key"):
-		hud._victory_title.text = "封印解除   ·   " + combat.enemy.name_zh
+		hud._victory_title.text = "魂匣解封   ·   " + combat.enemy.name_zh
+		if opened_fourth:
+			hud._victory_title.text = "三印尽破   ·   重生密室开启"
+			campaign.play("vault_open")
 	elif site in ["enc_bell_high", "enc_cistern"]:
-		hud._victory_title.text = "获得铭铁   ·   " + ("钟楼" if site == "enc_bell_high" else "西渠")
+		hud._victory_title.text = "获得远古铭铁   ·   " + ("东廊钟楼" if site == "enc_bell_high" else "西渠蓄水厅")
 	_announce(_earned)
 
 func _save_defeat() -> bool:
 	var previous := progression.to_dict()
 	_earned = Chronicle.record(progression.journal, progression, combat.stats, false)
 	if combat.enemy.get("is_god_king", false) and not progression.is_negative_bloodline():
+		progression.king_met = true
 		progression.advance_bloodline(false)
 	else:
+		if _active_encounter and _active_encounter.interact_id == "enc_deep_zero_mech":
+			progression.mech_seen = true
 		progression.current_hp = progression.get_max_hp()
 	return _commit_battle(previous)
 
@@ -2058,9 +2133,12 @@ func _finish_duel_defeat() -> void:
 	if combat.enemy.get("is_god_king", false):
 		castle.build_castle(progression)
 		_restore_checkpoint()
-		var message := "负轮回仍在继续   ·   击败不死之王才能深入" if progression.is_negative_bloodline() \
-			else "陨落于王座前 · 第 %d 轮回开启" % progression.bloodline
-		hud.show_callout(message, Color(0.95, 0.45, 0.38), 3.5)
+		if _vigil_available():
+			campaign.play("return")
+		else:
+			var message := "负轮回仍在继续   ·   击败不死之王才能深入" if progression.is_negative_bloodline() \
+				else "陨落于王座前 · 第 %d 轮回开启" % progression.bloodline
+			hud.show_callout(message, Color(0.95, 0.45, 0.38), 3.5)
 	else:
 		hud.show_callout("战败退回 · 重整装备后再战", Color(0.95, 0.45, 0.38), 2.5)
 	_announce(_earned)
@@ -2075,6 +2153,8 @@ func _restore_set() -> bool:
 	return changed
 
 func _end_combat_to_explore() -> void:
+	if campaign and campaign.film and campaign._duel_scene:
+		campaign.skip()
 	var relocated := _restore_set()
 	_reset_duel_state(false)
 	if _regular_combat:

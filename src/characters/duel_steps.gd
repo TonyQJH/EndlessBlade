@@ -126,17 +126,10 @@ static func chamber(kind: int, family: int, beat: int, direction: int, elapsed: 
 		Family.DUAL_BLADE: path = Vector3(0.24 * side, -0.12, -0.23)
 		Family.POLEARM: path = Vector3(-0.18 * side, -0.115, -0.43)
 		Family.HEAVY_SHIELD: path = Vector3(-0.145 * side, -0.16, -0.34)
-		Family.GIANT_TITAN: path = Vector3(-0.25 * side, -0.18, -0.38)
 	match kind:
 		Kind.THRUST: path = Vector3(-0.16, -0.14, -0.49)
 		Kind.KICK: path = Vector3(-0.07, -0.08, -0.25)
 		Kind.BASH: path.x = 0.15
-		Kind.TITAN_SMASH:
-			# A wide swing already clears the shoulder with the long lever.
-			# Load the rear hip in depth, keeping the striking hand in view.
-			if direction != EBTypes.Dir8.DOWN:
-				path.x *= 0.45
-				path.z -= 0.09
 		Kind.STEPBACK_CHARGE: return Vector3.ZERO
 	var force := (0.68 if beat == Beat.RETURN else 1.0) * smoothstep(0.09, 0.47, span)
 	var low := sin(PI * smoothstep(0.0, 0.86, t))
@@ -149,6 +142,31 @@ func start_attack() -> void:
 	# interrupted, or when a release follows a shortened windup.
 	_front_start = lead if active else Vector3.ZERO
 	_rear_start = trail if active else Vector3.ZERO
+
+## Return the belt's distance along the same runway as the two soles.
+## The caller owns how far the shoulder pitches over the front knee.
+func rush(draw: float, phase: float, recovery: float, distance: float, scale: float) -> float:
+	active = true
+	var back := smoothstep(0.0, 0.32, draw)
+	var pull := smoothstep(0.32, 0.66, draw)
+	# Both soles have to carry the crouch at the end of the retreat.
+	# Front foot plants first, then the rear digs in just before impact.
+	var set_off := smoothstep(0.0, 0.49, phase)
+	var overtake := smoothstep(0.49, 0.99, phase)
+	var brake := smoothstep(0.30, 0.62, recovery)
+	var leave := smoothstep(0.64, 0.99, recovery)
+	var start := minf(scale, 1.0)
+	trail = _rear_start.lerp(Vector3(-0.12, 0, -0.97 * start), back)
+	lead = _front_start.lerp(Vector3(0.14, 0, -0.55 * start), pull)
+	lead = lead.lerp(Vector3(0.09, 0, distance * 0.79 * scale), set_off) * (1.0 - leave)
+	trail = trail.lerp(Vector3(-0.15, 0, (distance + 0.07) * scale), overtake) * (1.0 - brake)
+	trail.y = 0.12 * sin(PI * back) + 0.18 * sin(PI * overtake) + 0.10 * sin(PI * brake)
+	lead.y = 0.14 * sin(PI * pull) + 0.19 * sin(PI * set_off) + 0.11 * sin(PI * leave)
+	var retreat := smoothstep(0.05, 0.62, draw)
+	var push := smoothstep(0.73, 1.0, draw)
+	var sprint := smoothstep(0.0, 1.04, phase)
+	var give := 0.17 * sin(PI * smoothstep(0.96, 1.87, phase))
+	return (lerpf(-0.96 * retreat + 0.28 * push, distance, sprint) + give) * scale
 
 func strike(t: float, phase: float, preparing: bool, distance: float, load_step: float, side: float) -> void:
 	active = true

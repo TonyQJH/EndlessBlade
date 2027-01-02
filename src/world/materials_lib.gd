@@ -168,10 +168,10 @@ static func build_dark_citadel_environment() -> Environment:
 	env.glow_bloom = 0.16
 	env.glow_hdr_threshold = 0.95
 
-	# Atmospheric moody dark-blue citadel fog
+	# Atmospheric moody dark-blue citadel fog (tuned so the towering Throne Spire reads from the gate)
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.08, 0.11, 0.19)
-	env.fog_light_energy = 0.75
-	env.fog_density = 0.014
-	env.fog_sky_affect = 0.35
+	env.fog_light_color = Color(0.08, 0.12, 0.21)
+	env.fog_light_energy = 0.78
+	env.fog_density = 0.0072
+	env.fog_sky_affect = 0.30
 	return env

@@ -15,7 +15,7 @@ const ROOMS := {
 	"balcony2": "石梯阳台", "elevator_room": "升降厅", "altar_room": "封印祭坛",
 	"throne_room": "王座厅", "bell_walk": "东廊下层", "bell_stairs": "东廊钟楼",
 	"cistern": "西渠", "choir": "无名者前庭", "vault_kuero": "灰烬封室",
-	"vault_gortoel": "惊雷封室", "vault_ealoseum": "长夜封室", "vault_zero_mech": "灰钟机房",
+	"vault_gortoel": "惊雷封室", "vault_ealoseum": "长夜封室", "vault_zero_mech": "重生密室",
 }
 enum Page { HOME, SLOTS, JOURNEY, NAME }
 
