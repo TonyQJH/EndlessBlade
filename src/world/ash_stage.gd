@@ -27,14 +27,15 @@ static func face(serif := false) -> FontFile:
 	if not _fonts.has(serif):
 		var base := UI.theme().get_font(&"font", UI.HEADING) if serif else UI.theme().default_font
 		var font := base.duplicate() as FontFile
-		var local := SystemFont.new()
-		if serif:
-			local.font_names = PackedStringArray(["Songti SC", "Noto Serif CJK SC", "Source Han Serif SC"])
-		else:
-			local.font_names = PackedStringArray(["PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei UI"])
-		local.font_weight = 600 if serif else 500
-		font.fallbacks = [local]
-		font.allow_system_fallback = true
+		if DisplayServer.get_name() != "headless":
+			var local := SystemFont.new()
+			if serif:
+				local.font_names = PackedStringArray(["Songti SC", "Noto Serif CJK SC", "Source Han Serif SC"])
+			else:
+				local.font_names = PackedStringArray(["PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei UI"])
+			local.font_weight = 600 if serif else 500
+			font.fallbacks = [local]
+			font.allow_system_fallback = true
 		_fonts[serif] = font
 	return _fonts[serif]
 
